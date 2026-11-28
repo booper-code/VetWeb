@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { PawPrint, TestTube, Activity, User, Sparkles, FileSpreadsheet, PlusCircle, X, ZoomIn, Stethoscope, Trash2, Download, Loader2 } from 'lucide-react';
-import type { InventoryItem, PatientRecord, Consultation, ConsultationDraft } from '@/types';
+import type { InventoryItem, PatientRecord, Consultation, ConsultationDraft, ConsultationChange } from '@/types';
 import { compressImageFileToBlob, PROFILE_IMAGE_OPTIONS, DOCUMENT_IMAGE_OPTIONS } from '@/lib/images';
 import { imageStorageConfigured, openStoredImage, uploadPatientImage } from '@/lib/imageStore';
 import { StoredImage } from '@/components/StoredImage';
@@ -32,6 +32,7 @@ export const PatientRecordsView = ({
   onUpdatePatient,
   billingGateway,
   onSaveConsultation,
+  onChangeConsultation,
   onDeletePatient,
   triggerToast,
   paging,
@@ -55,6 +56,7 @@ export const PatientRecordsView = ({
   searchQuery: string;
   billingGateway: BillingGateway;
   onSaveConsultation: (patient: PatientRecord, draft: ConsultationDraft) => Promise<boolean>;
+  onChangeConsultation: (patient: PatientRecord, visit: Consultation, change: ConsultationChange) => Promise<boolean>;
   onDeletePatient: (id: string, selected?: PatientRecord) => Promise<boolean>;
   onToggleStatus: (id: string) => void;
   triggerToast: (msg: string) => void;
@@ -1335,6 +1337,7 @@ const visiblePatients =
                   initialOccurredAt={initialTreatmentLink?.patientId === selectedPatient.id
                     ? initialTreatmentLink.occurredAt : undefined}
                   onSave={draft => onSaveConsultation(selectedPatient, draft)}
+                  onChangeVisit={(visit, change) => onChangeConsultation(selectedPatient, visit, change)}
                   triggerToast={triggerToast}
                 />
                 {consultationPaging && (consultationPaging.status.hasMore || consultationPaging.status.error)

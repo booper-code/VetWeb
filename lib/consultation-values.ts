@@ -1,4 +1,4 @@
-import type { Consultation, ConsultationDraft, InventoryItem, PatientRecord, TreatmentLine } from '@/types';
+import type { Consultation, ConsultationChange, ConsultationDraft, InventoryItem, PatientRecord, TreatmentLine } from '@/types';
 
 export const CONSULTATION_TYPES = [
   'Consultation',
@@ -17,6 +17,21 @@ const STOCK_CATEGORIES: InventoryItem['category'][] = ['Medicine', 'Supplies'];
 
 export const isStockTreatment = (line: Pick<TreatmentLine, 'category'>) =>
   STOCK_CATEGORIES.includes(line.category);
+
+export function consultationChangeError(visit: Pick<Consultation, 'type' | 'notes' | 'patientId' | 'status' | 'visitBilling'>, change: ConsultationChange): string {
+  if (!visit.patientId || visit.status !== 'Completed') return 'Open a completed treatment record to make a change.';
+  if (change.kind === 'correct') {
+    if (change.type !== visit.type && !CONSULTATION_TYPES.some(type => type === change.type)) return 'Choose a valid visit type.';
+    if (change.notes.length > 5000) return 'Clinical notes must be 5000 characters or fewer.';
+    if (change.type === visit.type && change.notes.trim() === visit.notes) return 'Change the visit type or clinical notes before saving.';
+  } else if (visit.visitBilling?.status !== 'pending') {
+    return 'This visit no longer has a pending charge.';
+  }
+  if (change.kind !== 'post-charge' && (!change.reason.trim() || change.reason.length > 500)) {
+    return 'Enter a reason (up to 500 characters).';
+  }
+  return '';
+}
 
 /** Value for a `datetime-local` input in the device's local timezone. */
 export function toLocalDateTimeValue(value: Date | string = new Date()): string {
@@ -78,7 +93,8 @@ export function consultationMatchesPatient(consultation: Consultation, patient: 
  */
 export function consultationValidationError(
   draft: ConsultationDraft,
-  inventory: InventoryItem[]
+  inventory: InventoryItem[],
+  checkStock = true,
 ): string {
   if (!draft.patientId) return 'Choose a patient before recording a treatment.';
   if (!draft.staffUid || !draft.staffName.trim()) return 'Sign in before recording a treatment.';
@@ -112,13 +128,13 @@ export function consultationValidationError(
     if (!Number.isSafeInteger(line.quantity) || line.quantity < 1 || line.quantity > 10_000) {
       return 'Use whole positive quantities.';
     }
-    if (!Number.isFinite(line.unitPrice) || line.unitPrice < 0) {
+    if (!line.noCharge && (!Number.isFinite(line.unitPrice) || line.unitPrice < 0)) {
       return `The price for ${line.itemName} is invalid. Reload inventory and retry.`;
     }
     if (line.dose.length > 200) return 'A dose must be 200 characters or fewer.';
     if (line.notes.length > 500) return 'A treatment note must be 500 characters or fewer.';
 
-    if (isStockTreatment(line)) {
+    if (checkStock && isStockTreatment(line)) {
       const item = inventory.find(entry => entry.itemCode === line.itemCode);
       if (!item) {
         return `${line.itemName} is not loaded. Load the inventory item before recording it.`;

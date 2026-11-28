@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { loadSource } from './helpers/tsx-harness.mjs';
 
 const values = loadSource('../../lib/consultation-values.ts');
+const billing = loadSource('../../lib/billing-values.ts');
+const visitBilling = loadSource('../../lib/visit-billing-values.ts');
 
 test('legacy visit dates sort only when the calendar day can be determined', () => {
   for (const input of ['2024-02-29', '2/29/2024', '29/2/2024']) {
@@ -95,6 +97,38 @@ test('stock moves once for medicine/supply lines and services never change stock
   assert.equal(supply[0].stock, 1);
 });
 
+test('a visit quotes only positively priced lines marked for billing', () => {
+  const quote = visitBilling.quoteVisitBilling([
+    line({ noCharge: true }),
+    line({ itemCode: 'GR-1', itemName: 'Grooming', category: 'Grooming', unitPrice: 120.25, quantity: 2 }),
+    line({ itemCode: 'SRV-0', itemName: 'Complimentary check', category: 'Service', unitPrice: 0 }),
+  ]);
+  assert.deepEqual(structuredClone(quote), {
+    amountMinor: 24050,
+    lines: [{ itemCode: 'GR-1', itemName: 'Grooming', category: 'Grooming', unitPriceMinor: 12025, quantity: 2 }],
+  });
+  assert.equal(visitBilling.quoteVisitBilling([]), null);
+  assert.throws(() => visitBilling.quoteVisitBilling([line({ unitPrice: 0.125 })]), /price/i);
+});
+
+test('automatic billing waits if the opening needs verification or already covers the visit time', () => {
+  const now = Date.now();
+  const reviewed = { cutoffKind: 'reviewed', cutoffMs: now };
+  assert.equal(visitBilling.canAutoPostVisitCharge(null, 1500, now), false);
+  assert.equal(visitBilling.canAutoPostVisitCharge(null, undefined, now), false);
+  assert.equal(visitBilling.canAutoPostVisitCharge(null, 0, now), true);
+  assert.equal(visitBilling.canAutoPostVisitCharge(reviewed, 1500, now), false);
+  assert.equal(visitBilling.canAutoPostVisitCharge(reviewed, 1500, now + 1), true);
+});
+
+test('posting an already dispensed visit increases the ledger without moving inventory', () => {
+  const now = Date.now();
+  const result = billing.calculateBillingTransition(null, 0, { kind: 'visit-charge', amountMinor: 24050 }, now);
+  assert.equal(result.next.balanceMinor, 24050);
+  assert.equal(result.stockMoves.length, 0);
+  assert.throws(() => billing.calculateBillingTransition(null, 1500, { kind: 'visit-charge', amountMinor: 24050 }, now), /verify/i);
+});
+
 test('legacy rows still match by patient name and fall back to the display date', () => {
   const legacy = {
     id: 'SOAP-1', date: '06/22/2026', client: patient.ownerName, patient: patient.name,
@@ -109,4 +143,11 @@ test('legacy rows still match by patient name and fall back to the display date'
     ...structured, patient: 'Another name'
   }, patient), true);
   assert.equal(values.consultationOccurredAt(structured), structured.occurredAt);
+});
+
+test('correcting old notes can keep the original nonstandard visit type', () => {
+  const visit = { patientId: 'patient-1', status: 'Completed', type: 'Custom legacy type', notes: 'Before' };
+  const change = { kind: 'correct', type: visit.type, notes: 'After', reason: 'Corrected transcription' };
+  assert.equal(values.consultationChangeError(visit, change), '');
+  assert.match(values.consultationChangeError(visit, { ...change, type: 'Another custom type' }), /valid visit type/);
 });

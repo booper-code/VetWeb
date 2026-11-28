@@ -28,20 +28,22 @@ const setValue = (dom, element, value) => {
 };
 
 async function renderActivity({
-  canEdit = true, onSave = async () => true, appointmentId = null, initialOccurredAt
+  canEdit = true, onSave = async () => true, appointmentId = null, initialOccurredAt,
+  onChangeVisit, consultations = [existing],
 } = {}) {
   const dom = domHarness();
   const calls = { saves: [], toasts: [] };
   const { ClinicalActivity } = loadSource('../../components/ClinicalActivity.tsx', {}, {
     window: dom.window, document: dom.window.document, navigator: dom.window.navigator
   });
-  await act(async () => dom.root.render(React.createElement(ClinicalActivity, {
-    patient, consultations: [existing], inventory, canEdit,
+  const render = selected => act(async () => dom.root.render(React.createElement(ClinicalActivity, {
+    patient: selected, consultations, inventory, canEdit, onChangeVisit,
     staffUid: 'editor-1', staffName: 'Synthetic Editor', appointmentId, initialOccurredAt,
     onSave: draft => { calls.saves.push(draft); return onSave(draft); },
     triggerToast: message => calls.toasts.push(message)
   })));
-  return { dom, calls };
+  await render(patient);
+  return { dom, calls, render };
 }
 
 test('clinical activity lists existing treatments with visit and recorded times', async () => {
@@ -114,12 +116,17 @@ test('a completed appointment opens a linked form with the visit time prefilled'
   } finally { await dom.close(); }
 });
 
-test('a viewer cannot open the treatment form', async () => {
-  const { dom } = await renderActivity({ canEdit: false });
+test('read-only clinical activity shows pending billing and corrections without write controls', async () => {
+  const { dom } = await renderActivity({
+    canEdit: false, onChangeVisit: async () => true,
+    consultations: [{ ...existing, modifiedAt: existing.recordedAt, visitBilling: { status: 'pending', amountMinor: 2500, lines: [] } }],
+  });
   try {
-    assert.equal([...dom.window.document.querySelectorAll('button')]
-      .some(element => element.textContent.includes('Record treatment')), false);
-    assert.match(dom.window.document.body.textContent, /View-only/);
+    const doc = dom.window.document;
+    assert.equal([...doc.querySelectorAll('button')]
+      .some(element => /Record treatment|Review billing|Correct visit/.test(element.textContent)), false);
+    assert.match(doc.body.textContent, /View-only/);
+    assert.match(doc.querySelector('article').textContent, /Modified.*Billing pending/);
   } finally { await dom.close(); }
 });
 
@@ -138,5 +145,44 @@ test('stock beyond the loaded amount is rejected before save', async () => {
       .find(element => element.textContent.includes('Add line')).click());
     assert.match(dom.window.document.querySelector('[role="alert"]').textContent, /Only 5/);
     assert.equal(calls.saves.length, 0);
+  } finally { await dom.close(); }
+});
+
+test('Grooming keeps supplies and services selectable, and a no-charge line is saved', async () => {
+  const { dom, calls } = await renderActivity();
+  const doc = dom.window.document;
+  const button = name => [...doc.querySelectorAll('button')].find(element => element.textContent.trim() === name);
+  try {
+    await act(() => button('Record treatment').click());
+    const item = doc.querySelector('select[aria-label="Treatment item"]');
+    const type = [...doc.querySelectorAll('label')].find(label => label.textContent.trim().startsWith('Visit type'));
+    await act(() => setValue(dom, type.querySelector('select'), 'Grooming'));
+    assert.deepEqual([...item.options].slice(1).map(option => option.value).sort(), ['MED-1', 'SRV-1']);
+    await act(() => setValue(dom, item, 'MED-1'));
+    await act(() => button('Add line').click());
+    const noCharge = doc.querySelector('[aria-label="No charge for Amoxicillin"]');
+    assert.ok(noCharge, 'a priced line can be explicitly waived');
+    await act(() => noCharge.click());
+    await act(() => button('Save treatment').click());
+    assert.equal(calls.saves[0].type, 'Grooming');
+    assert.equal(calls.saves[0].treatments[0].noCharge, true);
+  } finally { await dom.close(); }
+});
+
+test('retry keeps the reviewed billing decision if the opening was verified after an uncertain save', async () => {
+  const { dom, calls, render } = await renderActivity({ onSave: async () => { throw new Error('Result not confirmed'); } });
+  const doc = dom.window.document;
+  const button = name => [...doc.querySelectorAll('button')].find(element => element.textContent.trim() === name);
+  try {
+    await render({ ...patient, balance: 100 });
+    await act(() => button('Record treatment').click());
+    await act(() => setValue(dom, doc.querySelector('select[aria-label="Treatment item"]'), 'SRV-1'));
+    await act(() => button('Add line').click());
+    await act(() => button('Save treatment').click());
+    await render({ ...patient, balance: 100, billing: { cutoffKind: 'reviewed', cutoffMs: 0, balanceMinor: 10000 } });
+    await act(() => button('Save treatment').click());
+    assert.equal(calls.saves.length, 2);
+    assert.equal(calls.saves[0].deferBilling, true);
+    assert.deepEqual(calls.saves[1], calls.saves[0]);
   } finally { await dom.close(); }
 });

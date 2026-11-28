@@ -1,10 +1,11 @@
 import type { BillingCommit, BillingEntry, BillingOperation, BillingPage, PaymentReceipt } from '@/lib/billing';
 import { BILLING_TIME_ZONE, billingDayStartMs, calculateBillingTransition, readLegacyBalance, type ResolvedBillingDraft } from '@/lib/billing-values';
-import type { InventoryItem, PatientRecord } from '@/types';
+import type { InventoryItem, PatientRecord, VisitChargeSnapshot } from '@/types';
+import { prepareVisitCharge } from '@/lib/visit-billing-values';
 
 /** A demo-only ledger; the app owns its lifetime and never sends its contents to Firebase. */
 export function createDemoBilling() {
-  const entries = new Map<string, { operation: BillingOperation; entry: BillingEntry }>();
+  const entries = new Map<string, { operation?: BillingOperation; entry: BillingEntry }>();
   const startingBalances = new Map<string, Pick<PatientRecord, 'balance' | 'legacyBillingBalance'>>();
   const stockDeltas = new Map<string, number>();
   const conflict = () => Object.assign(new Error('This demo record changed.'), { name: 'ClinicalConflictError' });
@@ -20,6 +21,15 @@ export function createDemoBilling() {
       const entry = entries.get(entryId)?.entry;
       if (entry?.kind !== 'payment' || entry.patientId !== patientId) throw new Error('No matching demo receipt.');
       return { ...entry, reversed: entries.has(`reverse_${entryId}`) };
+    },
+    postVisit(id: string, quote: VisitChargeSnapshot, patient: PatientRecord, uid: string, now = Date.now()): BillingCommit {
+      const raw = patient.legacyBillingBalance === undefined ? patient.balance : patient.legacyBillingBalance;
+      const charge = prepareVisitCharge('demo-clinic', patient.id, id, uid, quote, patient.billing, raw, now);
+      if (entries.has(charge.id)) throw conflict();
+      const entry = { ...charge.entry, id: charge.id, recordedAtMs: now };
+      if (!startingBalances.has(patient.id)) startingBalances.set(patient.id, { balance: patient.balance, legacyBillingBalance: patient.legacyBillingBalance });
+      entries.set(charge.id, { entry });
+      return { entry, state: charge.state, patientRevision: (patient.revision ?? 0) + 1, stock: [] };
     },
     commit(input: BillingOperation, patient: PatientRecord, inventory: InventoryItem[], clinicName: string, uid: string, now = Date.now()): BillingCommit {
       const { draft, operationId, expectedPatientRevision } = input;

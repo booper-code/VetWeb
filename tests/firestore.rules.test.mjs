@@ -423,12 +423,14 @@ try {
     clinicId, collection: 'patients', id: consultPatientId, expectedRevision: null, action: 'save',
     data: { name: 'Consult Patient', ownerName: 'Consult Owner' }
   });
+  const visitTime = Timestamp.fromDate(new Date(Date.now() - 3_600_000));
   const treatmentBase = {
     date: '11/17/2026', client: 'Consult Owner', patient: 'Consult Patient',
     type: 'Consultation', status: 'Completed', notes: 'Day-end treatment entry',
     patientId: consultPatientId, appointmentId: null,
-    occurredAt: Timestamp.fromDate(new Date(Date.now() - 3_600_000)),
-    recordedAt: serverTimestamp(), staffUid: viewer.uid, staffName: 'Rules Editor'
+    occurredAt: visitTime, historySortAt: visitTime,
+    recordedAt: serverTimestamp(), staffUid: viewer.uid, staffName: 'Rules Editor',
+    requestFingerprint: 'a'.repeat(64)
   };
   await mutateClinicalRecord({
     clinicId, collection: 'consultations', id: 'CONS-SERVICE', expectedRevision: null, action: 'save',
@@ -436,7 +438,7 @@ try {
       ...treatmentBase,
       treatments: [{
         id: 'TRT-SVC', itemCode: 'SRV-CONS', itemName: 'Consultation', category: 'Service',
-        quantity: 1, unitPrice: 500, dose: '', notes: ''
+        quantity: 1, unitPrice: 500, noCharge: true, dose: '', notes: ''
       }],
       stockMoves: []
     }
@@ -486,7 +488,7 @@ try {
         ...treatmentBase,
         treatments: [{
           id: 'TRT-MED', itemCode: 'MED-CONS', itemName: 'Amoxicillin', category: 'Medicine',
-          quantity: 2, unitPrice: 5, dose: '1 tablet', notes: ''
+          quantity: 2, unitPrice: 5, noCharge: true, dose: '1 tablet', notes: ''
         }],
         stockMoves: [{ itemCode: 'MED-CONS', quantity: 2 }]
       }
@@ -506,7 +508,7 @@ try {
         ...treatmentBase,
         treatments: [{
           id: 'TRT-MED-2', itemCode: 'MED-CONS', itemName: 'Amoxicillin', category: 'Medicine',
-          quantity: 1, unitPrice: 5, dose: '', notes: ''
+          quantity: 1, unitPrice: 5, noCharge: true, dose: '', notes: ''
         }],
         stockMoves: [{ itemCode: 'MED-CONS', quantity: 1 }]
       }

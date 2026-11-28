@@ -38,6 +38,15 @@ test('billing commits and rules protect money, stock, receipt and clinic boundar
     '@/lib/billing-reconciliation': await compile('billing-reconciliation.ts'),
   });
   const { acknowledgeBillingPayment, commitBilling, loadBillingHistory, loadPaymentReceipt, loadUnconfirmedPayment } = await import(serviceUrl);
+  const visitUrl = await compile('consultations.ts', {
+    '@/lib/firebase': handles, '@/lib/clinical-mutations': mutationUrl, '@/lib/consultation-values': await compile('consultation-values.ts'),
+    '@/lib/visit-billing-values': await compile('visit-billing-values.ts', { '@/lib/billing-values': valuesUrl }),
+    '@/lib/billing': serviceUrl,
+    '@/lib/clinic-pages': await compile('clinic-pages.ts', {
+      '@/lib/firebase': handles, '@/lib/stock-alert-values': await compile('stock-alert-values.ts'),
+    }),
+  });
+  const visits = await import(visitUrl);
   const { mutateClinicalRecord } = await import(mutationUrl);
   const clinicId = `billing-${Date.now()}`;
   const localTime = Math.floor(Date.now() / 60000) * 60000;
@@ -102,6 +111,196 @@ test('billing commits and rules protect money, stock, receipt and clinic boundar
       ] }),
     });
     assert.equal(seeded.status, 200);
+
+    const visitFixture = async (patientId, balance, count, stockCount = 2) => {
+      await mutateClinicalRecord({ clinicId, collection: 'patients', id: patientId, expectedRevision: null,
+        action: 'save', data: { name: 'Fictional visit patient', balance: 0 } });
+      if (balance) {
+        const response = await fetch(`http://${host}/v1/projects/${projectId}/databases/(default)/documents:commit`, {
+          method: 'POST', headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ writes: [{
+            ...seed('patients', patientId, { balance: { integerValue: String(balance) } }),
+            updateMask: { fieldPaths: ['balance'] },
+          }] }),
+        });
+        assert.equal(response.status, 200);
+      }
+      const inventory = Array.from({ length: count }, (_, index) => ({
+        itemCode: `${patientId}-${index}`, itemName: `Fixture line ${index}`,
+        category: index < stockCount ? 'Medicine' : 'Grooming', stock: 8, sellingPrice: 12.25,
+      }));
+      await Promise.all(inventory.map(item => mutateClinicalRecord({ clinicId, collection: 'inventory',
+        id: item.itemCode, expectedRevision: null, action: 'save', data: item })));
+      const draft = {
+        operationId: `${patientId}-visit`, patientId, type: 'Grooming', notes: 'Original notes',
+        occurredAt: new Date(cutoffMs).toISOString(), staffUid: uid, staffName: 'Original clinician',
+        treatments: inventory.map((item, index) => ({ ...item,
+          id: item.itemCode, quantity: 2, unitPrice: item.sellingPrice, dose: '', notes: '', noCharge: index === 1,
+        })),
+      };
+      return { clinicId, draft, inventory, ...actor() };
+    };
+
+    await t.test('a full mixed visit dispenses both stock items once and posts its saved quote on review', async () => {
+      const input = await visitFixture('visit-ready', 0, 12);
+      await visits.saveConsultation(input);
+      await visits.saveConsultation(input);
+      const record = await get('consultations', input.draft.operationId);
+      assert.equal(record.visitBilling.status, 'pending');
+      assert.equal(await get('billingEntries', `VISIT-${record.id}`), undefined);
+      await denied(() => mutateClinicalRecord({ clinicId, collection: 'patients', id: record.patientId,
+        expectedRevision: 1, action: 'delete' }));
+      await visits.changeConsultation({ clinicId, patientId: record.patientId, id: record.id, expectedRevision: 1,
+        ...actor(), change: { kind: 'post-charge', expectedPatientRevision: 1 },
+      });
+      assert.equal((await get('consultations', record.id)).visitBilling.status, 'posted');
+      const charge = await get('billingEntries', `VISIT-${input.draft.operationId}`);
+      assert.equal(charge.consultationId, record.id);
+      assert.deepEqual(charge.lines, record.treatments);
+      assert.equal(charge.lines.filter(line => line.unitPriceMinor > 0).length, 11);
+      assert.equal(charge.amountMinor, 26950);
+      assert.deepEqual(charge.stockMoves, []);
+      assert.equal((await get('patients', 'visit-ready')).billing.seq, 1);
+      assert.equal((await get('inventory', 'visit-ready-0')).stock, 6);
+      assert.equal((await get('inventory', 'visit-ready-1')).stock, 6);
+      assert.equal((await get('inventory', 'visit-ready-2')).stock, 8);
+      assert.equal((await get('auditHeads', `consultations_${record.id}`)).seq, 2);
+    });
+
+    await t.test('an unconfirmed payment leaves clinical work saveable while its charge waits for recovery', async () => {
+      const input = await visitFixture('visit-recovery', 1500, 1);
+      await apply('visit-recovery', 'opening-visit-recovery', 1, {
+        ...verify, cutoffMs: cutoffMs - 60000,
+      });
+      await apply('visit-recovery', 'payment-visit-recovery', 2, { ...payment, amountMinor: 1000 });
+      await visits.saveConsultation(input);
+      const id = input.draft.operationId;
+      assert.equal((await get('consultations', id)).visitBilling.status, 'pending');
+      assert.equal((await get('inventory', 'visit-recovery-0')).stock, 6);
+      const post = () => visits.changeConsultation({ clinicId, patientId: 'visit-recovery', id, expectedRevision: 1,
+        ...actor(), change: { kind: 'post-charge', expectedPatientRevision: 3 },
+      });
+      await assert.rejects(post, /unconfirmed payment/i);
+      await settle('visit-recovery', 'payment-visit-recovery', 2, { ...payment, amountMinor: 1000 });
+      await post();
+      assert.equal((await get('consultations', id)).visitBilling.status, 'posted');
+      assert.equal((await get('inventory', 'visit-recovery-0')).stock, 6);
+    });
+
+    await t.test('a ready appointment-linked visit with one dispense and a full catalog quote posts on save', async () => {
+      const input = await visitFixture('visit-linked', 0, 12, 1);
+      const appointmentId = 'completed-visit';
+      const response = await fetch(`http://${host}/v1/projects/${projectId}/databases/(default)/documents:commit`, {
+        method: 'POST', headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ writes: [seed('appointments', appointmentId, {
+          patientId: { stringValue: 'visit-linked' }, status: { stringValue: 'completed' },
+        })] }),
+      });
+      assert.equal(response.status, 200);
+      await visits.saveConsultation({ ...input, draft: { ...input.draft, appointmentId,
+        treatments: input.draft.treatments.map(line => ({ ...line, noCharge: false })),
+      } });
+      const record = await get('consultations', input.draft.operationId);
+      assert.equal(record.visitBilling.status, 'posted');
+      assert.equal(record.appointmentId, appointmentId);
+      assert.equal((await get('billingEntries', `VISIT-${record.id}`)).amountMinor, 29400);
+      assert.equal((await get('inventory', 'visit-linked-0')).stock, 6);
+    });
+
+    await t.test('a visit price conflict leaves the ledger, visit and stock unchanged', async () => {
+      const input = await visitFixture('visit-stale', 0, 2);
+      const item = await get('inventory', 'visit-stale-0');
+      await mutateClinicalRecord({ clinicId, collection: 'inventory', id: item.itemCode, expectedRevision: 1,
+        action: 'save', data: { ...item, sellingPrice: 13 } });
+      await assert.rejects(() => visits.saveConsultation(input), /price|changed/i);
+      assert.equal(await get('consultations', input.draft.operationId), undefined);
+      assert.equal(await get('billingEntries', `VISIT-${input.draft.operationId}`), undefined);
+      assert.equal((await get('patients', 'visit-stale')).billing, undefined);
+      assert.equal((await get('inventory', 'visit-stale-0')).stock, 8);
+      assert.equal((await get('inventory', 'visit-stale-1')).stock, 8);
+    });
+
+    await t.test('a newly recorded pending quote must match the treatment snapshot', async () => {
+      const { draft } = await visitFixture('visit-quote', 1500, 1, 0);
+      const occurredAt = fs.Timestamp.fromDate(new Date(draft.occurredAt));
+      const line = draft.treatments[0];
+      const treatment = { id: line.id, itemCode: line.itemCode, itemName: line.itemName, category: line.category,
+        quantity: 2, unitPrice: 12.25, unitPriceMinor: 1225, dose: '', notes: '' };
+      const quotedLine = { itemCode: line.itemCode, itemName: line.itemName, category: line.category, quantity: 3, unitPriceMinor: 1225 };
+      await denied(() => mutateClinicalRecord({ clinicId, collection: 'consultations', id: draft.operationId,
+        action: 'save', expectedRevision: null, data: {
+          patientId: draft.patientId, patient: 'Fictional visit patient', client: '', status: 'Completed',
+          date: '11/28/2026', type: 'Grooming', notes: '', staffUid: uid, staffName: 'Fixture',
+          appointmentId: null, occurredAt, historySortAt: occurredAt, recordedAt: fs.serverTimestamp(),
+          requestFingerprint: 'a'.repeat(64), stockMoves: [], treatments: [treatment],
+          visitBilling: { status: 'pending', amountMinor: 3675, lines: [quotedLine] },
+        } }));
+    });
+
+    await t.test('verification leaves a cutoff-day visit pending and competing reviews post at most once', async () => {
+      const input = await visitFixture('visit-pending', 1500, 1);
+      await visits.saveConsultation(input);
+      const id = input.draft.operationId;
+      assert.equal((await get('consultations', id))?.visitBilling.status, 'pending');
+      const opening = await apply('visit-pending', 'opening-visit', 1, verify);
+      assert.equal(await get('billingEntries', `VISIT-${id}`), undefined);
+      const review = { clinicId, patientId: 'visit-pending', id, expectedRevision: 1, ...actor() };
+      const post = () => visits.changeConsultation({ ...review, change: { kind: 'post-charge', expectedPatientRevision: opening.patientRevision } });
+      const attempts = await Promise.allSettled([post(), post()]);
+      const posted = attempts.find(attempt => attempt.status === 'fulfilled')?.value;
+      assert.ok(posted, 'at least one reviewer should post the pending charge');
+      const replay = await post();
+      assert.equal(replay.consultation.revision, posted.consultation.revision);
+      await assert.rejects(() => visits.changeConsultation({ ...review,
+        change: { kind: 'waive-charge', reason: 'Already included' },
+      }), /changed/i);
+      const visit = await get('consultations', id);
+      assert.equal(visit.visitBilling.status, 'posted');
+      const patient = await get('patients', 'visit-pending');
+      assert.equal(patient.billing.balanceMinor, 122450);
+      assert.equal(patient.billing.seq, 2);
+      assert.equal((await get('billingEntries', `VISIT-${id}`)).amountMinor, 2450);
+      assert.equal((await get('inventory', 'visit-pending-0')).stock, 6);
+
+      const coveredId = 'after-opening-covered-visit';
+      await visits.saveConsultation({ ...input, draft: { ...input.draft, operationId: coveredId } });
+      assert.equal((await get('consultations', coveredId)).visitBilling.status, 'pending');
+      assert.equal(await get('billingEntries', `VISIT-${coveredId}`), undefined);
+    });
+
+    await t.test('a different editor can correct paid clinical notes with an immutable audit snapshot', async () => {
+      const input = await visitFixture('visit-corrected', 0, 1);
+      const saved = await visits.saveConsultation(input);
+      const paid = await apply('visit-corrected', 'paid-visit', 2, { ...payment, amountMinor: 2450 });
+      await settle('visit-corrected', 'paid-visit', 2, { ...payment, amountMinor: 2450 });
+      assert.equal(paid.state.balanceMinor, 0);
+      const record = { clinicId, patientId: 'visit-corrected', id: saved.consultation.id, expectedRevision: 1 };
+      const change = { kind: 'correct', type: 'Follow-up', notes: 'Corrected notes', reason: 'Wrong visit type' };
+      select('outsider');
+      try {
+        await denied(() => visits.changeConsultation({ ...record, change, ...actor() }));
+      } finally {
+        select('editor');
+      }
+      try {
+        await visits.changeConsultation({ ...record, change, ...actor() });
+        const after = await get('consultations', record.id);
+        const history = await get('consultationCorrections', after.lastCorrectionId);
+        assert.equal(after.staffUid, uid);
+        assert.equal(after.notes, 'Corrected notes');
+        assert.equal(after.type, 'Follow-up');
+        assert.equal(history.previousNotes, 'Original notes');
+        assert.equal(history.previousType, 'Grooming');
+        assert.equal(history.actorUid, actor().uid);
+        await denied(() => fs.updateDoc(ref('consultationCorrections', after.lastCorrectionId, clients.editor), { previousNotes: 'Altered' }));
+        await assert.rejects(() => visits.changeConsultation({ ...record, change: { ...change, notes: 'Stale edit' }, ...actor() }), /changed/i);
+        assert.equal((await get('patients', 'visit-corrected')).billing.seq, 2);
+        assert.equal((await get('patients', 'visit-corrected')).billing.balanceMinor, 0);
+        assert.equal((await get('inventory', 'visit-corrected-0')).stock, 6);
+      } finally {
+        select('owner');
+      }
+    });
 
     const opened = await apply('legacy', 'opening-legacy', 0, verify);
     assert.equal(opened.state.balanceMinor, 120000);
@@ -342,10 +541,11 @@ test('billing commits and rules protect money, stock, receipt and clinic boundar
             time: fs.serverTimestamp(), seq: 1, eventId: 'combined-treatment-audit' };
           tx.set(ref('consultations', treatmentId), {
             id: treatmentId, revision: 1, date: '11/18/2026', client: '', patient: patient.name,
-            type: 'Consultation', status: 'Completed', notes: 'Fixture', patientId: 'zero',
-            appointmentId: null, occurredAt: fs.Timestamp.fromMillis(cutoffMs), recordedAt: fs.serverTimestamp(),
-            staffUid: uid, staffName: 'Fixture', treatments: [{ id: 'T1', itemCode: 'MED-2', itemName: 'MED-2',
-              category: 'Medicine', quantity: 1, unitPrice: 125.25, dose: '', notes: '' }],
+             type: 'Consultation', status: 'Completed', notes: 'Fixture', patientId: 'zero',
+             appointmentId: null, occurredAt: fs.Timestamp.fromMillis(cutoffMs), recordedAt: fs.serverTimestamp(),
+             historySortAt: fs.Timestamp.fromMillis(cutoffMs), requestFingerprint: 'a'.repeat(64),
+             staffUid: uid, staffName: 'Fixture', treatments: [{ id: 'T1', itemCode: 'MED-2', itemName: 'MED-2',
+               category: 'Medicine', quantity: 1, unitPrice: 125.25, noCharge: true, dose: '', notes: '' }],
             stockMoves: [{ itemCode: 'MED-2', quantity: 1 }],
           });
           tx.set(ref('auditHeads', `consultations_${treatmentId}`), metadata);

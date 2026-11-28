@@ -1,153 +1,216 @@
-import type { Consultation, ConsultationDraft, InventoryItem, TreatmentLine } from '@/types';
+import type { DocumentData } from 'firebase/firestore';
+import type { Consultation, ConsultationChange, ConsultationDraft, InventoryItem, TreatmentLine } from '@/types';
 import { initializeFirebase } from '@/lib/firebase';
-import { mutateClinicalRecords } from '@/lib/clinical-mutations';
-import { consultationFromDocument } from '@/lib/clinic-pages';
-import {
-  consultationValidationError,
-  isStockTreatment,
-  MAX_STOCK_LINES
-} from '@/lib/consultation-values';
+import { ClinicalConflictError, prepareClinicalWrites, type ClinicalMutation } from '@/lib/clinical-mutations';
+import { consultationFromDocument, inventoryFromDocument } from '@/lib/clinic-pages';
+import { operationFingerprint } from '@/lib/billing';
+import { consultationChangeError, consultationValidationError, isStockTreatment } from '@/lib/consultation-values';
+import { canAutoPostVisitCharge, prepareVisitCharge, quoteVisitBilling } from '@/lib/visit-billing-values';
 
-/**
- * Records one completed treatment visit and, in the same audited transaction,
- * decrements stock for medicine/supply lines. Clinical content is never created
- * automatically; the caller must have an online clinic session.
- */
-export async function saveConsultation(input: {
-  clinicId: string;
-  draft: ConsultationDraft;
-  inventory: InventoryItem[];
-}): Promise<{ consultation: Consultation; inventory: InventoryItem[] }> {
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    throw new Error('Reconnect before recording a treatment. Clinical writes are not queued offline.');
+type VisitActor = { clinicId: string; uid: string; assertWorkspace: () => void };
+type VisitCommit = { consultation: Consultation; patient?: DocumentData; inventory: InventoryItem[] };
+const operationIdPattern = /^[A-Za-z0-9-]{1,94}$/;
+
+async function connectVisit(actor: VisitActor) {
+  if (!actor.clinicId || actor.clinicId === 'demo-clinic' || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+    throw new Error('Connect to the clinic before saving a treatment. Clinical writes are not queued offline.');
   }
-  const invalid = consultationValidationError(input.draft, input.inventory);
+  actor.assertWorkspace();
+  const connection = await initializeFirebase();
+  const assertCurrent = () => {
+    actor.assertWorkspace();
+    if (connection.auth.currentUser?.uid !== actor.uid) throw new Error('The signed-in account changed. Reopen the visit.');
+  };
+  assertCurrent();
+  return { ...connection, assertCurrent };
+}
+
+/** One idempotent transaction for the visit, any dispense, and a ready ledger charge. */
+export async function saveConsultation(input: VisitActor & { draft: ConsultationDraft }): Promise<VisitCommit> {
+  const { clinicId, draft, uid } = input;
+  const id = draft.operationId;
+  if (!id || !operationIdPattern.test(id) || draft.staffUid !== uid) throw new Error('Open a new treatment form before saving.');
+  const { db, firestore: fs, assertCurrent } = await connectVisit(input);
+  const requestFingerprint = await operationFingerprint(draft);
+  const visitRef = fs.doc(db, 'clinics', clinicId, 'consultations', id);
+  const patientRef = fs.doc(db, 'clinics', clinicId, 'patients', draft.patientId);
+  const invalid = consultationValidationError(draft, [], false);
   if (invalid) throw new Error(invalid);
-  if (!input.clinicId || input.clinicId === 'demo-clinic') throw new Error('A connected clinic is required for cloud treatment records.');
+  // Large visits keep their reviewed service prices while their stock and any
+  // ledger mutation commit together. Reading each service in the same commit's
+  // verification set would exceed Firestore's rules expression budget.
+  const reviewedServices = draft.treatments.length > 4
+    ? new Map(await Promise.all(draft.treatments.filter(line => !isStockTreatment(line)).map(async line => [
+      line.itemCode, (await fs.getDocFromServer(fs.doc(db, 'clinics', clinicId, 'inventory', line.itemCode))).data(),
+    ] as const)))
+    : null;
 
-  const { db, firestore: fs, auth } = await initializeFirebase();
-  const uid = auth.currentUser?.uid;
-  if (!uid) throw new Error('Sign in before recording a treatment.');
+  return fs.runTransaction(db, async tx => {
+    assertCurrent();
+    const previous = (await tx.get(visitRef)).data();
+    if (previous) {
+      if (previous.staffUid !== uid || previous.requestFingerprint !== requestFingerprint) {
+        throw new Error('This form already saved a visit. Close it and check the dossier before recording another.');
+      }
+      return { consultation: consultationFromDocument(id, previous), inventory: [] };
+    }
+    const patient = (await tx.get(patientRef)).data();
+    if (!patient) throw new Error('Patient not found in this clinic. Reload the dossier.');
+    if (draft.appointmentId) {
+      const appointment = (await tx.get(fs.doc(db, 'clinics', clinicId, 'appointments', draft.appointmentId))).data();
+      if (appointment?.patientId !== draft.patientId || appointment?.status !== 'completed') {
+        throw new Error('Only a completed appointment for this patient can be linked.');
+      }
+    }
 
-  const patientRef = fs.doc(db, 'clinics', input.clinicId, 'patients', input.draft.patientId);
-  const patient = await fs.getDoc(patientRef);
-  if (!patient.exists()) throw new Error('Patient not found in this clinic. Reload the patient list.');
+    const treatments: TreatmentLine[] = [];
+    const inventory: InventoryItem[] = [];
+    const stockWrites: ClinicalMutation[] = [];
+    for (const line of draft.treatments) {
+      const item = reviewedServices && !isStockTreatment(line) ? reviewedServices.get(line.itemCode)
+        : (await tx.get(fs.doc(db, 'clinics', clinicId, 'inventory', line.itemCode))).data();
+      if (!item || item.itemCode !== line.itemCode) throw new Error(`${line.itemName} is no longer in the catalog.`);
+      if ((!line.noCharge && item.sellingPrice !== line.unitPrice) || item.category !== line.category || item.itemName !== line.itemName) {
+        throw new Error(`The catalog changed for ${line.itemName}. Remove and add the line again to review the current item.`);
+      }
+      const current = inventoryFromDocument(line.itemCode, item);
+      treatments.push({
+        id: line.id, itemCode: line.itemCode, itemName: current.itemName, category: current.category,
+        quantity: line.quantity, unitPrice: current.sellingPrice, dose: line.dose, notes: line.notes,
+        ...(line.noCharge ? { noCharge: true } : {}),
+      });
+      if (isStockTreatment(current)) {
+        if (!Number.isSafeInteger(item.stock) || item.stock < line.quantity) {
+          throw new Error(`Only ${current.stock} ${current.itemName} left in stock.`);
+        }
+        const stock = item.stock - line.quantity;
+        const revision = item.revision ?? 0;
+        stockWrites.push({ clinicId, collection: 'inventory', id: line.itemCode, expectedRevision: revision, action: 'save', data: { ...item, stock } });
+        inventory.push({ ...current, stock, revision: revision + 1 });
+      }
+    }
 
-  if (input.draft.appointmentId) {
-    const appointment = await fs.getDoc(
-      fs.doc(db, 'clinics', input.clinicId, 'appointments', input.draft.appointmentId)
-    );
-    if (!appointment.exists() || appointment.data().patientId !== input.draft.patientId) {
-      throw new Error('The linked appointment no longer matches this patient.');
-    }
-    if (appointment.data().status !== 'completed') {
-      throw new Error('Only a completed appointment can be linked to a treatment record.');
-    }
-  }
-
-  // Rebuild every line from the clinic inventory: names, categories and prices
-  // cannot be spoofed, and stock cannot be taken from an unloaded item.
-  const treatments: TreatmentLine[] = [];
-  const inventoryWrites: { data: InventoryItem; expectedRevision: number }[] = [];
-  for (const line of input.draft.treatments) {
-    const itemRef = fs.doc(db, 'clinics', input.clinicId, 'inventory', line.itemCode);
-    const itemSnapshot = await fs.getDoc(itemRef);
-    if (!itemSnapshot.exists()) {
-      throw new Error(`${line.itemName} is not available in this clinic. Reload inventory and retry.`);
-    }
-    const item = itemSnapshot.data();
-    const stock = Number.isFinite(item.stock) ? item.stock : 0;
-    const category: InventoryItem['category'] =
-      ['Medicine', 'Supplies', 'Service', 'Grooming'].includes(item.category) ? item.category : 'Supplies';
-    if (isStockTreatment({ category }) && line.quantity > stock) {
-      throw new Error(`Only ${stock} ${typeof item.itemName === 'string' ? item.itemName : line.itemName} left in stock.`);
-    }
-    treatments.push({
-      id: line.id,
-      itemCode: line.itemCode,
-      itemName: typeof item.itemName === 'string' ? item.itemName : line.itemName,
-      category,
-      quantity: line.quantity,
-      unitPrice: Number.isFinite(item.sellingPrice) ? item.sellingPrice : 0,
-      dose: line.dose,
-      notes: line.notes
-    });
-    if (isStockTreatment({ category })) {
-      inventoryWrites.push({
-        data: { ...(item as InventoryItem), itemCode: line.itemCode, stock: stock - line.quantity },
-        expectedRevision: Number.isSafeInteger(item.revision) ? item.revision : 0
+    const now = Date.now();
+    const occurredAt = fs.Timestamp.fromDate(new Date(draft.occurredAt));
+    const quote = quoteVisitBilling(treatments);
+    const autoPost = quote && !draft.deferBilling && canAutoPostVisitCharge(patient.billing, patient.balance, occurredAt.toMillis(), quote.amountMinor, stockWrites.length);
+    const recovery = autoPost && (await tx.get(fs.doc(db, 'clinics', clinicId, 'billingPaymentRecovery', uid, 'patients', draft.patientId))).exists();
+    const charge = quote && autoPost && !recovery
+      ? prepareVisitCharge(clinicId, draft.patientId, id, uid, quote, patient.billing, patient.balance, now)
+      : null;
+    const billingStatus = quote ? charge ? 'posted' : 'pending' : null;
+    const billablePrices = new Map(quote?.lines.map(line => [line.itemCode, line.unitPriceMinor]));
+    const savedLines = [...treatments.filter(isStockTreatment), ...treatments.filter(line => !isStockTreatment(line))]
+      .map(({ itemCode, itemName, category, quantity }) => ({
+        itemCode, itemName, category, quantity, unitPriceMinor: billablePrices.get(itemCode) ?? 0,
+      }));
+    const guardRef = fs.doc(db, 'clinics', clinicId, 'patientVisitBilling', draft.patientId);
+    const addGuard = billingStatus === 'pending' && !patient.billing && (patient.balance ?? 0) === 0;
+    const data = {
+      date: occurredAt.toDate().toLocaleDateString(),
+      client: typeof patient.ownerName === 'string' ? patient.ownerName : '',
+      patient: typeof patient.name === 'string' ? patient.name : '',
+      type: draft.type,
+      status: 'Completed',
+      notes: draft.notes,
+      patientId: draft.patientId,
+      appointmentId: draft.appointmentId || null,
+      occurredAt,
+      historySortAt: occurredAt,
+      recordedAt: fs.serverTimestamp(),
+      staffUid: uid,
+      staffName: draft.staffName.trim(),
+      treatments: savedLines,
+      treatmentDetails: treatments.map(({ itemCode, id, unitPrice, dose, notes, noCharge = false }) =>
+        ({ itemCode, id, unitPrice, dose, notes, noCharge })),
+      stockMoves: treatments.filter(isStockTreatment).map(({ itemCode, quantity }) => ({ itemCode, quantity })),
+      requestFingerprint,
+      ...(billingStatus ? { visitBilling: { status: billingStatus } } : {}),
+    };
+    const writes: ClinicalMutation[] = [{ clinicId, collection: 'consultations', id, expectedRevision: null, action: 'save', data }];
+    const patientAfter = charge && { ...patient, billing: charge.state, revision: (patient.revision ?? 0) + 1 };
+    if (patientAfter) writes.push({ clinicId, collection: 'patients', id: draft.patientId, expectedRevision: patient.revision ?? 0, action: 'save', data: patientAfter });
+    const stage = await prepareClinicalWrites(db, fs, tx, [...writes, ...stockWrites]);
+    assertCurrent();
+    stage(uid);
+    if (addGuard) tx.set(guardRef, { consultationId: id });
+    if (charge) {
+      tx.set(fs.doc(db, 'clinics', clinicId, 'billingEntries', charge.id), {
+        ...charge.entry, lines: savedLines, requestFingerprint, recordedAt: fs.serverTimestamp(),
       });
     }
-  }
-  if (inventoryWrites.length > MAX_STOCK_LINES) {
-    throw new Error(`Apply at most ${MAX_STOCK_LINES} stock items per treatment record.`);
-  }
+    return {
+      consultation: consultationFromDocument(id, { ...data, revision: 1, recordedAt: new Date(now).toISOString() }),
+      patient: patientAfter || undefined,
+      inventory,
+    };
+  });
+}
 
-  const occurredAt = fs.Timestamp.fromDate(new Date(input.draft.occurredAt));
-  const data = {
-    date: new Date(input.draft.occurredAt).toLocaleDateString(),
-    client: typeof patient.data().ownerName === 'string' ? patient.data().ownerName : '',
-    patient: typeof patient.data().name === 'string' ? patient.data().name : '',
-    type: input.draft.type,
-    status: 'Completed',
-    notes: input.draft.notes,
-    patientId: input.draft.patientId,
-    appointmentId: input.draft.appointmentId || null,
-    occurredAt,
-    historySortAt: occurredAt,
-    recordedAt: fs.serverTimestamp(),
-    staffUid: uid,
-    staffName: input.draft.staffName.trim(),
-    treatments,
-    stockMoves: treatments.filter(line => isStockTreatment(line)).map(line => ({
-      itemCode: line.itemCode,
-      quantity: line.quantity
-    }))
-  };
+/** Review or correct a completed visit against its displayed revision. */
+export async function changeConsultation(input: VisitActor & {
+  patientId: string; id: string; expectedRevision: number; change: ConsultationChange;
+}): Promise<VisitCommit> {
+  const { clinicId, patientId, id, uid, expectedRevision, change } = input;
+  const { db, firestore: fs, assertCurrent } = await connectVisit(input);
+  const visitRef = fs.doc(db, 'clinics', clinicId, 'consultations', id);
+  const patientRef = fs.doc(db, 'clinics', clinicId, 'patients', patientId);
+  const correctionRef = fs.doc(fs.collection(db, 'clinics', clinicId, 'consultationCorrections'));
 
-  const saved = await mutateClinicalRecords([
-    {
-      clinicId: input.clinicId,
-      collection: 'consultations',
-      expectedRevision: null,
-      action: 'save',
-      data
-    },
-    ...inventoryWrites.map(write => ({
-      clinicId: input.clinicId,
-      collection: 'inventory' as const,
-      id: write.data.itemCode,
-      expectedRevision: write.expectedRevision,
-      action: 'save' as const,
-      data: write.data
-    }))
-  ]);
-
-  const consultationResult = saved[0];
-  const inventory = inventoryWrites.map((write, index) => ({
-    ...write.data,
-    revision: saved[index + 1]?.revision
-  }));
-
-  let consultation: Consultation = {
-    ...data,
-    id: consultationResult.id,
-    revision: consultationResult.revision,
-    occurredAt: new Date(input.draft.occurredAt).toISOString(),
-    historySortAt: new Date(input.draft.occurredAt).toISOString(),
-    recordedAt: new Date().toISOString(),
-    appointmentId: data.appointmentId,
-    treatments
-  } as unknown as Consultation;
-
-  try {
-    const confirmed = await fs.getDoc(
-      fs.doc(db, 'clinics', input.clinicId, 'consultations', consultationResult.id)
-    );
-    if (confirmed.exists()) consultation = consultationFromDocument(confirmed.id, confirmed.data());
-  } catch {
-    // The audited commit succeeded; a failed readback is not a failed save.
-  }
-
-  return { consultation, inventory };
+  return fs.runTransaction(db, async tx => {
+    assertCurrent();
+    const before = (await tx.get(visitRef)).data();
+    if (!before || before.patientId !== patientId) throw new ClinicalConflictError();
+    const visit = consultationFromDocument(id, before);
+    if ((visit.revision ?? 0) !== expectedRevision) {
+      if (change.kind === 'post-charge' && visit.visitBilling?.status === 'posted') {
+        return { consultation: visit, patient: (await tx.get(patientRef)).data(), inventory: [] };
+      }
+      throw new ClinicalConflictError();
+    }
+    const invalid = consultationChangeError(visit, change);
+    if (invalid) throw new Error(invalid);
+    const now = Date.now();
+    const data = { ...before };
+    const writes: ClinicalMutation[] = [{ clinicId, collection: 'consultations', id, expectedRevision, action: 'save', data }];
+    let patientAfter: DocumentData | undefined;
+    let charge: ReturnType<typeof prepareVisitCharge> | undefined;
+    if (change.kind === 'correct') {
+      Object.assign(data, { type: change.type, notes: change.notes.trim(), modifiedAt: fs.serverTimestamp(),
+        correctionReason: change.reason.trim(), lastCorrectionId: correctionRef.id });
+    } else if (change.kind === 'waive-charge') {
+      data.visitBilling = { ...before.visitBilling, status: 'waived', reason: change.reason.trim() };
+    } else {
+      const patient = (await tx.get(patientRef)).data();
+      if (!patient || (patient.revision ?? 0) !== change.expectedPatientRevision) throw new ClinicalConflictError();
+      if ((await tx.get(fs.doc(db, 'clinics', clinicId, 'billingPaymentRecovery', uid, 'patients', patientId))).exists()) {
+        throw new Error('Retry the unconfirmed payment in Patient billing before posting this charge.');
+      }
+      charge = prepareVisitCharge(clinicId, patientId, id, uid, visit.visitBilling!, patient.billing, patient.balance, now);
+      patientAfter = { ...patient, billing: charge.state, revision: change.expectedPatientRevision + 1 };
+      writes.push({ clinicId, collection: 'patients', id: patientId, expectedRevision: change.expectedPatientRevision, action: 'save', data: patientAfter });
+      data.visitBilling = { ...before.visitBilling, status: 'posted' };
+    }
+    const stage = await prepareClinicalWrites(db, fs, tx, writes);
+    assertCurrent();
+    stage(uid);
+    if (charge) {
+      tx.set(fs.doc(db, 'clinics', clinicId, 'billingEntries', charge.id), {
+        ...charge.entry, lines: before.treatments, requestFingerprint: before.requestFingerprint, recordedAt: fs.serverTimestamp(),
+      });
+    }
+    if (change.kind === 'correct') {
+      tx.set(correctionRef, {
+        consultationId: id, patientId, actorUid: uid, time: fs.serverTimestamp(), revision: expectedRevision + 1,
+        previousType: before.type, previousNotes: before.notes, reason: data.correctionReason,
+      });
+    }
+    return {
+      consultation: consultationFromDocument(id, {
+        ...data, revision: expectedRevision + 1, ...(change.kind === 'correct' ? { modifiedAt: new Date(now).toISOString() } : {}),
+      }),
+      patient: patientAfter,
+      inventory: [],
+    };
+  });
 }

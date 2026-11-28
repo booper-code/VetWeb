@@ -2,7 +2,7 @@
 
 import { Fragment, useMemo, useRef, useState } from 'react';
 import { Activity, Loader2, PlusCircle, Stethoscope, X } from 'lucide-react';
-import type { Consultation, ConsultationDraft, InventoryItem, PatientRecord, TreatmentLine } from '@/types';
+import type { Consultation, ConsultationChange, ConsultationDraft, InventoryItem, PatientRecord, TreatmentLine } from '@/types';
 import {
   CONSULTATION_TYPES,
   MAX_STOCK_LINES,
@@ -13,8 +13,13 @@ import {
   isStockTreatment,
   toLocalDateTimeValue
 } from '@/lib/consultation-values';
+import { canAutoPostVisitCharge, quoteVisitBilling } from '@/lib/visit-billing-values';
+import { formatBillingAmount } from '@/lib/billing-values';
+import { ConsultationActions } from '@/components/ConsultationActions';
 
 const newLineId = () => `TRT-${crypto.randomUUID()}`;
+const suggestedCategory = (type: string): InventoryItem['category'] =>
+  type === 'Grooming' ? 'Grooming' : ['Vaccination', 'Deworming'].includes(type) ? 'Medicine' : 'Service';
 
 export const ClinicalActivity = ({
   patient,
@@ -27,6 +32,7 @@ export const ClinicalActivity = ({
   appointmentId = null,
   initialOccurredAt,
   onSave,
+  onChangeVisit,
   triggerToast
 }: {
   patient: PatientRecord;
@@ -39,6 +45,7 @@ export const ClinicalActivity = ({
   appointmentId?: string | null;
   initialOccurredAt?: string;
   onSave: (draft: ConsultationDraft) => Promise<boolean>;
+  onChangeVisit?: (visit: Consultation, change: ConsultationChange) => Promise<boolean>;
   triggerToast: (msg: string) => void;
 }) => {
   const linkedVisitTime = appointmentId ? toLocalDateTimeValue(initialOccurredAt || new Date()) : '';
@@ -52,9 +59,12 @@ export const ClinicalActivity = ({
   const [quantity, setQuantity] = useState(1);
   const [dose, setDose] = useState('');
   const [lineNotes, setLineNotes] = useState('');
+  const [deferBilling, setDeferBilling] = useState(false);
   const [error, setError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const saving = useRef(false);
+  const operationId = useRef<string | null>(null);
+  const submitted = useRef<{ key: string; draft: ConsultationDraft } | null>(null);
 
   const patientConsultations = useMemo(() => {
     const matching = consultations.filter(entry => consultationMatchesPatient(entry, patient));
@@ -64,8 +74,25 @@ export const ClinicalActivity = ({
 
   const selectedItem = inventory.find(entry => entry.itemCode === itemCode) ?? null;
   const stockLineCount = lines.filter(isStockTreatment).length;
+  const recommendedCategory = suggestedCategory(type);
+  const recommended = inventory.filter(item => item.category === recommendedCategory);
+  const otherItems = inventory.filter(item => item.category !== recommendedCategory);
+  const billingPreview = useMemo(() => {
+    try { return { quote: quoteVisitBilling(lines) }; }
+    catch (error) { return { error: (error as Error).message }; }
+  }, [lines]);
+  const legacyBalance = patient.legacyBillingBalance === undefined ? patient.balance : patient.legacyBillingBalance;
+  const postsOnSave = canAutoPostVisitCharge(patient.billing, legacyBalance, Date.parse(occurredAt), billingPreview.quote?.amountMinor, stockLineCount);
+  const billingPending = deferBilling || !postsOnSave;
+  const itemOption = (item: InventoryItem) => (
+    <option key={item.itemCode} value={item.itemCode}>
+      {item.itemName} · {item.category}{isStockTreatment(item) ? ` · ${item.stock} left` : ''}
+    </option>
+  );
 
   const resetForm = () => {
+    operationId.current = null;
+    submitted.current = null;
     setOccurredAt(defaultOccurredAt());
     setType('Consultation');
     setNotes('');
@@ -74,6 +101,7 @@ export const ClinicalActivity = ({
     setQuantity(1);
     setDose('');
     setLineNotes('');
+    setDeferBilling(false);
     setError('');
     setShowForm(false);
   };
@@ -127,7 +155,9 @@ export const ClinicalActivity = ({
       return;
     }
     const visitTime = new Date(occurredAt);
-    const draft: ConsultationDraft = {
+    const intent: ConsultationDraft = {
+      operationId: operationId.current ??= crypto.randomUUID(),
+      deferBilling,
       patientId: patient.id,
       occurredAt: Number.isFinite(visitTime.getTime()) ? visitTime.toISOString() : '',
       type,
@@ -137,12 +167,15 @@ export const ClinicalActivity = ({
       staffUid,
       staffName
     };
-    const invalid = consultationValidationError(draft, inventory);
+    const key = JSON.stringify(intent);
+    const draft = submitted.current?.key === key ? submitted.current.draft : { ...intent, deferBilling: billingPending };
+    const invalid = consultationValidationError(draft, inventory, false) || billingPreview.error;
     if (invalid) {
       setError(invalid);
       return;
     }
     saving.current = true;
+    submitted.current = { key, draft };
     setIsSaving(true);
     setError('');
     try {
@@ -169,7 +202,7 @@ export const ClinicalActivity = ({
             Clinical activity
           </h4>
           <p className="text-xs text-content-hint mt-1">
-            Visit time is stored separately from the recorded/audit time. Medicine and supply lines move stock once; they do not add charges.
+            Record visit notes on their own, or add items to update stock and billing when you save.
           </p>
         </div>
         {canEdit && !showForm && (
@@ -194,7 +227,8 @@ export const ClinicalActivity = ({
       )}
 
       {showForm && canEdit && (
-        <div className="rounded-xl border border-brand-stroke bg-brand-wash/40 p-4 space-y-4">
+        <fieldset disabled={isSaving} className="min-w-0 rounded-xl border border-brand-stroke bg-brand-wash/40 p-4 space-y-4">
+          <legend className="sr-only">Record treatment details</legend>
           {appointmentId && (
             <p className="rounded-lg border border-brand-stroke bg-panel px-3 py-2 text-[11px] font-semibold text-brand-text-max">
               Linked to the completed appointment visit at {new Date(occurredAt).toLocaleString()}. Saving creates a separate treatment record; it does not change the appointment.
@@ -226,7 +260,8 @@ export const ClinicalActivity = ({
           </div>
 
           <div className="rounded-lg border border-outline-soft bg-panel p-3 space-y-3">
-            <p className="text-[10px] font-bold uppercase tracking-wider text-content-faint">Treatment &amp; service lines</p>
+            <p className="text-[10px] font-bold uppercase tracking-wider text-content-faint">Treatment &amp; service lines · Optional</p>
+            <p className="text-xs text-content-hint">Visit type suggests items. You can choose from the full catalog, and only added lines can be charged.</p>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
               <select
                 aria-label="Treatment item"
@@ -235,12 +270,8 @@ export const ClinicalActivity = ({
                 className="vc-input lg:col-span-2"
               >
                 <option value="">Choose medicine, supply or service…</option>
-                {inventory.map(item => (
-                  <option key={item.itemCode} value={item.itemCode}>
-                    {item.itemName} · {item.category}
-                    {isStockTreatment(item) ? ` · ${item.stock} left` : ''}
-                  </option>
-                ))}
+                {!!recommended.length && <optgroup label={`Suggested for ${type}`}>{recommended.map(itemOption)}</optgroup>}
+                {!!otherItems.length && <optgroup label={recommended.length ? 'Other catalog items' : 'All catalog items'}>{otherItems.map(itemOption)}</optgroup>}
               </select>
               <input
                 aria-label="Quantity"
@@ -293,6 +324,15 @@ export const ClinicalActivity = ({
                           {[line.dose, line.notes].filter(Boolean).join(' · ')}
                         </p>
                       )}
+                      {line.unitPrice !== 0 && <label className="mt-1 flex items-center gap-2 text-xs text-content-copy">
+                        <input type="checkbox" aria-label={`No charge for ${line.itemName}`} checked={line.noCharge === true}
+                          onChange={event => {
+                            const noCharge = event.currentTarget.checked;
+                            setLines(previous => previous.map(row => row.id === line.id ? { ...row, noCharge } : row));
+                            setError('');
+                          }} />
+                        No charge
+                      </label>}
                     </div>
                     <button
                       type="button"
@@ -311,6 +351,19 @@ export const ClinicalActivity = ({
                 {stockLineCount} stock line{stockLineCount === 1 ? '' : 's'} will be dispensed exactly once when saved.
               </p>
             )}
+            {billingPreview.error && <p className="text-xs text-danger-text">{billingPreview.error}</p>}
+            {billingPreview.quote && <>
+              <p className="text-xs font-semibold text-content-copy">
+                {billingPending ? 'Billing pending on save' : 'Charge on save'}: {formatBillingAmount(billingPreview.quote.amountMinor)}.
+                {billingPending && (stockLineCount === 2
+                  ? ' Save both stock updates now and review billing from the saved visit.'
+                  : ' You can review the charge after saving the visit.')}
+              </p>
+              {postsOnSave && <label className="flex items-center gap-2 text-xs text-content-copy">
+                <input type="checkbox" checked={deferBilling} onChange={event => setDeferBilling(event.target.checked)} />
+                Review billing later
+              </label>}
+            </>}
           </div>
 
           <label className="vc-label">
@@ -333,7 +386,7 @@ export const ClinicalActivity = ({
               Save treatment
             </button>
           </div>
-        </div>
+        </fieldset>
       )}
 
       <div className="space-y-3">
@@ -364,6 +417,7 @@ export const ClinicalActivity = ({
                     Appointment linked
                   </span>
                 )}
+                {entry.modifiedAt && <span className="vc-badge vc-badge-amber">Modified</span>}
                 <span className={`vc-badge ${entry.status === 'Completed' ? 'vc-badge-teal' : 'vc-badge-amber'}`}>
                   {entry.status}
                 </span>
@@ -377,6 +431,7 @@ export const ClinicalActivity = ({
                     {line.itemName} × {line.quantity}
                     {line.dose ? ` · ${line.dose}` : ''}
                     {line.notes ? ` · ${line.notes}` : ''}
+                    {line.noCharge ? ' · No charge' : ''}
                   </li>
                 ))}
               </ul>
@@ -386,6 +441,8 @@ export const ClinicalActivity = ({
                 ? `Recorded ${new Date(entry.recordedAt).toLocaleString()}`
                 : 'Entry time is available in the audit trail.'}
             </p>
+            {entry.correctionReason && <p className="mt-1 text-xs text-content-hint">Correction: {entry.correctionReason}</p>}
+            <ConsultationActions visit={entry} patient={patient} onChangeVisit={canEdit ? onChangeVisit : undefined} />
           </article>
           </Fragment>
         ))}

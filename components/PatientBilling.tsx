@@ -320,7 +320,9 @@ export function PatientBilling({ patient, inventory, canEdit, billing }: {
             {reversed.has(entry.id) && <span> · Reversed</span>}
              {entry.kind === 'payment' && <p>{methods[entry.method]} · {billingLocalTime(entry.occurredAtMs).replace('T', ' ')} Manila</p>}
              {entry.kind === 'unitemized-settlement' && <p>Fully paid on {billingLocalTime(entry.businessDayMs).slice(0, 10)} Manila</p>}
-            {entry.kind === 'charge' && <p>{entry.lines.map(line => `${line.quantity} × ${line.itemName}`).join(', ')}</p>}
+             {entry.kind === 'charge' && <p>{entry.lines.filter(line => !entry.consultationId || line.unitPriceMinor > 0)
+               .map(line => `${line.quantity} × ${line.itemName}`).join(', ')}</p>}
+             {entry.kind === 'charge' && entry.consultationId && <p className="text-content-hint">From clinical activity</p>}
             {'reason' in entry && entry.reason && <p>{entry.reason}</p>}
           </div>
           <div className="flex flex-wrap gap-2">

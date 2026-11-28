@@ -55,11 +55,23 @@ function treatmentFromDocument(value: DocumentData): TreatmentLine | null {
     quantity: Number.isFinite(value.quantity) ? value.quantity : 0,
     unitPrice: Number.isFinite(value.unitPrice) ? value.unitPrice : 0,
     dose: typeof value.dose === 'string' ? value.dose : '',
-    notes: typeof value.notes === 'string' ? value.notes : ''
+    notes: typeof value.notes === 'string' ? value.notes : '',
+    ...(value.noCharge === true ? { noCharge: true } : {}),
   };
 }
 
 export function consultationFromDocument(id: string, data: DocumentData): Consultation {
+  const rawLines: DocumentData[] = Array.isArray(data.treatments) ? data.treatments.filter(Boolean) : [];
+  const details: DocumentData[] | null = Array.isArray(data.treatmentDetails) ? data.treatmentDetails : null;
+  const catalog = new Map(rawLines.map(line => [line.itemCode, line]));
+  const lines = details ? details.filter(Boolean).map(({ itemCode, id, unitPrice, dose, notes, noCharge }) =>
+    ({ ...catalog.get(itemCode), id, unitPrice, dose, notes, noCharge })) : rawLines;
+  const charged = rawLines.filter(line => Number.isSafeInteger(line.unitPriceMinor) && line.unitPriceMinor > 0);
+  const visitBilling = details && data.visitBilling ? {
+    ...data.visitBilling,
+    lines: charged,
+    amountMinor: charged.reduce((sum, line) => sum + line.unitPriceMinor * line.quantity, 0),
+  } : data.visitBilling;
   return {
     ...data, id,
     date: typeof data.date === 'string' ? data.date : '',
@@ -73,10 +85,13 @@ export function consultationFromDocument(id: string, data: DocumentData): Consul
     occurredAt: timestampIso(data.occurredAt) || undefined,
     historySortAt: data.historySortAt === null ? null : timestampIso(data.historySortAt) || undefined,
     recordedAt: timestampIso(data.recordedAt) || undefined,
+    modifiedAt: timestampIso(data.modifiedAt) || undefined,
+    correctionReason: typeof data.correctionReason === 'string' ? data.correctionReason : undefined,
     staffUid: typeof data.staffUid === 'string' ? data.staffUid : undefined,
     staffName: typeof data.staffName === 'string' ? data.staffName : undefined,
+    visitBilling,
     treatments: Array.isArray(data.treatments)
-      ? data.treatments.map(treatmentFromDocument).filter((line): line is TreatmentLine => line !== null)
+      ? lines.map(treatmentFromDocument).filter((line): line is TreatmentLine => line !== null)
       : undefined
   };
 }

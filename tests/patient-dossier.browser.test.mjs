@@ -122,6 +122,115 @@ test('double confirmation records one visit and dispenses stock only once', { ti
     assert.match(await page.getByLabel('Treatment item').locator('option[value="ITM-00142"]').textContent(), /4 left/);
   }));
 
+test('a pending visit charge does not block another visit and can be deliberately posted', { timeout: 30000 }, () =>
+  withStaticDemoBrowser(async app => {
+    const { page, button } = app;
+    await openDobby(app);
+    await button(page, 'Record treatment').click();
+    await page.getByLabel('Visit type').selectOption('Grooming');
+    await page.getByLabel('Treatment item').selectOption('SRV-00101');
+    await button(page, 'Add line').click();
+    await page.getByLabel('Clinical notes').fill('Fictional grooming visit.');
+    await button(page, 'Save treatment').click();
+    const visit = page.locator('article').filter({ hasText: 'Fictional grooming visit.' });
+    await visit.getByText(/Billing pending.*PHP 500\.00/).waitFor();
+
+    await button(page, 'Record treatment').click();
+    await page.getByLabel('Clinical notes').fill('Fictional follow-up while billing waits.');
+    await button(page, 'Save treatment').click();
+    await page.locator('article').getByText('Fictional follow-up while billing waits.').waitFor();
+
+    const billing = page.getByRole('region', { name: 'Patient billing' });
+    await button(billing, 'Verify opening balance').click();
+    const opening = page.getByRole('dialog', { name: 'Verify opening balance' });
+    await button(opening, 'Yes, it matches').click();
+    await opening.getByLabel('Checked against').selectOption('Paper ledger');
+    await opening.getByLabel('Balance as of (Asia/Manila)').fill('2026-11-20T01:00');
+    await button(opening, 'Review update').click();
+    await button(opening, 'Confirm PHP 1,500.00').click();
+    await opening.waitFor({ state: 'hidden' });
+    await billing.getByText('PHP 1,500.00', { exact: true }).waitFor();
+    await button(visit, 'Review billing').click();
+    await visit.getByText(/may already include this visit/).waitFor();
+    await button(visit, 'Post PHP 500.00 charge').click();
+    await visit.getByText(/Charge posted.*PHP 500\.00/).waitFor();
+    await billing.getByText('PHP 2,000.00', { exact: true }).waitFor();
+    await billing.getByText('From clinical activity').waitFor();
+  }));
+
+test('staff can defer a ready charge and close it without increasing the balance', { timeout: 30000 }, () =>
+  withStaticDemoBrowser(async app => {
+    const { page, button, go } = app;
+    await go('Patients');
+    await page.getByRole('row').filter({ hasText: 'Max' }).click();
+    await button(page, 'Record treatment').click();
+    await page.getByLabel('Treatment item').selectOption('SRV-00101');
+    await button(page, 'Add line').click();
+    await page.getByText(/Charge on save.*PHP 500\.00/).waitFor();
+    await page.getByLabel('Review billing later').check();
+    await page.getByLabel('Clinical notes').fill('Billing review can wait.');
+    await button(page, 'Save treatment').click();
+    const visit = page.locator('article').filter({ hasText: 'Billing review can wait.' });
+    await visit.getByText(/Billing pending.*PHP 500\.00/).waitFor();
+    await button(visit, 'Review billing').click();
+    await button(visit, 'Close without charging').click();
+    await visit.getByLabel('Reason for closing without a charge').fill('Already paid outside the workspace.');
+    await button(visit, 'Confirm no charge').click();
+    await visit.getByText(/Closed without charging.*Already paid/).waitFor();
+    const billing = page.getByRole('region', { name: 'Patient billing' });
+    await billing.getByText('PHP 0.00', { exact: true }).waitFor();
+    assert.equal(await billing.getByText('From clinical activity').count(), 0);
+  }));
+
+test('an authorized clinical correction shows Modified and keeps the original visit', { timeout: 30000 }, () =>
+  withStaticDemoBrowser(async app => {
+    const { page, button } = app;
+    await openDobby(app);
+    await button(page, 'Record treatment').click();
+    await page.getByLabel('Clinical notes').fill('Fictional consultation notes.');
+    await button(page, 'Save treatment').click();
+    const visit = page.locator('article').filter({ hasText: 'Fictional consultation notes.' });
+    await button(visit, 'Correct visit').click();
+    await visit.getByLabel('Corrected visit type').selectOption('Follow-up');
+    await button(visit, 'Save correction').click();
+    await visit.getByRole('alert').getByText(/Enter a reason/).waitFor();
+    await visit.getByLabel('Reason for correction').fill('Selected the wrong visit type.');
+    await button(visit, 'Save correction').click();
+    await visit.getByText('Modified', { exact: true }).waitFor();
+    await visit.getByRole('heading', { name: 'Follow-up', exact: true }).waitFor();
+    await visit.getByText('Selected the wrong visit type.').waitFor();
+    assert.equal(await visit.count(), 1);
+  }));
+
+test('demo sign-out clears the ledger without leaving a posted label on a retained visit', { timeout: 30000 }, () =>
+  withStaticDemoBrowser(async app => {
+    const { page, button, go } = app;
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const openMax = async () => {
+      await go('Patients');
+      await page.getByRole('row').filter({ hasText: 'Max' }).click();
+    };
+    await openMax();
+    await button(page, 'Record treatment').click();
+    await page.getByLabel('Treatment item').selectOption('ITM-00142');
+    await button(page, 'Add line').click();
+    await page.getByLabel('Clinical notes').fill('Demo session billing example.');
+    await button(page, 'Save treatment').click();
+    const visit = page.locator('article').filter({ hasText: 'Demo session billing example.' });
+    await visit.getByText(/Charge posted.*PHP 15\.00/).waitFor();
+
+    await button(page, 'Close dossier').click();
+    await button(page, 'Logout').click();
+    await page.getByPlaceholder('you@example.com').fill('admin@binanvet.com');
+    await page.getByPlaceholder('Enter your password').fill('admin123');
+    await button(page, 'Sign In').click();
+    await openMax();
+    await visit.getByText(/Billing pending.*PHP 15\.00/).waitFor();
+    await page.getByRole('region', { name: 'Patient billing' }).getByText('PHP 0.00', { exact: true }).waitFor();
+    await button(page, 'Record treatment').click();
+    assert.match(await page.getByLabel('Treatment item').locator('option[value="ITM-00142"]').textContent(), /4 left/);
+  }));
+
 test('dossier edits can be canceled, and saved contact, notes and manual lab results reopen intact', { timeout: 30000 }, () =>
   withStaticDemoBrowser(async app => {
     const { page, button } = app;

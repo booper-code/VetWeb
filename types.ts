@@ -86,7 +86,17 @@ export type TreatmentLine = {
   unitPrice: number;
   dose: string;
   notes: string;
+  noCharge?: boolean;
 };
+
+export type VisitChargeLine = Pick<TreatmentLine, 'itemCode' | 'itemName' | 'category' | 'quantity'> & {
+  unitPriceMinor: number;
+};
+export type VisitChargeSnapshot = { amountMinor: number; lines: VisitChargeLine[] };
+export type VisitBilling = VisitChargeSnapshot & (
+  | { status: 'pending' | 'posted' }
+  | { status: 'waived'; reason: string }
+);
 
 /** Bounded stock invariant checked by Firestore rules, one entry per stocked item. */
 export type ConsultationStockMove = {
@@ -117,9 +127,14 @@ export type Consultation = {
   staffName?: string;
   treatments?: TreatmentLine[];
   stockMoves?: ConsultationStockMove[];
+  visitBilling?: VisitBilling;
+  modifiedAt?: string;
+  correctionReason?: string;
 };
 
 export type ConsultationDraft = {
+  operationId?: string;
+  deferBilling?: boolean;
   patientId: string;
   occurredAt: string;
   type: string;
@@ -129,6 +144,11 @@ export type ConsultationDraft = {
   staffUid: string;
   staffName: string;
 };
+
+export type ConsultationChange =
+  | { kind: 'post-charge'; expectedPatientRevision: number }
+  | { kind: 'waive-charge'; reason: string }
+  | { kind: 'correct'; type: string; notes: string; reason: string };
 
 export type AppointmentType = 'Checkup' | 'Vaccination' | 'Deworming' | 'Grooming' | 'Surgery' | 'Follow-up';
 export type AppointmentStatus = 'scheduled' | 'completed' | 'cancelled' | 'no-show';

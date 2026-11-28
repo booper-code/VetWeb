@@ -97,7 +97,7 @@ const requiredText = (value: string | undefined, label: string, limit: number) =
 export function calculateBillingTransition(
   current: BillingState | null,
   rawLegacy: unknown,
-  draft: ResolvedBillingDraft,
+  draft: ResolvedBillingDraft | { kind: 'visit-charge'; amountMinor: number },
   nowMs: number,
 ): BillingTransition {
   if (!validTime(nowMs)) throw new Error('Invalid clinic clock.');
@@ -117,7 +117,7 @@ export function calculateBillingTransition(
     };
   }
 
-  if (!current && (draft.kind !== 'charge' || legacy.kind !== 'valid' || legacy.minor !== 0)) {
+  if (!current && ((draft.kind !== 'charge' && draft.kind !== 'visit-charge') || legacy.kind !== 'valid' || legacy.minor !== 0)) {
     throw new Error('Verify the opening balance before recording charges or payments.');
   }
   const before = current?.balanceMinor ?? 0;
@@ -172,6 +172,10 @@ export function calculateBillingTransition(
       }
       break;
     }
+    case 'visit-charge':
+      deltaMinor = minorAmount(draft.amountMinor);
+      if (deltaMinor === 0) throw new Error('There are no billable visit lines.');
+      break;
     case 'reversal': {
       requiredText(draft.reason, 'Reason for reversal', 500);
       const { original, returnStock } = draft;

@@ -2,6 +2,7 @@ import type { DocumentData, QueryDocumentSnapshot, Transaction } from 'firebase/
 import { initializeFirebase } from '@/lib/firebase';
 import { ClinicalConflictError, prepareClinicalWrites, type ClinicalMutation } from '@/lib/clinical-mutations';
 import { BILLING_RECONCILIATION_LIMIT, reviewBillingLedger, type LedgerRow } from '@/lib/billing-reconciliation';
+import type { VisitChargeLine } from '@/types';
 import {
   BILLING_TIME_ZONE, billingDayStartMs, calculateBillingTransition, readLegacyBalance,
   type BillingDraft, type BillingState, type BillingStockMove, type PaymentMethod, type ResolvedBillingDraft,
@@ -17,7 +18,7 @@ export type BillingEntry = EntryValues & (
   | { kind: 'opening-correction'; source: string; reason: string }
   | ({ kind: 'payment'; reference: string; note: string } & ReceiptValues)
   | { kind: 'unitemized-settlement'; businessDayMs: number }
-  | { kind: 'charge'; lines: { itemCode: string; itemName: string; category: string; quantity: number; unitPriceMinor: number }[] }
+  | { kind: 'charge'; lines: VisitChargeLine[]; consultationId?: string }
   | { kind: 'reversal'; originalEntryId: string; reason: string; returnStock: boolean }
 );
 export type BillingRecords = { patient: DocumentData; inventory: (DocumentData & { itemCode: string })[]; missingItemCodes?: string[] };
@@ -70,7 +71,7 @@ const stableJson = (value: unknown): string => JSON.stringify(value, (_key, item
   return Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
 });
 
-async function fingerprint(operation: BillingOperation): Promise<string> {
+export async function operationFingerprint(operation: unknown): Promise<string> {
   const bytes = new TextEncoder().encode(stableJson(operation));
   const hash = await crypto.subtle.digest('SHA-256', bytes);
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
@@ -87,7 +88,7 @@ export async function commitBilling(input: BillingOperation, actor?: BillingActo
   const receiptRef = fs.doc(db, 'clinics', clinicId, 'billingEntries', operationId);
   const patientRef = fs.doc(db, 'clinics', clinicId, 'patients', patientId);
   const recoveryRef = paymentRecoveryRef(connection, clinicId, patientId);
-  const requestFingerprint = await fingerprint(input);
+  const requestFingerprint = await operationFingerprint(input);
   const readInventory = async (tx: Transaction, itemCode: string) => {
     if (!pathSegment(itemCode)) throw new Error('Invalid billing item.');
     return (await tx.get(fs.doc(db, 'clinics', clinicId, 'inventory', itemCode))).data();
@@ -233,7 +234,7 @@ export async function acknowledgeBillingPayment(operation: BillingOperation, act
   const { db, fs, uid, assertCurrent } = connection;
   const receiptRef = fs.doc(db, 'clinics', clinicId, 'billingEntries', operationId);
   const recoveryRef = paymentRecoveryRef(connection, clinicId, patientId);
-  const requestFingerprint = await fingerprint(operation);
+  const requestFingerprint = await operationFingerprint(operation);
   await fs.runTransaction(db, async tx => {
     assertCurrent();
     const posted = (await tx.get(receiptRef)).data();

@@ -2,14 +2,14 @@
 
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from 'react';
 import { Sparkles } from 'lucide-react';
-import type { InventoryItem, PatientRecord, Consultation, ConsultationDraft } from '@/types';
+import type { InventoryItem, PatientRecord, Consultation, ConsultationDraft, ConsultationChange } from '@/types';
 import { initializeFirebase, dbRef, firestore, restoreFirebaseSession } from '@/lib/firebase';
 import { nextPatientId } from '@/lib/patients';
 import { useClinicPages } from '@/lib/useClinicPages';
 import { PageControls } from '@/components/PageControls';
 import { ConsultationHistory } from '@/components/ConsultationHistory';
 import { mutateClinicalRecord } from '@/lib/clinical-mutations';
-import { acknowledgeBillingPayment, checkBillingReconciliation, commitBilling, loadBillingHistory, loadBillingRecords, loadPaymentReceipt, loadUnconfirmedPayment, type BillingOperation, type BillingRecords } from '@/lib/billing';
+import { acknowledgeBillingPayment, checkBillingReconciliation, commitBilling, loadBillingHistory, loadBillingRecords, loadPaymentReceipt, loadUnconfirmedPayment, type BillingCommit, type BillingOperation, type BillingRecords } from '@/lib/billing';
 import { reconcileBillingLedger } from '@/lib/billing-reconciliation';
 import { createDemoBilling } from '@/lib/demo-billing';
 import { createDemoEndOfDayLoader, loadEndOfDayPage, type ClosePageLoader } from '@/lib/end-of-day';
@@ -26,12 +26,15 @@ import { FollowUpQueue } from '@/components/FollowUpQueue';
 import { loadDemoFollowUpPage, loadFollowUpPage, recordFollowUpContact, subscribeFollowUps, type FollowUpCursor, type FollowUpSubscription } from '@/lib/follow-up';
 import type { Appointment } from '@/types';
 import { inventoryFromDocument, loadClinicScanPage, loadDemoClinicScanPage, loadInventoryCatalogCount, patientFromDocument } from '@/lib/clinic-pages';
-import { saveConsultation } from '@/lib/consultations';
+import { changeConsultation, saveConsultation } from '@/lib/consultations';
 import {
   buildConsultationRecord,
+  compareConsultationHistory,
+  consultationChangeError,
   consultationValidationError,
   treatmentStockChanges
 } from '@/lib/consultation-values';
+import { canAutoPostVisitCharge, quoteVisitBilling } from '@/lib/visit-billing-values';
 import {
   MAX_PATIENT_DOC_BYTES,
   firestoreDocBytes,
@@ -630,6 +633,10 @@ export default function App() {
       return false;
     }
     if (currentClinicId === 'demo-clinic') {
+      if (consultations.some(visit => visit.patientId === id && visit.visitBilling)) {
+        triggerToast('This patient has visit billing history. Discharge the patient instead of deleting the record.');
+        return false;
+      }
       setPatients(prev => prev.filter(p => p.id !== id));
       triggerToast('Clinical record removed from the demo workspace.');
       return true;
@@ -648,6 +655,12 @@ export default function App() {
       }
 
       if (!existing) throw new Error('Reload the patient before deleting.');
+      const guard = await firestore.getDocFromServer(firestore.doc(dbRef, 'clinics', currentClinicId, 'patientVisitBilling', id));
+      if (!mutationScope.isCurrent(captured)) return false;
+      if (guard.exists()) {
+        triggerToast('This patient has visit billing history. Discharge the patient instead of deleting the record.');
+        return false;
+      }
       await mutateClinicalRecord({
         clinicId: currentClinicId, collection: 'patients', id,
         expectedRevision: existing.revision ?? 0, action: 'delete'
@@ -679,6 +692,20 @@ export default function App() {
     setInventory(rows => rows.filter(row => !records.missingItemCodes?.includes(row.itemCode)).map(row => {
       const stock = records.inventory.find(item => item.itemCode === row.itemCode);
       return stock && (row.revision ?? 0) <= (stock.revision ?? 0) ? inventoryFromDocument(row.itemCode, stock) : row;
+    }));
+  };
+  const applyBillingResult = (patientId: string, result: BillingCommit) => {
+    if (result.records) {
+      applyBillingRecords(patientId, result.records);
+      return;
+    }
+    setPatients(rows => rows.map(row => row.id === patientId && (row.revision ?? 0) <= result.patientRevision ? {
+      ...row, legacyBillingBalance: row.legacyBillingBalance === undefined ? row.balance : row.legacyBillingBalance,
+      balance: result.state.balanceMinor / 100, billing: result.state, revision: result.patientRevision,
+    } : row));
+    if (result.stock.length) setInventory(rows => rows.map(row => {
+      const stock = result.stock.find(item => item.itemCode === row.itemCode);
+      return stock && (row.revision ?? 0) <= stock.revision ? { ...row, ...stock } : row;
     }));
   };
   const billingGateway: BillingGateway = {
@@ -716,18 +743,7 @@ export default function App() {
       // Acknowledge only now that this result is accepted in the current scope.
       // A failed acknowledgement keeps the marker recoverable; it never turns
       // a confirmed payment into an uncertain save.
-      if (result.records) {
-        applyBillingRecords(patientId, result.records);
-      } else {
-        setPatients(rows => rows.map(row => row.id === patientId && (row.revision ?? 0) <= result.patientRevision ? {
-          ...row, legacyBillingBalance: row.legacyBillingBalance === undefined ? row.balance : row.legacyBillingBalance,
-          balance: result.state.balanceMinor / 100, billing: result.state, revision: result.patientRevision,
-        } : row));
-        setInventory(rows => rows.map(row => {
-          const stock = result.stock.find(item => item.itemCode === row.itemCode);
-          return stock && (row.revision ?? 0) <= stock.revision ? { ...row, ...stock } : row;
-        }));
-      }
+      applyBillingResult(patientId, result);
       if (operation.draft.kind === 'payment' && clinicId !== 'demo-clinic') {
         try { await acknowledgeBillingPayment(operation, billingActor); }
         catch { return { ...result, needsPaymentAcknowledgement: true }; }
@@ -801,47 +817,69 @@ export default function App() {
     }
   };
 
+  const publishConsultation = (record: Consultation) => {
+    setConsultations(rows => {
+      const found = rows.find(row => row.id === record.id);
+      if (!found) return [record, ...rows].sort(compareConsultationHistory);
+      return (found.revision ?? 0) >= (record.revision ?? 0) ? rows : rows.map(row => row.id === record.id ? record : row);
+    });
+  };
   const saveConsultationRecord = async (patient: PatientRecord, draft: ConsultationDraft): Promise<boolean> => {
-    if (leaving.current || !mutationScope.isCurrent(workspaceGeneration)) return false;
-    const captured = mutationScope.capture();
-    if (!canChangeRecords || !currentClinicId) {
-      triggerToast('Treatment records require an online clinic session.');
-      return false;
-    }
-    const invalid = consultationValidationError(draft, inventory);
-    if (invalid) {
-      triggerToast(invalid);
-      return false;
-    }
-
-    if (currentClinicId === 'demo-clinic') {
-      const record = buildConsultationRecord(
-        `CON-${crypto.randomUUID()}`,
-        draft,
-        patient
-      );
+    const clinicId = activeBillingClinic();
+    if (clinicId === 'demo-clinic') {
+      const invalid = consultationValidationError(draft, inventory);
+      if (invalid) throw new Error(invalid);
+      const record = { ...buildConsultationRecord(draft.operationId ?? crypto.randomUUID(), draft, patient), revision: 1 };
+      const quote = quoteVisitBilling(draft.treatments);
       const changes = treatmentStockChanges(draft.treatments, inventory);
-      setConsultations(previous => [record, ...previous]);
-      setInventory(previous => previous.map(item =>
-        changes.find(change => change.itemCode === item.itemCode) ?? item));
-      setTreatmentLink(null);
-      return true;
-    }
-
-    try {
-      const result = await saveConsultation({ clinicId: currentClinicId, draft, inventory });
-      if (!mutationScope.isCurrent(captured)) return false;
-      setInventory(previous => previous.map(item => {
+      const raw = patient.legacyBillingBalance === undefined ? patient.balance : patient.legacyBillingBalance;
+      if (quote) {
+        const post = !draft.deferBilling && canAutoPostVisitCharge(patient.billing, raw, Date.parse(draft.occurredAt), quote.amountMinor, changes.length);
+        record.visitBilling = { ...quote, status: post ? 'posted' : 'pending' };
+        if (post) applyBillingResult(patient.id, (demoBilling.current ??= createDemoBilling()).postVisit(record.id, quote, patient, draft.staffUid));
+      }
+      publishConsultation(record);
+      setInventory(previous => previous.map(item => changes.find(change => change.itemCode === item.itemCode) ?? item));
+    } else {
+      const result = await saveConsultation({ clinicId, draft, ...billingActor });
+      if (!mutationScope.isCurrent(workspaceGeneration)) return false;
+      publishConsultation(result.consultation);
+      if (result.patient) applyBillingRecords(patient.id, { patient: result.patient, inventory: [] });
+      if (result.inventory.length) setInventory(previous => previous.map(item => {
         const change = result.inventory.find(row => row.itemCode === item.itemCode);
         return change && (change.revision ?? 0) >= (item.revision ?? 0) ? change : item;
       }));
-      setTreatmentLink(null);
-      return true;
-    } catch (error) {
-      if (!mutationScope.isCurrent(captured)) return false;
-      triggerToast(error instanceof Error ? error.message : 'The treatment record was not saved.');
-      return false;
     }
+    setTreatmentLink(null);
+    return true;
+  };
+  const changeConsultationRecord = async (patient: PatientRecord, visit: Consultation, change: ConsultationChange): Promise<boolean> => {
+    const clinicId = activeBillingClinic();
+    if (clinicId === 'demo-clinic') {
+      const current = consultations.find(row => row.id === visit.id && row.patientId === patient.id);
+      if (!current || current.revision !== visit.revision) throw new Error('This visit changed. Reopen it before saving.');
+      const invalid = consultationChangeError(current, change);
+      if (invalid) throw new Error(invalid);
+      const updated = { ...current, revision: (current.revision ?? 0) + 1 };
+      if (change.kind === 'correct') {
+        Object.assign(updated, { type: change.type, notes: change.notes.trim(),
+          modifiedAt: new Date().toISOString(), correctionReason: change.reason.trim() });
+      } else if (current.visitBilling?.status === 'pending') {
+        if (change.kind === 'waive-charge') updated.visitBilling = { ...current.visitBilling, status: 'waived', reason: change.reason.trim() };
+        else {
+          if ((patient.revision ?? 0) !== change.expectedPatientRevision) throw new Error('The balance changed. Review it again.');
+          applyBillingResult(patient.id, (demoBilling.current ??= createDemoBilling()).postVisit(visit.id, current.visitBilling, patient, sessionUser?.uid ?? 'demo'));
+          updated.visitBilling = { ...current.visitBilling, status: 'posted' };
+        }
+      }
+      publishConsultation(updated);
+    } else {
+      const result = await changeConsultation({ clinicId, patientId: patient.id, id: visit.id, expectedRevision: visit.revision ?? 0, change, ...billingActor });
+      if (!mutationScope.isCurrent(workspaceGeneration)) return false;
+      publishConsultation(result.consultation);
+      if (result.patient) applyBillingRecords(patient.id, { patient: result.patient, inventory: [] });
+    }
+    return true;
   };
 
   const loadAppointmentPatient = async (id: string, stillOpen: () => boolean = () => true, freshRecord = false) => {
@@ -1155,6 +1193,7 @@ export default function App() {
             onUpdatePatient={updatePatientRecord}
             billingGateway={billingGateway}
             onSaveConsultation={saveConsultationRecord}
+            onChangeConsultation={changeConsultationRecord}
             onDeletePatient={deletePatientRecord}
             onToggleStatus={toggleConsultationStatus}
             triggerToast={notifyCurrentWorkspace}
@@ -1311,6 +1350,9 @@ export default function App() {
           const change = demo.stockDeltas.get(row.itemCode);
           return change === undefined ? row : { ...row, stock: Math.max(0, row.stock - change), billingStockEntryId: undefined };
         }));
+        setConsultations(rows => rows.map(row => row.visitBilling?.status === 'posted'
+          ? { ...row, visitBilling: { ...row.visitBilling, status: 'pending' } }
+          : row));
       } else if (clinicId !== 'demo-clinic') {
         setPatients([]);
         setInventory([]);

@@ -6,6 +6,7 @@ const CLINIC_COLLECTIONS = [
   'consultations',
   'appointments',
   'billingEntries',
+  'consultationCorrections',
   'staff',
   'payProfiles',
   'payrollPeriods',
