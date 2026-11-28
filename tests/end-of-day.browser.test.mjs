@@ -49,12 +49,20 @@ test('exported demo close separates paid-in-full settlements, visit links, and l
     const debt = region('Current outstanding balances');
     const corrections = region('Corrections recorded this day');
     const visits = region('Completed visits');
-    const go = name => nav.getByRole('button', { name, exact: true }).click();
+    const go = async name => {
+      if (name === 'Appointments') {
+        await nav.getByRole('button', { name: 'Overview', exact: true }).click();
+        await button(page, 'All appointments').click();
+        return;
+      }
+      await nav.getByRole('button', { name, exact: true }).click();
+    };
     const openClose = async () => { await go('Overview'); await close.click(); };
     const openDobby = async () => {
       await go('Patients');
       await page.getByRole('searchbox', { name: 'Search records' }).fill('');
       await page.getByRole('row').filter({ hasText: 'Dobby' }).click();
+      await page.getByRole('navigation', { name: 'Patient dossier views' }).getByRole('button', { name: 'Billing', exact: true }).click();
       return region('Patient billing');
     };
     const dismissDossier = () => page.getByRole('button', { name: 'Close dossier', exact: true }).click();
@@ -78,10 +86,10 @@ test('exported demo close separates paid-in-full settlements, visit links, and l
       await form.waitFor({ state: 'hidden' });
       await page.getByRole('heading', { name: `${name} · Vaccination` }).waitFor();
     }
-    await button(page.locator('article').filter({ hasText: 'Max · Vaccination' }), 'Record treatment & stock').click();
+    await button(page.locator('article').filter({ hasText: 'Max · Vaccination' }), 'Record visit & stock').click();
     await page.getByLabel('Clinical notes', { exact: true }).fill('Fictional completed treatment');
-    await button(page, 'Save treatment').click();
-    await page.getByText('Fictional completed treatment', { exact: true }).waitFor();
+    await button(page, 'Save visit').click();
+    await region('History').getByText('Fictional completed treatment', { exact: true }).waitFor();
     await dismissDossier();
 
     const billing = await openDobby();
@@ -119,6 +127,7 @@ test('exported demo close separates paid-in-full settlements, visit links, and l
         .every(el => el.scrollWidth <= el.clientWidth + 1)), true);
     }
     await button(visits, 'Open patient Dobby').click();
+    await page.getByRole('navigation', { name: 'Patient dossier views' }).getByRole('button', { name: 'Billing', exact: true }).click();
     await billing.waitFor();
     const reverse = async row => {
       await button(billing.getByRole('listitem').filter({ hasText: row }), 'Reverse entry').click();

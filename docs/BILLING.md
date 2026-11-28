@@ -1,6 +1,6 @@
 # Checkout and payments
 
-The patient dossier's **Patient billing** section tracks charges, balances, and money the clinic has already received. It does not collect funds, issue refunds or generate tax invoices. Checkout runs in a single clinic workspace with the existing signed-in account.
+Open a patient's dossier and select **Billing**. **Patient billing** tracks charges, balances, and money the clinic has already received. It does not collect funds, issue refunds or generate tax invoices. Checkout runs in a single clinic workspace with the existing signed-in account.
 
 ## Verify an existing balance
 
@@ -12,13 +12,13 @@ A verified opening that includes activity through Nov 18 at 6 p.m. can be follow
 
 ## Billing from a visit
 
-In **Clinical activity**, visit type suggests catalog items. Treatment and service lines are optional, and all loaded catalog categories stay available. A priced line contributes to the amount shown before saving unless you mark it **No charge**. Saving records the visit, any stock used, and a ready charge together.
+Choose **Record visit** in the dossier header and start with the clinical notes. Visit type and time stay visible in a summary and can be edited on demand. Treatment and service items are optional: choosing one from the full catalog adds it at quantity one, and its quantity, price, stock effect and removal stay visible. Medicine instructions appear beside the line; line notes and **No charge** are under **More options**. A priced line contributes to the amount shown beside **Save visit** unless you mark it **No charge**. The same summary says whether stock will move and whether the visit has no charge, will post a charge, or needs billing review. Saving records the visit, any stock used, and a ready charge together.
 
-Choose **Review billing later** to save the visit with **Billing pending**. Billing also stays pending when the opening balance needs verification, the visit falls within the verified opening period, or the visit updates two stock items. Continue recording other work as usual. From the pending visit, use **Review billing** to post the saved amount or close it without charging, with a reason. Check your source if the opening balance may already include the visit. Posting later does not deduct stock again.
+Choose **Review billing later** to save the visit with **Billing pending**. Billing also stays pending when the opening balance needs verification, the visit falls within the verified opening period, or the visit updates two stock items. Continue recording other work as usual. **Billing attention** in **Overview** and **Review billing** on the visit in **History** both take you to that visit under **Billing → Pending visit charges**. Review the saved amount, then post it or close it without charging, with a reason. Check your source if the opening balance may already include the visit. Posting later does not deduct stock again.
 
 If a payment has an unconfirmed result, clinical work can still be saved. Recover the payment from **Patient billing** before posting that visit’s charge. Use **Discharge** to close a patient record with visit billing history.
 
-**Correct visit** changes the visit type or clinical notes and keeps a record of the prior values. The dossier shows **Modified** and the reason. Use the existing billing and inventory workflows for financial or stock adjustments. The clinical correction itself does not change a payment or a stock count.
+Use **Correct visit** on the visit in **History**. It changes the visit type or clinical notes and keeps a record of the prior values. The dossier shows **Modified** and the reason. Use the existing billing and inventory workflows for financial or stock adjustments. The clinical correction itself does not change a payment or a stock count.
 
 ## Record and correct new entries
 

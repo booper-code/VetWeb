@@ -1,14 +1,12 @@
 "use client";
 
-import { Fragment, useMemo, useRef, useState } from 'react';
-import { Activity, Loader2, PlusCircle, Stethoscope, X } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
+import { Loader2, X } from 'lucide-react';
 import type { Consultation, ConsultationChange, ConsultationDraft, InventoryItem, PatientRecord, TreatmentLine } from '@/types';
 import {
   CONSULTATION_TYPES,
   MAX_STOCK_LINES,
-  compareConsultationHistory,
-  consultationMatchesPatient,
-  consultationTime,
+  consultationOccurredAt,
   consultationValidationError,
   isStockTreatment,
   toLocalDateTimeValue
@@ -18,13 +16,12 @@ import { formatBillingAmount } from '@/lib/billing-values';
 import { ConsultationActions } from '@/components/ConsultationActions';
 
 const newLineId = () => `TRT-${crypto.randomUUID()}`;
+const MAX_LINE_QUANTITY = 10_000;
 const suggestedCategory = (type: string): InventoryItem['category'] =>
   type === 'Grooming' ? 'Grooming' : ['Vaccination', 'Deworming'].includes(type) ? 'Medicine' : 'Service';
 
-export const ClinicalActivity = ({
+export const VisitRecorder = ({
   patient,
-  consultations,
-  chronological = false,
   inventory,
   canEdit,
   staffUid,
@@ -32,12 +29,10 @@ export const ClinicalActivity = ({
   appointmentId = null,
   initialOccurredAt,
   onSave,
-  onChangeVisit,
+  onClose,
   triggerToast
 }: {
   patient: PatientRecord;
-  consultations: Consultation[];
-  chronological?: boolean;
   inventory: InventoryItem[];
   canEdit: boolean;
   staffUid: string;
@@ -45,34 +40,22 @@ export const ClinicalActivity = ({
   appointmentId?: string | null;
   initialOccurredAt?: string;
   onSave: (draft: ConsultationDraft) => Promise<boolean>;
-  onChangeVisit?: (visit: Consultation, change: ConsultationChange) => Promise<boolean>;
+  onClose: (saved?: boolean) => void;
   triggerToast: (msg: string) => void;
 }) => {
-  const linkedVisitTime = appointmentId ? toLocalDateTimeValue(initialOccurredAt || new Date()) : '';
-  const defaultOccurredAt = () => linkedVisitTime || toLocalDateTimeValue();
-  const [showForm, setShowForm] = useState(Boolean(appointmentId));
-  const [occurredAt, setOccurredAt] = useState(defaultOccurredAt);
+  const [occurredAt, setOccurredAt] = useState(() => toLocalDateTimeValue(initialOccurredAt));
   const [type, setType] = useState<string>('Consultation');
   const [notes, setNotes] = useState('');
   const [lines, setLines] = useState<TreatmentLine[]>([]);
-  const [itemCode, setItemCode] = useState('');
-  const [quantity, setQuantity] = useState(1);
-  const [dose, setDose] = useState('');
-  const [lineNotes, setLineNotes] = useState('');
   const [deferBilling, setDeferBilling] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [expandedLine, setExpandedLine] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const saving = useRef(false);
   const operationId = useRef<string | null>(null);
   const submitted = useRef<{ key: string; draft: ConsultationDraft } | null>(null);
 
-  const patientConsultations = useMemo(() => {
-    const matching = consultations.filter(entry => consultationMatchesPatient(entry, patient));
-    return chronological ? matching : matching.sort(compareConsultationHistory);
-  }, [chronological, consultations, patient]);
-  const firstUnknown = patientConsultations.findIndex(entry => consultationTime(entry) === null);
-
-  const selectedItem = inventory.find(entry => entry.itemCode === itemCode) ?? null;
   const stockLineCount = lines.filter(isStockTreatment).length;
   const recommendedCategory = suggestedCategory(type);
   const recommended = inventory.filter(item => item.category === recommendedCategory);
@@ -84,76 +67,98 @@ export const ClinicalActivity = ({
   const legacyBalance = patient.legacyBillingBalance === undefined ? patient.balance : patient.legacyBillingBalance;
   const postsOnSave = canAutoPostVisitCharge(patient.billing, legacyBalance, Date.parse(occurredAt), billingPreview.quote?.amountMinor, stockLineCount);
   const billingPending = deferBilling || !postsOnSave;
+  const quantitiesValid = lines.every(line => {
+    if (!Number.isSafeInteger(line.quantity) || line.quantity < 1 || line.quantity > MAX_LINE_QUANTITY) return false;
+    if (!isStockTreatment(line)) return true;
+    const item = inventory.find(entry => entry.itemCode === line.itemCode);
+    return !item || line.quantity <= item.stock;
+  });
+  const visitTimeLabel = Number.isFinite(Date.parse(occurredAt))
+    ? new Date(occurredAt).toLocaleString()
+    : 'Visit time not set';
+  const chargeEffect = !quantitiesValid
+    ? 'Check the line quantities before saving'
+    : billingPreview.error
+      ? 'Check the line prices before saving'
+      : !billingPreview.quote
+        ? 'No charge'
+        : billingPending
+          ? 'Needs billing review after saving'
+          : `Will post ${formatBillingAmount(billingPreview.quote.amountMinor)}`;
+  const stockEffect = !quantitiesValid && stockLineCount > 0
+    ? 'Stock changes wait for valid quantities'
+    : stockLineCount === 0
+      ? 'No stock changes'
+      : `${stockLineCount} stock item${stockLineCount === 1 ? '' : 's'} will be dispensed exactly once when saved`;
   const itemOption = (item: InventoryItem) => (
     <option key={item.itemCode} value={item.itemCode}>
       {item.itemName} · {item.category}{isStockTreatment(item) ? ` · ${item.stock} left` : ''}
     </option>
   );
 
-  const resetForm = () => {
-    operationId.current = null;
-    submitted.current = null;
-    setOccurredAt(defaultOccurredAt());
-    setType('Consultation');
-    setNotes('');
-    setLines([]);
-    setItemCode('');
-    setQuantity(1);
-    setDose('');
-    setLineNotes('');
-    setDeferBilling(false);
-    setError('');
-    setShowForm(false);
-  };
-
-  const addLine = () => {
-    if (!selectedItem) {
-      setError('Choose an inventory item or service first.');
+  const addItem = (itemCode: string) => {
+    const item = inventory.find(entry => entry.itemCode === itemCode);
+    if (!item) return;
+    const existing = lines.find(line => line.itemCode === item.itemCode);
+    const nextQuantity = existing && Number.isSafeInteger(existing.quantity) ? existing.quantity + 1 : 1;
+    if (isStockTreatment(item) && nextQuantity > item.stock) {
+      setError(`Only ${item.stock} ${item.itemName} left in stock.`);
       return;
     }
-    if (!Number.isSafeInteger(quantity) || quantity < 1) {
-      setError('Use a whole positive quantity.');
-      return;
-    }
-    const existing = lines.find(line => line.itemCode === selectedItem.itemCode);
-    const nextQuantity = (existing?.quantity ?? 0) + quantity;
-    if (isStockTreatment(selectedItem) && nextQuantity > selectedItem.stock) {
-      setError(`Only ${selectedItem.stock} ${selectedItem.itemName} left in stock.`);
-      return;
-    }
-    if (!existing && isStockTreatment(selectedItem) && stockLineCount >= MAX_STOCK_LINES) {
+    if (!existing && isStockTreatment(item) && stockLineCount >= MAX_STOCK_LINES) {
       setError(`Apply at most ${MAX_STOCK_LINES} stock items per treatment record.`);
       return;
     }
     setLines(previous => existing
-      ? previous.map(line => line.itemCode === existing.itemCode
-        ? { ...line, quantity: nextQuantity, dose: dose || line.dose, notes: lineNotes || line.notes }
-        : line)
+      ? previous.map(line => line.itemCode === existing.itemCode ? { ...line, quantity: nextQuantity } : line)
       : [...previous, {
         id: newLineId(),
-        itemCode: selectedItem.itemCode,
-        itemName: selectedItem.itemName,
-        category: selectedItem.category,
-        quantity,
-        unitPrice: selectedItem.sellingPrice,
-        dose,
-        notes: lineNotes
+        itemCode: item.itemCode,
+        itemName: item.itemName,
+        category: item.category,
+        quantity: 1,
+        unitPrice: item.sellingPrice,
+        dose: '',
+        notes: ''
       }]);
-    setItemCode('');
-    setQuantity(1);
-    setDose('');
-    setLineNotes('');
     setError('');
   };
 
-  const removeLine = (id: string) => setLines(previous => previous.filter(line => line.id !== id));
+  const updateQuantity = (id: string, value: string) => {
+    const quantity = Number(value);
+    const line = lines.find(entry => entry.id === id);
+    setLines(previous => previous.map(entry => entry.id === id ? { ...entry, quantity } : entry));
+    if (!Number.isSafeInteger(quantity) || quantity < 1) {
+      setError('Use a whole positive quantity.');
+      return;
+    }
+    if (quantity > MAX_LINE_QUANTITY) {
+      setError(`Use at most ${MAX_LINE_QUANTITY.toLocaleString('en-US')} per line.`);
+      return;
+    }
+    if (line && isStockTreatment(line)) {
+      const item = inventory.find(entry => entry.itemCode === line.itemCode);
+      if (item && quantity > item.stock) {
+        setError(`Only ${item.stock} ${item.itemName} left in stock.`);
+        return;
+      }
+    }
+    setError('');
+  };
+
+  const updateLine = (id: string, patch: Partial<TreatmentLine>) => {
+    setLines(previous => previous.map(line => line.id === id ? { ...line, ...patch } : line));
+    setError('');
+  };
+
+  const removeLine = (id: string) => {
+    setLines(previous => previous.filter(line => line.id !== id));
+    if (expandedLine === id) setExpandedLine(null);
+    setError('');
+  };
 
   const handleSave = async () => {
     if (!canEdit || saving.current) return;
-    if (itemCode || dose.trim() || lineNotes.trim()) {
-      setError('Choose a treatment item and click Add line, or clear the unfinished line before saving.');
-      return;
-    }
     const visitTime = new Date(occurredAt);
     const intent: ConsultationDraft = {
       operationId: operationId.current ??= crypto.randomUUID(),
@@ -169,9 +174,12 @@ export const ClinicalActivity = ({
     };
     const key = JSON.stringify(intent);
     const draft = submitted.current?.key === key ? submitted.current.draft : { ...intent, deferBilling: billingPending };
-    const invalid = consultationValidationError(draft, inventory, false) || billingPreview.error;
+    const invalid = consultationValidationError(draft, inventory) || billingPreview.error;
     if (invalid) {
       setError(invalid);
+      if (/visit date and time|visit time|visit type|future|supported range/i.test(invalid)) {
+        setDetailsOpen(true);
+      }
       return;
     }
     saving.current = true;
@@ -181,7 +189,7 @@ export const ClinicalActivity = ({
     try {
       const saved = await onSave(draft);
       if (!saved) return;
-      resetForm();
+      onClose(true);
       triggerToast(draft.treatments.some(isStockTreatment)
         ? 'Treatment record saved. Stock moves were applied once.'
         : 'Treatment record saved. No stock changed.');
@@ -194,220 +202,286 @@ export const ClinicalActivity = ({
   };
 
   return (
-    <div className="bg-panel rounded-2xl p-6 border border-outline-soft shadow-sm space-y-4">
-      <div className="flex flex-col gap-3 border-b border-hairline pb-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h4 className="text-sm font-bold text-content-heading flex items-center gap-2">
-            <Activity className="w-5 h-5 text-brand-text" />
-            Clinical activity
-          </h4>
-          <p className="text-xs text-content-hint mt-1">
-            Record visit notes on their own, or add items to update stock and billing when you save.
-          </p>
-        </div>
-        {canEdit && !showForm && (
-          <button
-            type="button"
-            onClick={() => {
-              setOccurredAt(defaultOccurredAt());
-              setShowForm(true);
-            }}
-            className="vc-btn vc-btn-primary shrink-0"
-          >
-            <PlusCircle className="h-4 w-4" aria-hidden="true" />
-            Record treatment
-          </button>
-        )}
-      </div>
-
-      {!canEdit && (
-        <p className="text-xs font-semibold text-content-hint">
-           View-only: an online clinic session is required to record treatments.
-        </p>
-      )}
-
-      {showForm && canEdit && (
-        <fieldset disabled={isSaving} className="min-w-0 rounded-xl border border-brand-stroke bg-brand-wash/40 p-4 space-y-4">
-          <legend className="sr-only">Record treatment details</legend>
+        <fieldset disabled={isSaving || !canEdit} className="min-w-0 rounded-xl border border-brand-stroke bg-brand-wash/40 p-4 space-y-4">
+          <legend className="sr-only">Record visit details</legend>
           {appointmentId && (
             <p className="rounded-lg border border-brand-stroke bg-panel px-3 py-2 text-[11px] font-semibold text-brand-text-max">
-              Linked to the completed appointment visit at {new Date(occurredAt).toLocaleString()}. Saving creates a separate treatment record; it does not change the appointment.
+              Linked to the completed appointment visit at {visitTimeLabel}. Saving creates a separate treatment record; it does not change the appointment.
             </p>
           )}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <label className="vc-label">
-              Actual visit time
-              <input
-                type="datetime-local"
-                value={occurredAt}
-                max={toLocalDateTimeValue()}
-                onChange={event => setOccurredAt(event.target.value)}
-                className="vc-input"
-              />
-            </label>
-            <label className="vc-label">
-              Visit type
-              <select value={type} onChange={event => setType(event.target.value)} className="vc-input">
-                {CONSULTATION_TYPES.map(option => <option key={option} value={option}>{option}</option>)}
-              </select>
-            </label>
-            <div className="vc-label">
-              Recorded by
-              <div className="flex min-h-[38px] items-center rounded-[9px] border border-outline-soft bg-panel-raised px-3 text-xs font-bold text-content-secondary">
-                {staffName || 'Signed-in staff'}
-              </div>
-            </div>
-          </div>
 
-          <div className="rounded-lg border border-outline-soft bg-panel p-3 space-y-3">
-            <p className="text-[10px] font-bold uppercase tracking-wider text-content-faint">Treatment &amp; service lines · Optional</p>
-            <p className="text-xs text-content-hint">Visit type suggests items. You can choose from the full catalog, and only added lines can be charged.</p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-              <select
-                aria-label="Treatment item"
-                value={itemCode}
-                onChange={event => setItemCode(event.target.value)}
-                className="vc-input lg:col-span-2"
+          <div className="rounded-lg border border-outline-soft bg-panel p-3">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-content-heading">
+                  {patient.name}
+                  <span className="ml-1 font-medium text-content-hint">· {patient.ownerName}</span>
+                </p>
+                <p className="mt-0.5 text-[11px] text-content-hint">
+                  {type} · {visitTimeLabel} · {staffName || 'Signed-in staff'}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-expanded={detailsOpen}
+                onClick={() => setDetailsOpen(open => !open)}
+                className="vc-btn vc-btn-sm shrink-0"
               >
-                <option value="">Choose medicine, supply or service…</option>
-                {!!recommended.length && <optgroup label={`Suggested for ${type}`}>{recommended.map(itemOption)}</optgroup>}
-                {!!otherItems.length && <optgroup label={recommended.length ? 'Other catalog items' : 'All catalog items'}>{otherItems.map(itemOption)}</optgroup>}
-              </select>
-              <input
-                aria-label="Quantity"
-                type="number"
-                min={1}
-                step={1}
-                value={quantity}
-                onChange={event => setQuantity(Number(event.target.value))}
-                className="vc-input"
-                placeholder="Qty"
-              />
-              <button type="button" onClick={addLine} className="vc-btn justify-center">
-                <PlusCircle className="h-4 w-4" aria-hidden="true" /> Add line
+                {detailsOpen ? 'Hide visit details' : 'Edit visit details'}
               </button>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <input
-                aria-label="Dose or instructions"
-                type="text"
-                maxLength={200}
-                value={dose}
-                onChange={event => setDose(event.target.value)}
-                className="vc-input"
-                placeholder="Dose / instructions (e.g. 0.5 mL once daily)"
-              />
-              <input
-                aria-label="Line note"
-                type="text"
-                maxLength={500}
-                value={lineNotes}
-                onChange={event => setLineNotes(event.target.value)}
-                className="vc-input"
-                placeholder="Optional line note"
-              />
-            </div>
-
-            {lines.length === 0 ? (
-              <p className="text-xs text-content-hint">No treatment lines yet. A notes-only visit is allowed.</p>
-            ) : (
-              <ul className="divide-y divide-hairline">
-                {lines.map(line => (
-                  <li key={line.id} className="flex items-start justify-between gap-3 py-2">
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-content-heading">
-                        {line.itemName} × {line.quantity}
-                        <span className="ml-2 font-medium text-content-hint">{line.category}</span>
-                      </p>
-                      {(line.dose || line.notes) && (
-                        <p className="text-[11px] text-content-hint mt-0.5">
-                          {[line.dose, line.notes].filter(Boolean).join(' · ')}
-                        </p>
-                      )}
-                      {line.unitPrice !== 0 && <label className="mt-1 flex items-center gap-2 text-xs text-content-copy">
-                        <input type="checkbox" aria-label={`No charge for ${line.itemName}`} checked={line.noCharge === true}
-                          onChange={event => {
-                            const noCharge = event.currentTarget.checked;
-                            setLines(previous => previous.map(row => row.id === line.id ? { ...row, noCharge } : row));
-                            setError('');
-                          }} />
-                        No charge
-                      </label>}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => removeLine(line.id)}
-                      className="text-content-faint hover:text-danger-icon"
-                      aria-label={`Remove ${line.itemName}`}
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
-                  </li>
-                ))}
-              </ul>
+            {detailsOpen && (
+              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <label className="vc-label">
+                  Actual visit time
+                  <input
+                    type="datetime-local"
+                    value={occurredAt}
+                    max={toLocalDateTimeValue()}
+                    onChange={event => setOccurredAt(event.target.value)}
+                    className="vc-input"
+                  />
+                </label>
+                <label className="vc-label">
+                  Visit type
+                  <select value={type} onChange={event => setType(event.target.value)} className="vc-input">
+                    {CONSULTATION_TYPES.map(option => <option key={option} value={option}>{option}</option>)}
+                  </select>
+                </label>
+                <div className="vc-label">
+                  Recorded by
+                  <div className="flex min-h-[38px] items-center rounded-[9px] border border-outline-soft bg-panel-raised px-3 text-xs font-bold text-content-secondary">
+                    {staffName || 'Signed-in staff'}
+                  </div>
+                </div>
+              </div>
             )}
-            {stockLineCount > 0 && (
-              <p className="text-[11px] font-medium text-warning-text">
-                {stockLineCount} stock line{stockLineCount === 1 ? '' : 's'} will be dispensed exactly once when saved.
-              </p>
-            )}
-            {billingPreview.error && <p className="text-xs text-danger-text">{billingPreview.error}</p>}
-            {billingPreview.quote && <>
-              <p className="text-xs font-semibold text-content-copy">
-                {billingPending ? 'Billing pending on save' : 'Charge on save'}: {formatBillingAmount(billingPreview.quote.amountMinor)}.
-                {billingPending && (stockLineCount === 2
-                  ? ' Save both stock updates now and review billing from the saved visit.'
-                  : ' You can review the charge after saving the visit.')}
-              </p>
-              {postsOnSave && <label className="flex items-center gap-2 text-xs text-content-copy">
-                <input type="checkbox" checked={deferBilling} onChange={event => setDeferBilling(event.target.checked)} />
-                Review billing later
-              </label>}
-            </>}
           </div>
 
           <label className="vc-label">
             Clinical notes
             <textarea
+              id="dossier-visit-notes"
               value={notes}
               onChange={event => setNotes(event.target.value)}
               maxLength={5000}
-              className="vc-input min-h-[96px] resize-y"
-              placeholder="Findings, diagnosis and follow-up instructions. Do not use AI output as a clinical decision."
+              className="vc-input min-h-[120px] resize-y"
+              placeholder="Findings, diagnosis and follow-up instructions. Notes-only visits are allowed. Do not use AI output as a clinical decision."
             />
           </label>
 
+          <div className="rounded-lg border border-outline-soft bg-panel p-3 space-y-3">
+            <div>
+              <p className="text-[10px] font-bold uppercase tracking-wider text-content-faint">Items &amp; services · Optional</p>
+              <p className="mt-1 text-xs text-content-hint">Choosing an item adds it at quantity one. Visit type suggests items; the full catalog stays available.</p>
+            </div>
+            <label className="vc-label">
+              Add item or service
+              <select
+                aria-label="Add item or service"
+                value=""
+                onChange={event => {
+                  if (event.target.value) addItem(event.target.value);
+                }}
+                className="vc-input"
+              >
+                <option value="">Choose medicine, supply or service…</option>
+                {!!recommended.length && <optgroup label={`Suggested for ${type}`}>{recommended.map(itemOption)}</optgroup>}
+                {!!otherItems.length && <optgroup label={recommended.length ? 'Other catalog items' : 'All catalog items'}>{otherItems.map(itemOption)}</optgroup>}
+              </select>
+            </label>
+
+            {lines.length === 0 ? (
+              <p className="text-xs text-content-hint">No items added. Notes-only visits are allowed.</p>
+            ) : (
+              <ul className="space-y-2">
+                {lines.map(line => {
+                  const item = inventory.find(entry => entry.itemCode === line.itemCode);
+                  const stockLine = isStockTreatment(line);
+                  const quantityValid = Number.isSafeInteger(line.quantity) && line.quantity >= 1 && line.quantity <= MAX_LINE_QUANTITY
+                    && (!stockLine || !item || line.quantity <= item.stock);
+                  const unitMinor = Number.isFinite(line.unitPrice) ? Math.round(line.unitPrice * 100) : NaN;
+                  const totalMinor = unitMinor * line.quantity;
+                  const expanded = expandedLine === line.id;
+                  return (
+                    <li key={line.id} className="space-y-2 rounded-lg border border-outline-soft bg-panel-subtle/60 p-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-content-heading break-words">
+                            {line.itemName}
+                            <span className="ml-2 font-medium text-content-hint">{line.category}</span>
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-content-hint">
+                            {!stockLine
+                              ? 'No stock change'
+                              : quantityValid
+                                ? `${item?.stock ?? 'Unknown'} left · ${line.quantity} dispensed when saved`
+                                : `${item?.stock ?? 'Unknown'} left · adjust the quantity to dispense`}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => removeLine(line.id)}
+                          className="text-content-faint hover:text-danger-icon"
+                          aria-label={`Remove ${line.itemName}`}
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                        <label className="vc-label text-[11px]">
+                          Quantity
+                          <input
+                            aria-label={`Quantity for ${line.itemName}`}
+                            type="number"
+                            min={1}
+                            step={1}
+                            value={line.quantity}
+                            onChange={event => updateQuantity(line.id, event.target.value)}
+                            className="vc-input"
+                          />
+                        </label>
+                        <div className="text-[11px] font-bold text-content-hint">
+                          Price
+                          <p className="mt-1 text-xs font-semibold text-content-copy">
+                            {line.noCharge
+                              ? 'No charge'
+                              : Number.isFinite(unitMinor) && Number.isFinite(totalMinor) && totalMinor >= 0
+                                ? `${formatBillingAmount(unitMinor)} each · ${formatBillingAmount(totalMinor)} total`
+                                : 'Check the quantity or price'}
+                          </p>
+                        </div>
+                        <div className="text-[11px] font-bold text-content-hint">
+                          Stock effect
+                          <p className="mt-1 text-xs font-semibold text-content-copy">
+                            {!stockLine ? 'No change' : quantityValid ? `${line.quantity} will be dispensed` : 'Not dispensed until the quantity is valid'}
+                          </p>
+                        </div>
+                      </div>
+
+                      {line.category === 'Medicine' && (
+                        <label className="vc-label text-[11px]">
+                          Medicine instructions
+                          <input
+                            aria-label={`Instructions for ${line.itemName}`}
+                            type="text"
+                            maxLength={200}
+                            value={line.dose}
+                            onChange={event => updateLine(line.id, { dose: event.target.value })}
+                            className="vc-input"
+                            placeholder="e.g. 0.5 mL once daily"
+                          />
+                        </label>
+                      )}
+
+                      <button
+                        type="button"
+                        aria-expanded={expanded}
+                        onClick={() => setExpandedLine(expanded ? null : line.id)}
+                        className="vc-btn vc-btn-sm"
+                      >
+                        More options for {line.itemName}
+                      </button>
+                      {expanded && (
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          <label className="vc-label text-[11px]">
+                            Line note
+                            <input
+                              aria-label={`Note for ${line.itemName}`}
+                              type="text"
+                              maxLength={500}
+                              value={line.notes}
+                              onChange={event => updateLine(line.id, { notes: event.target.value })}
+                              className="vc-input"
+                              placeholder="Optional detail for this line"
+                            />
+                          </label>
+                          {line.unitPrice !== 0 && (
+                            <label className="flex items-center gap-2 self-end pb-2 text-xs text-content-copy">
+                              <input
+                                type="checkbox"
+                                aria-label={`No charge for ${line.itemName}`}
+                                checked={line.noCharge === true}
+                                onChange={event => updateLine(line.id, { noCharge: event.currentTarget.checked })}
+                              />
+                              No charge for this line
+                            </label>
+                          )}
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+
+            {billingPreview.error && <p className="text-xs text-danger-text">{billingPreview.error}</p>}
+            {billingPreview.quote && quantitiesValid && (
+              <div className="space-y-2">
+                <p className="text-xs font-semibold text-content-copy">
+                  {billingPending ? 'Needs billing review after saving' : 'Will post on save'}: {formatBillingAmount(billingPreview.quote.amountMinor)}.
+                  {billingPending && (stockLineCount === 2
+                    ? ' Save both stock updates now and review billing from the saved visit.'
+                    : ' You can review the charge after saving the visit.')}
+                </p>
+                {postsOnSave && (
+                  <label className="flex items-center gap-2 text-xs text-content-copy">
+                    <input type="checkbox" aria-label="Review billing later" checked={deferBilling} onChange={event => setDeferBilling(event.target.checked)} />
+                    Review billing later
+                  </label>
+                )}
+              </div>
+            )}
+          </div>
+
           {error && <p role="alert" className="text-xs font-bold text-danger-text bg-danger-wash border border-danger-stroke rounded-lg px-3 py-2">{error}</p>}
 
-          <div className="flex flex-wrap justify-end gap-2">
-            <button type="button" onClick={resetForm} disabled={isSaving} className="vc-btn">Cancel</button>
-            <button type="button" onClick={handleSave} disabled={isSaving} className="vc-btn vc-btn-primary">
-              {isSaving && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-              Save treatment
-            </button>
+          <div className="flex flex-col gap-3 border-t border-hairline pt-3 sm:flex-row sm:items-center sm:justify-between">
+            <p aria-live="polite" className="text-xs font-semibold text-content-copy">
+              <span className={billingPreview.error || !quantitiesValid ? 'text-danger-text' : billingPending ? 'text-warning-text' : 'text-brand-text-max'}>
+                {chargeEffect}
+              </span>
+              {' · '}
+              {stockEffect}.
+            </p>
+            <div className="flex flex-wrap justify-end gap-2">
+              <button type="button" onClick={() => onClose()} disabled={isSaving} className="vc-btn">Cancel</button>
+              <button type="button" onClick={handleSave} disabled={isSaving} className="vc-btn vc-btn-primary">
+                {isSaving && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+                Save visit
+              </button>
+            </div>
           </div>
         </fieldset>
-      )}
+  );
+};
 
-      <div className="space-y-3">
-        {patientConsultations.length === 0 ? (
-          <div className="vc-empty">
-            <Stethoscope className="h-6 w-6 text-slate-300 mx-auto mb-2" aria-hidden="true" />
-            No clinical activity recorded for this patient yet.
-          </div>
-        ) : patientConsultations.map((entry, index) => (
-          <Fragment key={entry.id}>
-          {index === firstUnknown && <h3 className="text-xs font-bold text-content-heading">Unknown date</h3>}
-          <article className="rounded-xl border border-outline-soft p-4">
+export function visitLabel(entry: Consultation) {
+  return (entry.treatments?.[0]?.itemName || entry.type)
+    + (entry.treatments && entry.treatments.length > 1 ? ` + ${entry.treatments.length - 1} more` : '');
+}
+
+export function visitDateLabel(entry: Consultation) {
+  const occurredAt = consultationOccurredAt(entry);
+  return occurredAt ? new Date(occurredAt).toLocaleString() : entry.date?.trim() || 'Date not recorded';
+}
+
+export function VisitHistoryCard({ entry, patient, id, onChangeVisit, onReviewBilling }: {
+  entry: Consultation;
+  patient: PatientRecord;
+  id: string;
+  onChangeVisit?: (visit: Consultation, change: ConsultationChange) => Promise<boolean>;
+  onReviewBilling: () => void;
+}) {
+  return (
+          <article id={id} tabIndex={-1} aria-labelledby={`${id}-title`} className="rounded-xl border border-outline-soft bg-panel p-4">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
-                <h5 className="text-sm font-bold text-content-title break-words">
-                  {entry.treatments?.[0]?.itemName || entry.type}
-                  {entry.treatments && entry.treatments.length > 1 && ` + ${entry.treatments.length - 1} more`}
-                </h5>
+                <h4 id={`${id}-title`} className="text-sm font-bold text-content-title break-words">{visitLabel(entry)}</h4>
                 <p className="text-[11px] text-content-hint mt-0.5">
                   {!!entry.treatments?.length && `Visit type: ${entry.type} · `}
-                  Visit {entry.occurredAt ? new Date(entry.occurredAt).toLocaleString() : entry.date || 'time not recorded'}
+                  {visitDateLabel(entry)}
                   {entry.staffName ? ` · ${entry.staffName}` : ''}
                 </p>
               </div>
@@ -442,11 +516,7 @@ export const ClinicalActivity = ({
                 : 'Entry time is available in the audit trail.'}
             </p>
             {entry.correctionReason && <p className="mt-1 text-xs text-content-hint">Correction: {entry.correctionReason}</p>}
-            <ConsultationActions visit={entry} patient={patient} onChangeVisit={canEdit ? onChangeVisit : undefined} />
+             <ConsultationActions visit={entry} patient={patient} onChangeVisit={onChangeVisit} onReviewBilling={onReviewBilling} />
           </article>
-          </Fragment>
-        ))}
-      </div>
-    </div>
   );
-};
+}

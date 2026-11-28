@@ -6,10 +6,12 @@ import { formatBillingAmount } from '@/lib/billing-values';
 import { CONSULTATION_TYPES, consultationChangeError } from '@/lib/consultation-values';
 import { canPostVisitCharge } from '@/lib/visit-billing-values';
 
-export function ConsultationActions({ visit, patient, onChangeVisit }: {
+export function ConsultationActions({ visit, patient, onChangeVisit, billingOnly = false, onReviewBilling }: {
   visit: Consultation;
   patient: PatientRecord;
   onChangeVisit?: (visit: Consultation, change: ConsultationChange) => Promise<boolean>;
+  billingOnly?: boolean;
+  onReviewBilling?: () => void;
 }) {
   const [reviewedVisit, setReviewedVisit] = useState<Consultation | null>(null);
   const [mode, setMode] = useState<'billing' | 'waive' | 'correct' | null>(null);
@@ -64,9 +66,9 @@ export function ConsultationActions({ visit, patient, onChangeVisit }: {
         {quote.status === 'waived' ? `Closed without charging · ${quote.reason}`
           : `${pending ? 'Billing pending' : 'Charge posted'} · ${amount}`}
       </p>}
-      {editable && !mode && <div className="flex flex-wrap gap-2">
-        {pending && <button type="button" className="vc-btn" onClick={() => open('billing')}>Review billing</button>}
-        <button type="button" className="vc-btn" onClick={() => open('correct')}>Correct visit</button>
+      {editable && !mode && <div className="flex flex-wrap items-center gap-2">
+        {pending && <button type="button" className="vc-btn vc-btn-primary" onClick={onReviewBilling ?? (() => open('billing'))}>Review billing</button>}
+        {!billingOnly && <button type="button" className="vc-btn vc-btn-sm" onClick={() => open('correct')}>Correct visit</button>}
       </div>}
       {editable && mode && (
         <fieldset disabled={saving} className="min-w-0 space-y-3 rounded-lg border border-outline-soft bg-panel-subtle p-3">

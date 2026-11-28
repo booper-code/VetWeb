@@ -242,7 +242,7 @@ export function AppointmentsView({
           <button type="button" className={buttonClass} disabled={!!opening || saving} onClick={() => void openPatient(row.patientId)}>Open patient {row.patientName}</button>
           {onRecordTreatment && row.status === 'completed' && (
             <button type="button" className="vc-btn vc-btn-primary" disabled={!editable || !!opening || saving}
-              onClick={() => void openTreatment(row)}>Record treatment &amp; stock</button>
+              onClick={() => void openTreatment(row)}>Record visit &amp; stock</button>
           )}
           <button type="button" className={buttonClass} onClick={() => calendar(row)}>Download calendar</button>
           {row.status === 'scheduled' && <>

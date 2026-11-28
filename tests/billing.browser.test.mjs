@@ -46,6 +46,7 @@ test('exported demo verifies a balance and records, receipts and reverses a paym
     const dossier = async () => {
       await page.getByRole('button', { name: 'Patients', exact: true }).click();
       await page.getByRole('row').filter({ hasText: 'Dobby' }).click();
+      await page.getByRole('navigation', { name: 'Patient dossier views' }).getByRole('button', { name: 'Billing', exact: true }).click();
       return page.getByRole('region', { name: 'Patient billing' });
     };
     await signIn();

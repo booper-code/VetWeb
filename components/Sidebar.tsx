@@ -2,7 +2,7 @@
 
 import type { ComponentType } from 'react';
 import {
-  Activity, Briefcase, Building2, CalendarDays, ChevronDown, LayoutDashboard,
+  Activity, Briefcase, Building2, ChevronDown, LayoutDashboard,
   LogOut, Package, PawPrint, Settings, TestTube, UserCog, Users
 } from 'lucide-react';
 import type { ClinicRole } from '@/types';
@@ -42,10 +42,13 @@ export const Sidebar = ({
   const displayName = currentUser?.split(' (')[0] || 'Clinic Account';
   const initial = (displayName.trim()[0] || 'V').toUpperCase();
 
+  // Temporarily hidden from everyday navigation: the schedule is still reachable
+  // from Overview → All appointments and the assistant's Open Appointments action.
+  // Restore `{ id: 'appointments', label: 'Appointments', icon: CalendarDays }` here
+  // (and the CalendarDays import above) when bookings are used again.
   const everydayItems: NavItem[] = [
     { id: 'dashboard', label: 'Overview', icon: LayoutDashboard },
     { id: 'patients', label: 'Patients', icon: PawPrint },
-    { id: 'appointments', label: 'Appointments', icon: CalendarDays },
     { id: 'inventory', label: 'Inventory', icon: Package },
   ];
 

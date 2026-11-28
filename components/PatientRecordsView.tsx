@@ -1,15 +1,18 @@
 "use client";
 
-import React, { useEffect, useState } from 'react';
-import { PawPrint, TestTube, Activity, User, Sparkles, FileSpreadsheet, PlusCircle, X, ZoomIn, Stethoscope, Trash2, Download, Loader2 } from 'lucide-react';
-import type { InventoryItem, PatientRecord, Consultation, ConsultationDraft, ConsultationChange } from '@/types';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { PawPrint, TestTube, Activity, User, Sparkles, FileSpreadsheet, PlusCircle, X, Stethoscope, Trash2, Download, Loader2 } from 'lucide-react';
+import type { Appointment, InventoryItem, PatientRecord, Consultation, ConsultationDraft, ConsultationChange } from '@/types';
 import { compressImageFileToBlob, PROFILE_IMAGE_OPTIONS, DOCUMENT_IMAGE_OPTIONS } from '@/lib/images';
-import { imageStorageConfigured, openStoredImage, uploadPatientImage } from '@/lib/imageStore';
+import { imageStorageConfigured, uploadPatientImage } from '@/lib/imageStore';
 import { StoredImage } from '@/components/StoredImage';
 import { exportPatientsPdf } from '@/lib/pdf';
 import { isClinicInventoryAccessDenied, subscribeClinicPatient } from '@/lib/clinic-pages';
 import { PageControls } from '@/components/PageControls';
-import { ClinicalActivity } from '@/components/ClinicalActivity';
+import { VisitHistoryCard, VisitRecorder, visitDateLabel, visitLabel } from '@/components/ClinicalActivity';
+import { ConsultationActions } from '@/components/ConsultationActions';
+import { billingVisitTarget, DossierLabCard, dossierViews, patientDossierHistory, PatientDossierOverview, type DossierView } from '@/components/PatientDossierActivity';
+import { localDate } from '@/lib/appointment-values';
 import { WorkspacePatientBilling } from '@/components/PatientBilling';
 import { ClinicPatientSearch, type ClinicPatientSearchProps } from '@/components/ClinicPatientSearch';
 import type { BillingGateway } from '@/lib/useBilling';
@@ -23,6 +26,9 @@ export const PatientRecordsView = ({
   initialTreatmentLink,
   patients, 
   consultations,
+  demoBookings,
+  online,
+  toastMessage,
   inventory,
   clinicId,
   clinicName,
@@ -47,6 +53,9 @@ export const PatientRecordsView = ({
   initialTreatmentLink?: { patientId: string; appointmentId: string; occurredAt: string } | null;
   patients: PatientRecord[]; 
   consultations: Consultation[];
+  demoBookings: Appointment[];
+  online: boolean;
+  toastMessage: string | null;
   inventory: InventoryItem[];
   clinicId: string | null;
   clinicName: string;
@@ -117,6 +126,16 @@ export const PatientRecordsView = ({
   const [isEditing, setIsEditing] = useState(false);
   const [editForm, setEditForm] = useState<PatientRecord | null>(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [linkedVisit, setLinkedVisit] = useState(initialTreatmentLink ?? null);
+  const [recordingVisit, setRecordingVisit] = useState(Boolean(initialTreatmentLink));
+  const [dossierView, setDossierView] = useState<DossierView>(initialTreatmentLink ? 'History' : 'Overview');
+  const [historyFilter, setHistoryFilter] = useState<'all' | 'visits' | 'labs'>('all');
+  const dossierBody = useRef<HTMLDivElement>(null);
+  const dossierDialog = useRef<HTMLDialogElement>(null);
+  const initDossierDialog = useCallback((element: HTMLDialogElement | null) => {
+    dossierDialog.current = element;
+    if (element && !element.open) element.showModal();
+  }, []);
   const [patientDirectoryFilter, setPatientDirectoryFilter] = useState<'Active' | 'Discharged'>(() =>
     (initialPatient ?? patients.find(patient => patient.id === initialPatientId))?.status === 'Discharged' ? 'Discharged' : 'Active');
   const selectedId = showFullReport ? selectedPatientSnapshot?.id : undefined;
@@ -137,6 +156,42 @@ export const PatientRecordsView = ({
   const listed = patients.find(patient => patient.id === selectedId);
   const latest = confirmed && (confirmed.revision ?? 0) >= (listed?.revision ?? 0) ? confirmed : listed;
   const selectedPatient = confirmed === null ? null : isEditing ? selectedPatientSnapshot : latest ?? selectedPatientSnapshot;
+  // A profile draft uses its original revision, while history and billing
+  // continue to use the latest confirmed patient and ledger.
+  const currentDossierPatient = confirmed === null ? null : latest ?? selectedPatientSnapshot;
+  const chronological = consultationPaging?.status.chronological;
+  const history = useMemo(() => currentDossierPatient
+    ? patientDossierHistory(currentDossierPatient, consultations, chronological)
+    : { items: [], pending: [] }, [currentDossierPatient, consultations, chronological]);
+  const moreConsultations = consultationPaging && (consultationPaging.status.hasMore || consultationPaging.status.error);
+
+  function openDossier(patient: PatientRecord) {
+    setSelectedPatient(patient);
+    setIsEditing(false);
+    setEditForm(null);
+    setShowDeleteConfirm(false);
+    setLinkedVisit(null);
+    setRecordingVisit(false);
+    setDossierView('Overview');
+    setHistoryFilter('all');
+    setShowFullReport(true);
+  }
+
+  function closeDossier() {
+    if (isSavingPatient || pendingImages > 0) return;
+    dossierDialog.current?.close();
+    setShowFullReport(false);
+    setIsEditing(false);
+    setEditForm(null);
+    setSelectedPatient(null);
+  }
+
+  function changeDossierView(view: DossierView, target?: string) {
+    setDossierView(view);
+    if (view === 'History' && target && target !== 'dossier-visit-notes') setHistoryFilter('all');
+    if (!target) dossierBody.current?.scrollTo({ top: 0 });
+    else requestAnimationFrame(() => dossierDialog.current?.querySelector<HTMLElement>(`#${CSS.escape(target)}`)?.focus());
+  }
   const sanitizePhoneNumber = (value: string) => {
     return value.replace(/\D/g, '').slice(0, 15);
   };
@@ -376,10 +431,7 @@ const visiblePatients =
         onOpenPatient={async (id, stillOpen) => {
           const patient = await patientSearch.loadPatient(id, stillOpen);
           if (!patient || !stillOpen()) return;
-          setSelectedPatient(patient);
-          setIsEditing(false);
-          setShowDeleteConfirm(false);
-          setShowFullReport(true);
+          openDossier(patient);
         }}
       />}
 
@@ -675,9 +727,7 @@ const visiblePatients =
                     key={pat.id}
                     className="hover:bg-panel-subtle/80 transition-colors cursor-pointer group"
                     onClick={() => {
-                      setSelectedPatient(pat);
-                      setIsEditing(false);
-                      setShowFullReport(true);
+                      openDossier(pat);
                     }}
                   >
                     <td className="p-4">
@@ -695,9 +745,13 @@ const visiblePatients =
                         </div>
 
                         <div>
-                          <p className="font-bold text-content-title group-hover:text-brand-text transition-colors">
+                          <button type="button" className="text-left font-bold text-content-title group-hover:text-brand-text transition-colors"
+                            onClick={event => {
+                              event.stopPropagation();
+                              openDossier(pat);
+                            }}>
                             {pat.name}
-                          </p>
+                          </button>
                           <p className="text-xs text-content-faint font-medium">
                             {pat.species} • {pat.breed}
                           </p>
@@ -754,55 +808,155 @@ const visiblePatients =
           </div>
         </div>
       </div>            
-      {/* --- PURGED: SLIDE OUT DETAILED PROFILE DRAWER HAS BEEN REMOVED TO PREVENT UI LEAKAGE --- */}
-      {/* --- CLINICAL DOSSIER FULL REPORT MODAL --- */}
       {showFullReport && confirmed === null && <p role="status" className="vc-note">
         This patient is no longer available in the clinic.
       </p>}
-      {showFullReport && selectedPatient && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-md flex justify-center p-4 md:p-10">
-          <div className="relative w-full max-w-5xl bg-panel rounded-3xl shadow-2xl border border-outline-soft overflow-hidden flex flex-col my-auto max-h-[90vh]">
-            
-            {/* Modal Header */}
-            <div className="bg-slate-900 text-white px-8 py-5 flex items-center justify-between sticky top-0 z-10 border-b border-slate-800">
-              <div className="flex items-center gap-3">
-                <Activity className="w-6 h-6 text-teal-400" />
-                <div>
-                  <h2 className="text-xl font-bold tracking-wide">
-                    {isEditing ? `Editing Dossier: ${selectedPatient.name}` : 'Patient Clinical Dossier'}
-                  </h2>
-                  <p className="text-xs text-content-faint">Veterinary SOAP Report • Biñan Animal Practice System</p>
+      {showFullReport && selectedPatient && currentDossierPatient && (
+        <dialog
+          id="patient-dossier"
+          aria-labelledby="patient-dossier-title"
+          ref={initDossierDialog}
+          onCancel={event => {
+            if (event.target !== event.currentTarget) return;
+            event.preventDefault();
+            closeDossier();
+          }}
+          className="fixed inset-0 m-auto w-[calc(100%-1rem)] max-w-4xl overflow-hidden rounded-2xl border border-outline-soft bg-panel p-0 text-content-heading shadow-2xl backdrop:bg-slate-900/60"
+        >
+          <div className="flex max-h-[calc(100dvh-1rem)] flex-col md:max-h-[90dvh]">
+            <header className="shrink-0 border-b border-hairline bg-panel px-3 pt-3 sm:px-6 sm:pt-4">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex min-w-0 items-start gap-3">
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-brand-stroke bg-brand-wash">
+                    {currentDossierPatient.profilePicture || currentDossierPatient.pictures?.[0]
+                      ? <StoredImage value={currentDossierPatient.profilePicture || currentDossierPatient.pictures?.[0]} alt={currentDossierPatient.name} className="h-full w-full object-cover" />
+                      : <PawPrint className="h-6 w-6 text-brand-text" aria-hidden="true" />}
+                  </div>
+                  <div className="min-w-0 break-words">
+                    <h2 id="patient-dossier-title" className="text-xs font-bold text-content-hint">Patient Clinical Dossier</h2>
+                    <h3 className="text-xl font-black leading-tight text-content-title">{currentDossierPatient.name}</h3>
+                    <p className="text-xs text-content-hint">{[currentDossierPatient.species, currentDossierPatient.breed, currentDossierPatient.id].filter(Boolean).join(' · ')}</p>
+                    <p className="mt-1 flex flex-wrap gap-x-2 text-sm text-content-copy">
+                      <span>Guardian: <strong>{currentDossierPatient.ownerName || 'Not recorded'}</strong></span>
+                      {currentDossierPatient.ownerContact
+                        ? <a className="font-semibold text-brand-text underline" href={`tel:${currentDossierPatient.ownerContact.replace(/[^\d+]/g, '')}`}>{currentDossierPatient.ownerContact}</a>
+                        : <span>No phone on file</span>}
+                    </p>
+                  </div>
                 </div>
-              </div>
-              <div className="flex items-center gap-2">
-                {!isEditing && (
-                  <button 
-                    type="button"
-                    onClick={() => window.print()}
-                    className="bg-slate-800 hover:bg-slate-700 text-white px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 border border-slate-700"
-                  >
-                    <FileSpreadsheet className="w-4 h-4" /> Print / Export
-                  </button>
-                )}
-                <button 
-                  type="button"
-                  aria-label="Close dossier"
-                  disabled={isSavingPatient || pendingImages > 0}
-                  onClick={() => {
-                    setShowFullReport(false);
-                    setIsEditing(false);
-                    setSelectedPatient(null);
-                  }}
-                   className="bg-teal-500 hover:bg-teal-600 text-slate-950 font-bold p-2.5 rounded-full transition-all"
-                >
-                  <X className="w-5 h-5" />
+                <button type="button" aria-label="Close dossier" disabled={isSavingPatient || pendingImages > 0}
+                  onClick={closeDossier} className="vc-btn shrink-0">
+                  <X className="h-5 w-5" aria-hidden="true" />
                 </button>
               </div>
-            </div>
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+                <nav className="grid w-full grid-cols-4 gap-1 sm:w-auto" aria-label="Patient dossier views">
+                  {dossierViews.map(view => (
+                    <button key={view} type="button" aria-current={dossierView === view ? 'page' : undefined}
+                      onClick={() => changeDossierView(view)}
+                      className={`min-h-10 rounded-t-lg border-b-2 px-1 text-center text-sm font-bold sm:px-3 ${dossierView === view
+                        ? 'border-brand-outline bg-brand-wash text-brand-text-strong' : 'border-transparent text-content-copy hover:bg-panel-subtle'}`}>
+                      {view}
+                    </button>
+                  ))}
+                </nav>
+                <div className="flex flex-wrap gap-2 pb-1">
+                  {canEdit && <button type="button" aria-label="Record visit for this patient"
+                    onClick={() => {
+                      setRecordingVisit(true);
+                      changeDossierView('History', 'dossier-visit-notes');
+                    }} className="vc-btn vc-btn-sm vc-btn-primary">
+                    <PlusCircle className="h-4 w-4" aria-hidden="true" />
+                    Record visit
+                  </button>}
+                  {!isEditing && <button type="button" onClick={() => window.print()} className="vc-btn vc-btn-sm">
+                    <FileSpreadsheet className="h-4 w-4" aria-hidden="true" /> Print / Export
+                  </button>}
+                </div>
+              </div>
+            </header>
 
-            {/* Dossier Report Body */}
-            <div className="flex-1 overflow-y-auto p-8 space-y-6 bg-panel-subtle text-content-heading">
-              
+            {toastMessage && <p role="status" className="border-b border-hairline bg-panel-subtle px-3 py-2 text-sm font-medium text-content-copy sm:px-6">{toastMessage}</p>}
+            <div ref={dossierBody} data-dossier-body className="min-h-0 flex-1 overflow-y-auto bg-panel-subtle p-3 sm:p-6">
+              {!canEdit && <p role="status" className="vc-note mb-3">Read-only dossier. Changes require an online clinic session with edit access.</p>}
+
+              <section aria-labelledby="dossier-overview-title" hidden={dossierView !== 'Overview'} className="space-y-3 print:hidden">
+                <h3 id="dossier-overview-title" className="text-lg font-bold">Overview</h3>
+                <PatientDossierOverview patient={currentDossierPatient} history={history} partialHistory={!!moreConsultations}
+                  onOpen={changeDossierView} demoBookings={demoBookings} clinicId={clinicId} uid={staffUid} online={online} />
+              </section>
+
+              <section aria-labelledby="dossier-history-title" className={`space-y-4 ${dossierView !== 'History' ? 'hidden print:block' : ''}`}>
+                <h3 id="dossier-history-title" tabIndex={-1} className="text-lg font-bold">History</h3>
+                {recordingVisit && <div className="print:hidden"><VisitRecorder
+                  key={currentDossierPatient.id}
+                  patient={currentDossierPatient} inventory={inventory} canEdit={canEdit}
+                  staffUid={staffUid} staffName={staffName}
+                  appointmentId={linkedVisit?.patientId === currentDossierPatient.id ? linkedVisit.appointmentId : null}
+                  initialOccurredAt={linkedVisit?.patientId === currentDossierPatient.id ? linkedVisit.occurredAt : undefined}
+                  onSave={draft => onSaveConsultation(currentDossierPatient, draft)}
+                  onClose={saved => {
+                    setRecordingVisit(false);
+                    setLinkedVisit(null);
+                    if (dossierView === 'History') {
+                      if (saved) setHistoryFilter('all');
+                      dossierDialog.current?.querySelector<HTMLElement>(saved ? '#dossier-history-title' : '[aria-label="Record visit for this patient"]')?.focus();
+                    }
+                  }}
+                  triggerToast={triggerToast}
+                /></div>}
+                <div className="flex flex-wrap items-end gap-2 print:hidden">
+                  <label className="vc-label">Filter history
+                    <select id="dossier-history-filter" className="vc-input" value={historyFilter} onChange={event => setHistoryFilter(event.currentTarget.value as typeof historyFilter)}>
+                      <option value="all">All history</option>
+                      <option value="visits">Visits &amp; treatments</option>
+                      <option value="labs">Lab results</option>
+                    </select>
+                  </label>
+                  {historyFilter !== 'all' && <button type="button" className="vc-btn" onClick={() => {
+                    setHistoryFilter('all');
+                    dossierDialog.current?.querySelector<HTMLSelectElement>('#dossier-history-filter')?.focus();
+                  }}>Show all</button>}
+                </div>
+                {!history.items.some(item => historyFilter === 'all' || item.kind === historyFilter) &&
+                  <p className="vc-note">No records in this view.</p>}
+                {history.items.map(item => (
+                  <div key={item.target} className={historyFilter !== 'all' && item.kind !== historyFilter ? 'hidden print:block' : undefined}>
+                    {item.kind === 'visits'
+                      ? <VisitHistoryCard entry={item.visit} id={item.target} patient={currentDossierPatient}
+                          onChangeVisit={canEdit ? (visit, change) => onChangeConsultation(currentDossierPatient, visit, change) : undefined}
+                          onReviewBilling={() => changeDossierView('Billing', billingVisitTarget(item.visit))} />
+                      : <DossierLabCard lab={item.lab} id={item.target} triggerToast={triggerToast} />}
+                  </div>
+                ))}
+                {moreConsultations && historyFilter !== 'labs' && <PageControls label="consultations"
+                  status={consultationPaging.status} onLoad={consultationPaging.load} />}
+              </section>
+
+              <section aria-labelledby="dossier-billing-title" className={`space-y-4 ${dossierView !== 'Billing' ? 'hidden print:block' : ''}`}>
+                <h3 id="dossier-billing-title" tabIndex={-1} className="text-lg font-bold">Billing</h3>
+                <section aria-labelledby="dossier-pending-title" className="space-y-3 rounded-xl border border-outline-soft bg-panel p-4">
+                  <h4 id="dossier-pending-title" className="text-sm font-bold">Pending visit charges</h4>
+                  {!history.pending.length && <p className="text-sm text-content-hint">No pending visit charges in the loaded history.</p>}
+                  {history.pending.map(({ visit }) => (
+                    <div key={visit.id} id={billingVisitTarget(visit)} tabIndex={-1} role="group" aria-labelledby={`${billingVisitTarget(visit)}-title`}
+                      className="rounded-xl border border-outline-soft p-3">
+                      <h5 id={`${billingVisitTarget(visit)}-title`} className="text-sm font-bold">{visitLabel(visit)}</h5>
+                      <p className="text-xs text-content-hint">{visitDateLabel(visit)}</p>
+                      <button type="button" className="vc-btn vc-btn-sm mt-2"
+                        onClick={() => changeDossierView('History', `dossier-visit-${visit.id}`)}>Open visit</button>
+                      <ConsultationActions patient={currentDossierPatient} visit={visit} billingOnly
+                        onChangeVisit={canEdit ? (entry, change) => onChangeConsultation(currentDossierPatient, entry, change) : undefined} />
+                    </div>
+                  ))}
+                  {moreConsultations && <PageControls label="consultations" status={consultationPaging.status} onLoad={consultationPaging.load} />}
+                </section>
+                <WorkspacePatientBilling key={currentDossierPatient.id} patient={currentDossierPatient}
+                  inventory={inventory} canEdit={canEdit} gateway={billingGateway} />
+              </section>
+
+              <section aria-labelledby="dossier-profile-title" className={`space-y-4 ${dossierView !== 'Profile' ? 'hidden print:block' : ''}`}>
+                <h3 id="dossier-profile-title" className="text-lg font-bold">Profile</h3>
               {isEditing && editForm ? (
                 // ==========================================
                 // --- EDIT MODE VIEW ---
@@ -878,13 +1032,13 @@ const visiblePatients =
                         <PawPrint className="w-4 h-4 text-content-faint" /> Patient Info
                       </h4>
                       <div>
-                        <label className="text-[10px] font-bold text-content-faint uppercase block mb-1">Name</label>
-                        <input type="text" className="w-full p-2 bg-field-subtle border border-field-outline rounded-lg text-sm font-bold text-content-title outline-none" value={editForm.name} onChange={e => handleEditChange('name', e.target.value)} />
+                         <label htmlFor="dossier-edit-name" className="text-[10px] font-bold text-content-faint uppercase block mb-1">Name</label>
+                         <input id="dossier-edit-name" type="text" className="w-full p-2 bg-field-subtle border border-field-outline rounded-lg text-sm font-bold text-content-title outline-none" value={editForm.name} onChange={e => handleEditChange('name', e.target.value)} />
                       </div>
                       <div className="grid grid-cols-2 gap-2">
                          <div>
-                          <label className="text-[10px] font-bold text-content-faint uppercase block mb-1">Species</label>
-                          <select className="w-full p-2 bg-field-subtle border border-field-outline rounded-lg text-xs font-bold text-content-title outline-none" value={editForm.species} onChange={e => handleEditChange('species', e.target.value)}>
+                          <label htmlFor="dossier-edit-species" className="text-[10px] font-bold text-content-faint uppercase block mb-1">Species</label>
+                          <select id="dossier-edit-species" className="w-full p-2 bg-field-subtle border border-field-outline rounded-lg text-xs font-bold text-content-title outline-none" value={editForm.species} onChange={e => handleEditChange('species', e.target.value)}>
                             <option value="Canine">Canine</option>
                             <option value="Feline">Feline</option>
                             <option value="Avian">Avian</option>
@@ -892,16 +1046,16 @@ const visiblePatients =
                           </select>
                         </div>
                         <div>
-                          <label className="text-[10px] font-bold text-content-faint uppercase block mb-1">Breed</label>
-                          <input type="text" className="w-full p-2 bg-field-subtle border border-field-outline rounded-lg text-xs font-bold text-content-title outline-none" value={editForm.breed} onChange={e => handleEditChange('breed', e.target.value)} />
+                          <label htmlFor="dossier-edit-breed" className="text-[10px] font-bold text-content-faint uppercase block mb-1">Breed</label>
+                          <input id="dossier-edit-breed" type="text" className="w-full p-2 bg-field-subtle border border-field-outline rounded-lg text-xs font-bold text-content-title outline-none" value={editForm.breed} onChange={e => handleEditChange('breed', e.target.value)} />
                         </div>
                         <div>
-                          <label className="text-[10px] font-bold text-content-faint uppercase block mb-1">Weight (kg)</label>
-                          <input type="number" step="0.1" className="w-full p-2 bg-field-subtle border border-field-outline rounded-lg text-xs font-bold text-content-title outline-none" value={editForm.weight} onChange={e => handleEditChange('weight', parseFloat(e.target.value) || 0)} />
+                          <label htmlFor="dossier-edit-weight" className="text-[10px] font-bold text-content-faint uppercase block mb-1">Weight (kg)</label>
+                          <input id="dossier-edit-weight" type="number" step="0.1" className="w-full p-2 bg-field-subtle border border-field-outline rounded-lg text-xs font-bold text-content-title outline-none" value={editForm.weight} onChange={e => handleEditChange('weight', parseFloat(e.target.value) || 0)} />
                         </div>
                         <div>
-                          <label className="text-[10px] font-bold text-content-faint uppercase block mb-1">Gender</label>
-                          <select className="w-full p-2 bg-field-subtle border border-field-outline rounded-lg text-xs font-bold text-content-title outline-none" value={editForm.gender} onChange={e => handleEditChange('gender', e.target.value)}>
+                          <label htmlFor="dossier-edit-gender" className="text-[10px] font-bold text-content-faint uppercase block mb-1">Gender</label>
+                          <select id="dossier-edit-gender" className="w-full p-2 bg-field-subtle border border-field-outline rounded-lg text-xs font-bold text-content-title outline-none" value={editForm.gender} onChange={e => handleEditChange('gender', e.target.value)}>
                             <option value="Male">Male</option>
                             <option value="Female">Female</option>
                             <option value="Unknown">Unknown</option>
@@ -909,8 +1063,8 @@ const visiblePatients =
                         </div>
                       </div>
                       <div>
-                        <label className="text-[10px] font-bold text-content-faint uppercase block mb-1">Admit Status</label>
-                        <select className="w-full p-2 bg-field-subtle border border-field-outline rounded-lg text-xs font-bold text-content-title outline-none" value={editForm.status} onChange={e => handleEditChange('status', e.target.value)}>
+                        <label htmlFor="dossier-edit-status" className="text-[10px] font-bold text-content-faint uppercase block mb-1">Admit Status</label>
+                        <select id="dossier-edit-status" className="w-full p-2 bg-field-subtle border border-field-outline rounded-lg text-xs font-bold text-content-title outline-none" value={editForm.status} onChange={e => handleEditChange('status', e.target.value)}>
                           <option value="Waiting">Waiting</option>
                           <option value="In Treatment">In Treatment</option>
                           <option value="Confined">Confined</option>
@@ -926,12 +1080,13 @@ const visiblePatients =
                       </h4>
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>
-                          <label className="text-[10px] font-bold text-content-faint uppercase block mb-1">Authorized Guardian</label>
-                          <input type="text" className="w-full p-2 bg-field-subtle border border-field-outline rounded-lg text-sm font-bold text-content-title outline-none" value={editForm.ownerName} onChange={e => handleEditChange('ownerName', e.target.value)} />
+                          <label htmlFor="dossier-edit-guardian" className="text-[10px] font-bold text-content-faint uppercase block mb-1">Authorized Guardian</label>
+                          <input id="dossier-edit-guardian" type="text" className="w-full p-2 bg-field-subtle border border-field-outline rounded-lg text-sm font-bold text-content-title outline-none" value={editForm.ownerName} onChange={e => handleEditChange('ownerName', e.target.value)} />
                         </div>
                         <div>
-                          <label className="text-[10px] font-bold text-content-faint uppercase block mb-1">Contact Number</label>
+                          <label htmlFor="dossier-edit-phone" className="text-[10px] font-bold text-content-faint uppercase block mb-1">Contact Number</label>
                           <input
+                            id="dossier-edit-phone"
                             type="tel"
                             inputMode="numeric"
                             pattern="[0-9]*"
@@ -941,12 +1096,12 @@ const visiblePatients =
                           />
                         </div>
                         <div>
-                          <label className="text-[10px] font-bold text-content-faint uppercase block mb-1">Email Address</label>
-                          <input type="email" className="w-full p-2 bg-field-subtle border border-field-outline rounded-lg text-sm font-bold text-content-title outline-none" value={editForm.ownerEmail || ''} onChange={e => handleEditChange('ownerEmail', e.target.value)} />
+                          <label htmlFor="dossier-edit-email" className="text-[10px] font-bold text-content-faint uppercase block mb-1">Email Address</label>
+                          <input id="dossier-edit-email" type="email" className="w-full p-2 bg-field-subtle border border-field-outline rounded-lg text-sm font-bold text-content-title outline-none" value={editForm.ownerEmail || ''} onChange={e => handleEditChange('ownerEmail', e.target.value)} />
                         </div>
                         <div>
-                          <label className="text-[10px] font-bold text-content-faint uppercase block mb-1">Residence Address</label>
-                          <input type="text" className="w-full p-2 bg-field-subtle border border-field-outline rounded-lg text-sm font-bold text-content-title outline-none" value={editForm.ownerAddress || ''} onChange={e => handleEditChange('ownerAddress', e.target.value)} />
+                          <label htmlFor="dossier-edit-address" className="text-[10px] font-bold text-content-faint uppercase block mb-1">Residence Address</label>
+                          <input id="dossier-edit-address" type="text" className="w-full p-2 bg-field-subtle border border-field-outline rounded-lg text-sm font-bold text-content-title outline-none" value={editForm.ownerAddress || ''} onChange={e => handleEditChange('ownerAddress', e.target.value)} />
                         </div>
                       </div>
 
@@ -970,9 +1125,9 @@ const visiblePatients =
                         type="button"
                         onClick={() => {
                           const newPanels = [...(editForm.labResults || []), { 
-                            id: String(Date.now()),
+                            id: crypto.randomUUID(),
                             testName: 'New Diagnostic Panel', 
-                            date: new Date().toLocaleDateString(), 
+                            date: localDate(new Date()),
                             imageUrl: '', 
                             metrics: {} 
                           }];
@@ -990,31 +1145,34 @@ const visiblePatients =
                           <div key={result.id || index} className="p-5 rounded-2xl border border-outline-soft bg-panel-subtle/50 space-y-4 shadow-sm">
                             
                             {/* Panel Header */}
-                            <div className="flex gap-3 items-center">
+                            <div className="flex flex-wrap items-center gap-2">
                               <input 
                                 type="text"
-                                className="flex-1 p-2 bg-field-panel border border-field-outline rounded-lg text-sm font-bold text-content-title outline-none focus:ring-2 focus:ring-teal-500"
+                                className="min-w-0 flex-1 basis-44 p-2 bg-field-panel border border-field-outline rounded-lg text-sm font-bold text-content-title outline-none focus:ring-2 focus:ring-teal-500"
+                                aria-label={`Lab name ${index + 1}`}
                                 value={result.testName}
                                 onChange={(e) => {
                                   const updated = [...(editForm.labResults || [])];
-                                  updated[index].testName = e.target.value;
+                                  updated[index] = { ...result, testName: e.target.value };
                                   handleEditChange('labResults', updated);
                                 }}
                                 placeholder="Panel Name (e.g. Complete Blood Count)"
                               />
                               <input 
                                 type="text"
-                                className="w-32 p-2 bg-field-panel border border-field-outline rounded-lg text-sm font-bold text-content-copy outline-none focus:ring-2 focus:ring-teal-500 text-right"
+                                className="w-32 max-w-full p-2 bg-field-panel border border-field-outline rounded-lg text-sm font-bold text-content-copy outline-none focus:ring-2 focus:ring-teal-500"
+                                aria-label={`Lab date ${index + 1}`}
                                 value={result.date}
                                 onChange={(e) => {
                                   const updated = [...(editForm.labResults || [])];
-                                  updated[index].date = e.target.value;
+                                  updated[index] = { ...result, date: e.target.value };
                                   handleEditChange('labResults', updated);
                                 }}
                                 placeholder="MM/DD/YYYY"
                               />
                               <button 
                                 type="button"
+                                aria-label={`Remove lab ${index + 1}`}
                                 onClick={() => {
                                   const filtered = (editForm.labResults || []).filter((_, i) => i !== index);
                                   handleEditChange('labResults', filtered);
@@ -1124,7 +1282,7 @@ const visiblePatients =
                               </div>
 
                               {/* Right: Metrics Key Values */}
-                              <div className="col-span-2 flex flex-col">
+                              <div className="min-w-0 flex flex-col md:col-span-2">
                                 <div className="flex items-center justify-between mb-2">
                                   <label className="text-[10px] font-bold text-content-faint uppercase">{demoLabExtraction ? 'Analyte Data (Manual or Demo)' : 'Analyte Data (Manual)'}</label>
                                   <button 
@@ -1133,7 +1291,7 @@ const visiblePatients =
                                       const updated = [...(editForm.labResults || [])];
                                       const newKey = prompt("Enter new metric name (e.g. 'GLU'):");
                                       if (newKey) {
-                                        updated[index].metrics = { ...updated[index].metrics, [newKey]: '' };
+                                        updated[index] = { ...result, metrics: { ...result.metrics, [newKey]: '' } };
                                         handleEditChange('labResults', updated);
                                       }
                                     }}
@@ -1235,11 +1393,12 @@ const visiblePatients =
                   </div>}
 
                   {/* SECTION 3: VET NOTES (Private Remarks) */}
-                  <div className="bg-panel rounded-2xl p-6 border border-outline-soft shadow-sm space-y-3">
-                    <h4 className="text-xs font-bold text-content-faint uppercase tracking-wider flex items-center gap-1.5">
+                   <div id="dossier-profile-notes" tabIndex={-1} className="bg-panel rounded-2xl p-6 border border-outline-soft shadow-sm space-y-3">
+                    <h4 id="dossier-profile-notes-label" className="text-xs font-bold text-content-faint uppercase tracking-wider flex items-center gap-1.5">
                       <Stethoscope className="w-4 h-4 text-content-secondary" /> {aiEnabled ? '3.' : '2.'} Vet&apos;s Personal Notes &amp; SOAP
                     </h4>
                     <textarea 
+                      aria-labelledby="dossier-profile-notes-label"
                       className="w-full p-4 bg-field-subtle border border-field-outline rounded-xl text-sm font-medium text-content-title focus:ring-2 focus:ring-teal-500 outline-none resize-y min-h-[120px]"
                       placeholder="Attending veterinarian clinical observations, physical exam notes, prognosis, or internal team warnings..."
                       value={editForm.notes !== undefined ? editForm.notes : (editForm.reason || "")}
@@ -1257,18 +1416,7 @@ const visiblePatients =
                   {/* TOP: Demographics & Owner Cards */}
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                     <div className="bg-panel rounded-2xl p-6 border border-outline-soft shadow-sm flex flex-col items-center text-center">
-                      <div className="w-24 h-24 rounded-2xl bg-brand-wash border border-brand-stroke flex items-center justify-center overflow-hidden mb-4 shadow-inner">
-                        {selectedPatient.profilePicture || selectedPatient.pictures?.[0] ? (
-                          <StoredImage value={selectedPatient.profilePicture || selectedPatient.pictures?.[0]} alt={selectedPatient.name} className="w-full h-full object-cover" />
-                        ) : (
-                          <PawPrint className="w-12 h-12 text-brand-text" />
-                        )}
-                      </div>
-                      <h3 className="text-2xl font-black text-content-title">{selectedPatient.name}</h3>
-                      <span className="text-xs text-content-hint font-bold uppercase tracking-wider">{selectedPatient.species} • {selectedPatient.breed}</span>
-                      
-                      <div className="w-full border-t border-hairline my-4" />
-                      
+                      <h4 className="mb-4 self-start text-xs font-bold uppercase tracking-wider text-content-faint">Patient details</h4>
                       <div className="grid grid-cols-2 gap-4 w-full text-left">
                         <div>
                           <span className="text-[10px] text-content-faint font-bold uppercase block">ID Tag</span>
@@ -1323,93 +1471,6 @@ const visiblePatients =
                     </div>
                   </div>
                   
-                {/* SECTION: Structured clinical activity / treatments */}
-                <ClinicalActivity
-                  patient={selectedPatient}
-                  consultations={consultations}
-                  chronological={consultationPaging?.status.chronological}
-                  inventory={inventory}
-                  canEdit={canEdit}
-                  staffUid={staffUid}
-                  staffName={staffName}
-                  appointmentId={initialTreatmentLink?.patientId === selectedPatient.id
-                    ? initialTreatmentLink.appointmentId : null}
-                  initialOccurredAt={initialTreatmentLink?.patientId === selectedPatient.id
-                    ? initialTreatmentLink.occurredAt : undefined}
-                  onSave={draft => onSaveConsultation(selectedPatient, draft)}
-                  onChangeVisit={(visit, change) => onChangeConsultation(selectedPatient, visit, change)}
-                  triggerToast={triggerToast}
-                />
-                {consultationPaging && (consultationPaging.status.hasMore || consultationPaging.status.error)
-                  && <PageControls label="consultations" status={consultationPaging.status} onLoad={consultationPaging.load} />}
-
-                <WorkspacePatientBilling key={selectedPatient.id} patient={selectedPatient}
-                  inventory={inventory} canEdit={canEdit} gateway={billingGateway} />
-
-                  {/* SECTION 1: LAB RESULTS (Read View w/ Images) */}
-                  <div className="bg-panel rounded-2xl p-6 border border-outline-soft shadow-sm space-y-4">
-                    <h4 className="text-sm font-bold text-content-heading flex items-center gap-2 border-b border-hairline pb-3">
-                      <TestTube className="w-5 h-5 text-brand-text" />
-                      1. Laboratory Panels & Documents
-                    </h4>
-                    
-                    {selectedPatient.labResults && selectedPatient.labResults.length > 0 ? (
-                      <div className="space-y-4">
-                        {selectedPatient.labResults.map((result, i) => (
-                          <div key={result.id || i} className="border border-outline-soft rounded-xl p-4 bg-panel-subtle/60 flex flex-col sm:flex-row gap-5">
-                            
-                            {/* Document Thumbnail */}
-                            {result.imageUrl && (
-                              <button
-                                type="button"
-                                className="w-full sm:w-32 h-32 flex-shrink-0 bg-slate-900 rounded-lg overflow-hidden relative cursor-pointer group shadow-sm border border-outline"
-                                onClick={() => {
-                                  if (!result.imageUrl) return;
-                                  void openStoredImage(result.imageUrl).catch(error => {
-                                    console.error('[Images] Could not open lab document:', error);
-                                    triggerToast(error instanceof Error ? error.message : 'Could not open the lab document.');
-                                  });
-                                }}
-                                aria-label={`Enlarge ${result.testName}`}
-                              >
-                                <StoredImage value={result.imageUrl} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" alt="Lab Document" />
-                                <div className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                                  <ZoomIn className="text-white w-6 h-6" />
-                                </div>
-                              </button>
-                            )}
-
-                            {/* Data Breakdown */}
-                            <div className="flex-1 flex flex-col justify-center">
-                              <div className="mb-3 border-b border-outline-soft/60 pb-2">
-                                <span className="font-bold text-sm text-content-title block">{result.testName}</span>
-                                <span className="text-xs text-content-faint font-medium">Logged: {result.date}</span>
-                              </div>
-                              <div className="flex flex-wrap gap-2">
-                                {Object.keys(result.metrics || {}).length > 0 ? (
-                                  Object.entries(result.metrics || {}).map(([mKey, mVal]) => (
-                                    mVal ? (
-                                      <span key={mKey} className="text-xs bg-panel border border-outline-soft pl-2 pr-3 py-1.5 rounded-md font-mono shadow-sm flex items-center gap-2">
-                                        <span className="text-[10px] text-content-faint font-sans font-bold bg-panel-raised px-1.5 py-0.5 rounded">{mKey}</span>
-                                        <strong className="text-content-heading">{mVal as string}</strong>
-                                      </span>
-                                    ) : null
-                                  ))
-                                ) : (
-                                  <span className="text-xs text-content-faint italic">No extracted metrics available.</span>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="text-center py-6 bg-panel-subtle/50 rounded-xl border border-outline-soft border-dashed">
-                        <p className="text-sm text-content-faint font-medium">No laboratory records attached to this profile.</p>
-                      </div>
-                    )}
-                  </div>
-
                   {/* SECTION 2: AI SUMMARY (Read View) */}
                   {aiEnabled && <div className="bg-gradient-to-br from-purple-900/5 via-indigo-900/5 to-panel-subtle rounded-2xl p-6 border border-feature-stroke/70 shadow-sm space-y-3 relative overflow-hidden">
                     <div className="absolute top-0 left-0 w-1.5 h-full bg-purple-600" />
@@ -1426,7 +1487,7 @@ const visiblePatients =
                   </div>}
 
                   {/* SECTION 3: VET NOTES (Read View) */}
-                  <div className="bg-panel rounded-2xl p-6 border border-outline-soft shadow-sm space-y-3">
+                  <div id="dossier-profile-notes" tabIndex={-1} className="bg-panel rounded-2xl p-6 border border-outline-soft shadow-sm space-y-3">
                     <h4 className="text-sm font-bold text-content-heading flex items-center gap-2 border-b border-hairline pb-3">
                       <Stethoscope className="w-5 h-5 text-content-secondary" />
                       {aiEnabled ? '3.' : '2.'} Vet&apos;s Personal Notes
@@ -1442,13 +1503,12 @@ const visiblePatients =
 
                 </div>
               )}
-
+              </section>
             </div>
 
-            {/* Modal Footer */}
-            <div className="p-6 bg-panel border-t border-outline-soft flex justify-between items-center">
+            {dossierView === 'Profile' && <div className="shrink-0 border-t border-outline-soft bg-panel p-3 sm:p-4">
               {isEditing ? (
-  <div className="flex w-full gap-4 items-stretch">
+  <div className="flex w-full flex-wrap items-stretch gap-2">
     {showDeleteConfirm ? (
       <div className="flex flex-1 gap-3 bg-danger-wash border border-danger-stroke p-2 rounded-xl animate-in fade-in zoom-in-95 duration-200">
         <button
@@ -1461,10 +1521,7 @@ const visiblePatients =
              try { removed = await onDeletePatient(selectedPatient.id, selectedPatient); }
             finally { setIsSavingPatient(false); }
             if (!removed) return;
-            setShowFullReport(false);
-            setSelectedPatient(null);
-            setEditForm(null);
-            setIsEditing(false);
+            closeDossier();
             setShowDeleteConfirm(false);
 
             if (typeof triggerToast === 'function') {
@@ -1490,6 +1547,7 @@ const visiblePatients =
         type="button"
         disabled={!canEdit || isSavingPatient || pendingImages > 0}
         onClick={() => setShowDeleteConfirm(true)}
+        aria-label="Permanently delete this patient record"
         className="bg-danger-wash hover:bg-danger-tint text-danger-icon border border-danger-stroke font-bold px-4 py-3 rounded-xl text-sm transition-all shadow-sm flex items-center justify-center gap-2"
         title="Permanently delete this patient record"
       >
@@ -1499,12 +1557,13 @@ const visiblePatients =
 
     <button
       type="button"
-      disabled={!canEdit || isSavingPatient || pendingImages > 0}
+      disabled={isSavingPatient || pendingImages > 0}
       onClick={() => {
         setIsEditing(false);
+        setEditForm(null);
         setShowDeleteConfirm(false);
       }}
-      className="flex-1 bg-panel-raised hover:bg-panel-pressed text-content-heading font-bold px-6 py-3 rounded-xl text-sm transition-all shadow-sm"
+      className="vc-btn flex-1"
     >
       Cancel Editing
     </button>
@@ -1526,41 +1585,28 @@ const visiblePatients =
         setIsEditing(false);
         setShowDeleteConfirm(false);
       }}
-      className="flex-1 bg-teal-600 hover:bg-teal-700 text-white font-bold px-6 py-3 rounded-xl text-sm transition-all shadow-md shadow-teal-600/20"
+      className="vc-btn vc-btn-primary flex-1"
     >
       Save Changes to Dossier
     </button>
   </div>
 ) : (
-                <>
                   <button 
                     type="button"
                     disabled={!canEdit}
                     onClick={() => {
                       setEditForm(JSON.parse(JSON.stringify(selectedPatient)));
+                      setSelectedPatient(selectedPatient);
                       setIsEditing(true);
                     }}
-                    className="bg-panel-raised hover:bg-panel-pressed text-content-title border border-outline font-bold px-6 py-3 rounded-xl text-sm transition-all shadow-sm flex items-center gap-2"
+                    className="vc-btn vc-btn-primary"
                   >
                     <PawPrint className="w-4 h-4"/> Edit Dossier Details
                   </button>
-                  <button 
-                    type="button"
-                    onClick={() => {
-                      setShowFullReport(false);
-                      setIsEditing(false);
-                      setSelectedPatient(null);
-                    }}
-                    className="bg-slate-900 hover:bg-slate-800 text-white font-bold px-6 py-3 rounded-xl text-sm transition-all shadow-md"
-                  >
-                    Close Clinical Dossier
-                  </button>
-                </>
               )}
-            </div>
-
+            </div>}
           </div>
-        </div>
+        </dialog>
       )}
     </div>
   );

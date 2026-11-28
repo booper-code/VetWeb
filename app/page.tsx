@@ -1184,6 +1184,9 @@ export default function App() {
             initialTreatmentLink={treatmentLink}
             patients={patients} 
             consultations={consultations}
+            demoBookings={appointments.demoRecords()}
+            online={online}
+            toastMessage={successToast}
             inventory={inventory}
             clinicId={currentClinicId}
             clinicName={currentClinicName}
@@ -1471,7 +1474,7 @@ export default function App() {
     <div className="flex min-h-0 flex-1 overflow-hidden bg-canvas font-sans">
       {/* Toast Notification Container */}
       {successToast && (
-        <div role="status" className="fixed bottom-5 right-5 z-[60] flex max-w-[min(460px,calc(100vw-40px))] items-center gap-3 rounded-xl bg-[#173b36] px-5 py-3.5 text-white shadow-[0_12px_36px_#10271e50]">
+        <div id="workspace-toast" role="status" className="fixed bottom-5 right-5 z-[60] flex max-w-[min(460px,calc(100vw-40px))] items-center gap-3 rounded-xl bg-[#173b36] px-5 py-3.5 text-white shadow-[0_12px_36px_#10271e50]">
           <Sparkles className="w-4 h-4 shrink-0 text-[#9ef2d8]" aria-hidden="true" />
           <span className="text-[13px] font-medium">{successToast}</span>
         </div>

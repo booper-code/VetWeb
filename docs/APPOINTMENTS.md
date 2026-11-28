@@ -7,7 +7,10 @@ do not deploy or change live data without renewed authorization.
 
 ## Included
 
-- New **Appointments & Reminders** navigation and dashboard due cards.
+- **Appointments & Reminders** is temporarily hidden from the sidebar. Staff can
+  still open it from **Overview → All appointments**, the dashboard booking card,
+  or the assistant's **Open Appointments** action; no schedule data or workflow
+  was removed. Dashboard due cards remain.
 - Create/edit appointments linked to an existing patient; six visit types,
   duration, scheduling notes, and scheduled/completed/cancelled/no-show states.
 - Completed appointments require an explicit actual visit time, independently
@@ -16,6 +19,10 @@ do not deploy or change live data without renewed authorization.
 - Patient links use a scoped point read when the patient is not on a loaded
   page, including discharged patients. Creation's selector intentionally covers
   loaded patient pages only; load the relevant active/history page first.
+- The patient's dossier **Overview** shows the next future scheduled booking
+  and can open its saved details. This is independent of the selected
+  Appointments date range. The live workspace requires a connection to confirm
+  the next booking.
 - Date-range reads are bounded to 50 records per page, ordered by Firestore
   timestamp (ties handled by Firestore document cursors). Status/type/header
   search filter loaded rows only. Counts explicitly describe loaded records,
@@ -51,7 +58,7 @@ Local checks: `node --test tests/follow-up-values.test.mjs tests/follow-up-workf
 
 - Marking complete **does not** record vaccination, diagnosis, treatment, stock
   use or payment automatically. Completed rows may open the pre-linked
-  **Record treatment & stock** form in the patient dossier; saving it is a
+  **Record visit & stock** form in the dossier's **History** view; saving it is a
   separate explicit action and still does not add payments.
 - No medically calculated vaccine schedule, dose recommendation, automatic
   follow-up generation, background reminders, push notifications, email service,
@@ -81,8 +88,9 @@ Local checks: `node --test tests/follow-up-values.test.mjs tests/follow-up-workf
 - `firestore.rules`: schema, role, patient binding, immutable creation metadata,
   occurrence-time and audit enforcement.
 
-Queries use the existing single-field `dueAt` index, not a status/type composite
-index. No Firebase plan change or paid backend was introduced. Saves read the
+The schedule query uses the existing single-field `dueAt` index. The patient
+booking summary uses equality filters on patient ID and status. No Firebase plan
+change or paid backend was introduced. Saves read the
 patient and current appointment, execute the audited transaction and attempt a
 timestamp readback; they consume ordinary Firestore operations. They are not a
 global quota mechanism.

@@ -45,6 +45,11 @@ test('exported demo records follow-up contact without completing or sending a vi
     async function go(label) {
       const toggle = button(page, 'Toggle navigation');
       if (await toggle.isVisible()) await toggle.click();
+      if (label === 'Appointments') {
+        await button(nav, 'Overview').click();
+        await button(page, 'All appointments').click();
+        return;
+      }
       await button(nav, label).click();
     }
     await button(page, 'Follow-up queue').waitFor();

@@ -724,3 +724,46 @@
     animation: none;
   }
 }
+body:has(#patient-dossier[open]) #workspace-toast {
+  display: none;
+}
+
+@media print {
+  body:has(#patient-dossier[open]) :not(#patient-dossier, #patient-dossier *, :has(#patient-dossier[open])) {
+    display: none !important;
+  }
+
+  html:has(#patient-dossier[open]),
+  body:has(#patient-dossier[open]),
+  body:has(#patient-dossier[open]) :has(#patient-dossier[open]),
+  #patient-dossier[open],
+  #patient-dossier[open] > div,
+  #patient-dossier [data-dossier-body] {
+    display: block;
+    position: static;
+    width: auto;
+    height: auto;
+    max-height: none;
+    overflow: visible;
+  }
+
+  #patient-dossier[open]::backdrop,
+  #patient-dossier nav,
+  #patient-dossier [role="status"],
+  #patient-dossier button:not(:has(img)),
+  #patient-dossier fieldset {
+    display: none;
+  }
+
+  #patient-dossier[open] {
+    inset: 0;
+    max-width: none;
+    margin: 0;
+    border: none;
+    box-shadow: none;
+  }
+
+  #patient-dossier article {
+    break-inside: avoid;
+  }
+}

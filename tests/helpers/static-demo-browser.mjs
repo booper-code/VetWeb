@@ -45,6 +45,12 @@ export async function withStaticDemoBrowser(run, { timezoneId = 'America/Los_Ang
     async function go(label) {
       const toggle = button(page, 'Toggle navigation');
       if (await toggle.isVisible()) await toggle.click();
+      if (label === 'Appointments') {
+        // The sidebar tab is hidden; use the same Overview path staff can use.
+        await button(nav, 'Overview').click();
+        await button(page, 'All appointments').click();
+        return;
+      }
       await button(nav, label).click();
     }
     await run({ page, button, go });

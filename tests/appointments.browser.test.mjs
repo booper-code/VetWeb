@@ -73,7 +73,11 @@ test('static-export demo appointment workflow works without Firebase/R2, includi
     await page.getByRole('button', { name: 'Sign In', exact: true }).click();
     const visitsHeading = page.getByRole('heading', { name: 'Visits needing attention', exact: true });
     const navigation = page.getByRole('navigation', { name: 'Everyday work' });
-    const appointments = navigation.getByRole('button', { name: 'Appointments', exact: true });
+    const openAppointments = async () => {
+      await navigation.getByRole('button', { name: 'Overview', exact: true }).click();
+      await page.getByRole('button', { name: 'All appointments', exact: true }).click();
+      await page.getByRole('heading', { name: 'Appointments & reminders', exact: true }).waitFor();
+    };
     const refineSchedule = page.getByRole('button', { name: 'Refine schedule', exact: true });
     const colorSchemes = ['light', 'dark'];
     await visitsHeading.waitFor();
@@ -86,6 +90,8 @@ test('static-export demo appointment workflow works without Firebase/R2, includi
       const { top, height } = element.getBoundingClientRect();
       return top + height / 2;
     });
+    assert.equal(await navigation.getByRole('button', { name: 'Appointments', exact: true }).count(), 0,
+      'the Appointments sidebar tab is temporarily hidden');
     assert.equal(await header.getByRole('group', { name: 'Workspace view' }).count(), 0);
     assert.equal(await page.getByRole('button', { name: /More tools/ }).count(), 0);
     assert.equal(await page.getByText('Presentation only', { exact: true }).count(), 0);
@@ -109,7 +115,7 @@ test('static-export demo appointment workflow works without Firebase/R2, includi
       await assertReadableText(visitsHeading);
       await assertReadableText(page.getByRole('button', { name: 'Refresh appointments', exact: true }));
     }
-    await appointments.click();
+    await openAppointments();
     await page.getByRole('heading', { name: 'Appointments & reminders', exact: true }).waitFor();
     assert.match(await page.locator('main').innerText(), /Asia\/Manila/);
     const statusFilter = page.getByRole('combobox', { name: 'Status', exact: true });
@@ -164,13 +170,16 @@ test('static-export demo appointment workflow works without Firebase/R2, includi
     await page.emulateMedia({ media: 'print' });
     const printedCanvas = await page.locator('html').evaluate(element => getComputedStyle(element).backgroundColor);
     assert.equal(printedCanvas, 'rgb(246, 248, 251)', 'printing a dossier should not use the dark canvas');
+    for (const id of ['dossier-history-title', 'dossier-billing-title', 'dossier-profile-title']) {
+      assert.equal(await page.locator(`#${id}`).isVisible(), true, `${id} should print from the Overview view`);
+    }
     await page.emulateMedia({ media: 'screen' });
-    await page.getByRole('button', { name: 'Close Clinical Dossier', exact: true }).click();
+    await page.getByRole('button', { name: 'Close dossier', exact: true }).click();
     const inventory = navigation.getByRole('button', { name: 'Inventory', exact: true });
     await inventory.click();
     assert.equal(await search.inputValue(), '', 'opening a linked patient must not filter the inventory catalog');
     assert.match(await page.getByText(/^\d+ Items Listed$/).innerText(), /^[1-9]\d* Items Listed$/);
-    await appointments.click();
+    await openAppointments();
     await refineSchedule.click();
     await card.getByRole('button', { name: 'Edit appointment for Dobby', exact: true }).click();
     await form.getByRole('combobox', { name: 'Appointment status', exact: true }).selectOption('completed');
@@ -182,14 +191,14 @@ test('static-export demo appointment workflow works without Firebase/R2, includi
     await card.waitFor();
     assert.match(await card.innerText(), /Actual visit:/);
     assert.match(await card.innerText(), /completed/);
-    await card.getByRole('button', { name: 'Record treatment & stock', exact: true }).click();
-    await page.getByRole('button', { name: 'Save treatment', exact: true }).waitFor();
+    await card.getByRole('button', { name: 'Record visit & stock', exact: true }).click();
+    await page.getByRole('button', { name: 'Save visit', exact: true }).waitFor();
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
     await page.getByRole('button', { name: 'Close dossier', exact: true }).click();
     await inventory.click();
     assert.equal(await search.inputValue(), '', 'opening linked treatment must not filter the inventory catalog');
     assert.match(await page.getByText(/^\d+ Items Listed$/).innerText(), /^[1-9]\d* Items Listed$/);
-    await appointments.click();
+    await openAppointments();
     await refineSchedule.click();
     await page.getByRole('combobox', { name: 'Status', exact: true }).selectOption('all');
     await page.setViewportSize({ width: 390, height: 844 });

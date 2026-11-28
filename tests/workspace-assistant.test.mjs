@@ -20,7 +20,7 @@ test('local app help does not depend on schedule access', () => {
   const result = askWorkspaceAssistant('Where are appointments?', { ...schedule, availability: 'error' });
   assert.equal(result.kind, 'help');
   assert.equal(result.destination, 'appointments');
-  assert.match(result.message, /Everyday work/);
+  assert.match(result.message, /Overview → All appointments/);
 });
 
 test('appointment questions match exact names and visit types in the loaded date window', () => {

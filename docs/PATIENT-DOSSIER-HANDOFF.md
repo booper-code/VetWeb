@@ -1,13 +1,15 @@
 # Patient dossier handoff — Clinical activity and billing
 
 ## Goal
-- Clarify the relationship between **Visit type** and **Treatment & service lines**, automatically reflect billable lines in **Patient billing**, and allow authorized corrections with a visible **Modified** mark in the dossier.
+- Record a routine visit from one notes-first screen, make the stock and billing effect clear before saving, and allow authorized corrections with a visible **Modified** mark in the dossier.
 
 ## Local implementation
 
-- **Visit type** suggests catalog items without narrowing what's available. Adding lines is optional. Mark individual lines **No charge** when appropriate.
-- A ready charge posts to **Patient billing** with the visit and stock change in one audited transaction. An unresolved opening balance, a visit covered by the opening cutoff, two stock updates, or **Review billing later** leaves a **Billing pending** card. Review that card when ready to post the saved amount or close it without charging. Stock is deducted at the visit save.
-- **Correct visit** records an audited change to visit type or notes and a reason. The **Modified** mark remains visible. Clinical corrections preserve original text, stock and payments. Use the billing or inventory workflow when those records need an adjustment.
+- The dossier opens on **Overview**. The patient’s identity, guardian phone and **Record visit** stay in the header on every view. Overview links to the specific visit, lab result or pending charge and opens the next booking’s saved details inline. Patient notes appear separately from billing. The appointment summary is independent of the date range on the Appointments page.
+- **History** combines dated visits, treatments and lab results. Lab results stay independent; no visit link is inferred. **Filter history** starts at **All history** for each patient; use **Show all** to reset it. **Billing** contains pending visit reviews and the full patient ledger. **Profile** contains demographics, contact information, patient notes and the existing editor, including adding or editing lab printouts. Unsaved edits stay open while you move between these views.
+- Clinical notes come first. **Visit type** and visit time stay visible in a summary and open for editing on demand. Choosing one optional catalog entry adds an item at quantity one; quantity, price, stock effect and removal stay visible beside the visit notes. Medicine instructions appear with the line, while line notes and **No charge** stay under **More options**. The **Save visit** summary states whether the visit has no charge, will post a charge, or needs billing review, and whether stock will move.
+- A ready charge posts to **Patient billing** with the visit and stock change in one audited transaction. An unresolved opening balance, a visit covered by the opening cutoff, two stock updates, or **Review billing later** leaves a **Billing pending** card. In **Billing → Pending visit charges**, post the saved amount or close it without charging. Stock is deducted at the visit save.
+- In **History**, **Correct visit** records an audited change to visit type or notes and a reason. The **Modified** mark remains visible. Clinical corrections preserve original text, stock and payments. Use the billing or inventory workflow when those records need an adjustment.
 - The prior dossier fixes remain in `044c880`. See [Billing from a visit](BILLING.md#billing-from-a-visit) for the workflow and [the implementation plan](superpowers/plans/2026-11-28-patient-dossier-workflow.md) for verification.
 
 The visit workflow and matching Firestore rules are a single release. Historical visits are not billed retroactively. Nothing was deployed.

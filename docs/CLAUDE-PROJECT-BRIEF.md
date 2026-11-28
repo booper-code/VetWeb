@@ -119,9 +119,11 @@ existing Firebase backend; it is not an isolated test database.
 
 ### Existing information architecture
 
-Current tabs are Dashboard; Appointments & Reminders; Admission & Medical;
-Inventory Control; conditional Laboratory & AI; Clinic Setup; Account Settings;
-Staff & Payroll; owner-only Team & Invitations; owner-only Clinical Audit.
+Current tabs are Dashboard; Patients; Inventory Control; conditional Laboratory
+& AI; Clinic Setup; Account Settings; Staff & Payroll; owner-only Team &
+Invitations; owner-only Clinical Audit. Appointments & Reminders is temporarily
+hidden from the sidebar, but its screen remains reachable from Overview and the
+assistant.
 
 Do not assume a menu label proves its entire intended business workflow exists.
 

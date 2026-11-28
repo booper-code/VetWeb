@@ -72,7 +72,7 @@ export function isDailyBriefingQuestion(input: string): boolean {
 
 const help: Array<{ topic: RegExp; message: string; destination: AssistantDestination }> = [
   { topic: /^(?:the )?(?:appointments|appointment schedule|schedule)$/, destination: 'appointments',
-    message: 'Open Everyday work → Appointments. Use Refine schedule to change the date range and filters.' },
+    message: 'Open Overview → All appointments (or use Open Appointments here). Use Refine schedule to change the date range and filters.' },
   { topic: /^(?:the )?(?:patients|patient directory)$/, destination: 'patients',
     message: 'Open Everyday work → Patients to find a patient and open their record.' },
   { topic: /^(?:the )?(?:inventory|stock alerts)$/, destination: 'inventory',

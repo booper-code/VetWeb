@@ -30,6 +30,7 @@ async function mountApp({ readPatient = async () => ({ exists: () => false }),
     '@/lib/useAppointments': { useAppointments: () => ({
       rows: appointmentRows, busy: false, loaded: true, error: '', fromCache: false, hasMore: false,
       window: { from: '2026-11-01', through: '2026-12-01' }, load: async () => {}, save: appointmentSave,
+      demoRecords: () => appointmentRows,
     }) },
     '@/lib/workspace-assistant-access': {
       watchAssistantRole: async (_clinicId, _uid, onRole) => {
@@ -43,7 +44,10 @@ async function mountApp({ readPatient = async () => ({ exists: () => false }),
       patientFromDocument: (id, data) => ({ ...data, id, balance: data.billing ? data.billing.balanceMinor / 100 : data.balance }),
       inventoryFromDocument: (itemCode, data) => ({ ...data, itemCode }),
     },
-    '@/lib/firebase': { initializeFirebase: init, dbRef: {}, firestore: {},
+    '@/lib/firebase': { initializeFirebase: init, dbRef: {}, firestore: {
+      doc: (_, ...path) => path,
+      getDocFromServer: async () => ({ exists: () => false }),
+    },
       restoreFirebaseSession: restore ?? (async () => null) },
     'firebase/auth': { signOut: () => signout.promise },
     '@/lib/clinical-mutations': {

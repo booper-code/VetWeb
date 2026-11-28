@@ -6,6 +6,9 @@ import { resolve } from 'node:path';
 import { build } from 'esbuild';
 import { chromium } from 'playwright';
 
+const openDossierView = (page, name) => page.getByRole('navigation', { name: 'Patient dossier views' })
+  .getByRole('button', { name, exact: true }).click();
+
 const host = process.env.FIRESTORE_EMULATOR_HOST;
 if (!host || !/^(127\.0\.0\.1|localhost):\d+$/.test(host)) throw new Error('A local Firestore/Auth emulator is required.');
 const projectId = 'demo-vetcloud-rules';
@@ -309,6 +312,38 @@ async function financeFixture() {
   return { ...app, rows, choose, signIn, staffId, pastStaffId, accounts, clinics };
 }
 
+test('an open dossier confirms upcoming bookings only in the selected clinic', { timeout: 90000 }, async () => {
+  const app = await financeFixture();
+  const seedBooking = async (clinic, notes) => {
+    const dueAt = new Date(Date.now() + 60 * 86_400_000).toISOString();
+    const response = await fetch(`http://${host}/v1/projects/${projectId}/databases/(default)/documents/clinics/${clinic}/appointments/future-checkup`, {
+      method: 'PATCH',
+      headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fields: {
+        patientId: { stringValue: 'fictional-patient' }, patientName: { stringValue: 'Fictional Patient' },
+        status: { stringValue: 'scheduled' }, type: { stringValue: 'Checkup' },
+        dueAt: { timestampValue: dueAt }, durationMinutes: { integerValue: '30' }, notes: { stringValue: notes },
+      } }),
+    });
+    assert.equal(response.status, 200, await response.text());
+  };
+  try {
+    await seedBooking(app.clinics.second[0], 'Booking in a different clinic');
+    const page = await app.open(await app.newContext());
+    await app.signIn(page, 'member');
+    await page.getByRole('button', { name: 'Patients', exact: true }).click();
+    await page.getByRole('row').filter({ hasText: 'Fictional Patient' }).click();
+    const overview = page.getByRole('region', { name: 'Overview', exact: true });
+    await overview.getByText('No upcoming appointments booked.').waitFor();
+    await seedBooking(app.clinics.first[0], 'Current clinic booking details');
+    await overview.getByText('Open appointment details', { exact: true }).click();
+    await overview.getByText('Current clinic booking details').waitFor();
+    assert.equal(await overview.getByText('Booking in a different clinic').count(), 0);
+  } finally {
+    await app.close();
+  }
+});
+
 test('a disconnect after acknowledgement keeps a posted payment confirmed and recoverable', { timeout: 120000 }, async () => {
   const app = await financeFixture();
   try {
@@ -316,6 +351,7 @@ test('a disconnect after acknowledgement keeps a posted payment confirmed and re
     const dossier = async () => {
       await page.getByRole('button', { name: 'Patients', exact: true }).click();
       await page.getByRole('row').filter({ hasText: 'Fictional Patient' }).click();
+      await openDossierView(page, 'Billing');
       return page.getByRole('region', { name: 'Patient billing' });
     };
     const date = offset => new Intl.DateTimeFormat('sv-SE', {
@@ -467,6 +503,7 @@ test('a payment with a lost commit response recovers after reload and sign-out i
     const dossier = async () => {
       await page.getByRole('button', { name: 'Patients', exact: true }).click();
       await page.getByRole('row').filter({ hasText: 'Fictional Patient' }).click();
+      await openDossierView(page, 'Billing');
       return page.getByRole('region', { name: 'Patient billing' });
     };
     const date = offset => new Intl.DateTimeFormat('sv-SE', {
@@ -924,10 +961,12 @@ test('clinic work is audited, scoped, and fresh across open Owner and Member vie
     await patientRow.click();
     const dossier = viewer.page.getByRole('heading', { name: 'Patient Clinical Dossier' });
     await dossier.waitFor();
+    await openDossierView(viewer.page, 'Billing');
     const watchingBilling = viewer.page.getByRole('region', { name: 'Patient billing' });
     await watchingBilling.getByText('PHP 1,500.00', { exact: true }).waitFor();
     await remote.page.getByRole('navigation').getByRole('button', { name: 'Patients', exact: true }).click();
     await remote.page.getByRole('row').filter({ hasText: 'Fictional Milo' }).click();
+    await openDossierView(remote.page, 'Billing');
     await remote.page.getByRole('button', { name: 'Verify opening balance' }).click();
     const opening = remote.page.getByRole('dialog', { name: 'Verify opening balance' });
     await opening.getByRole('button', { name: 'No, it differs' }).click();
@@ -940,21 +979,23 @@ test('clinic work is audited, scoped, and fresh across open Owner and Member vie
     await opening.waitFor({ state: 'hidden' });
     await watchingBilling.getByText('PHP 1,200.00', { exact: true }).first().waitFor();
     await watchingBilling.getByText('Synthetic balance verified in another session').waitFor();
-    await remote.page.getByRole('button', { name: 'Record treatment', exact: true }).click();
+    await remote.page.getByRole('button', { name: 'Record visit for this patient', exact: true }).click();
+    await remote.page.getByRole('button', { name: 'Edit visit details', exact: true }).click();
     await remote.page.getByLabel('Actual visit time').fill('2025-05-03T09:30');
-    const treatmentItem = remote.page.getByLabel('Treatment item');
+    const treatmentItem = remote.page.getByLabel('Add item or service');
     await treatmentItem.selectOption('SRV-VACC');
-    await remote.page.getByLabel('Line note').fill('Synthetic service detail');
-    await remote.page.getByRole('button', { name: 'Add line', exact: true }).click();
+    await remote.page.getByRole('button', { name: 'More options for Vaccination service', exact: true }).click();
+    await remote.page.getByLabel('Note for Vaccination service').fill('Synthetic service detail');
     await treatmentItem.selectOption('MED-AMX500');
-    await remote.page.getByRole('button', { name: 'Add line', exact: true }).click();
     await remote.page.getByLabel('Clinical notes').fill('Synthetic treatment saved in another session');
-    await remote.page.getByRole('button', { name: 'Save treatment', exact: true }).click();
+    await remote.page.getByRole('button', { name: 'Save visit', exact: true }).click();
+    await openDossierView(viewer.page, 'History');
     const savedVisit = viewer.page.locator('article').filter({ hasText: 'Synthetic treatment saved in another session' });
     await savedVisit.getByRole('heading', { name: /Vaccination service/ }).waitFor();
     await savedVisit.getByText(/Synthetic service detail/).waitFor();
     await savedVisit.getByText(/Amoxicillin 500 mg capsule × 1/).waitFor();
     assert.equal((await list('inventory')).find(row => row.name.endsWith('/MED-AMX500')).fields.stock.integerValue, '119');
+    await openDossierView(remote.page, 'Profile');
     await remote.page.getByRole('button', { name: 'Edit Dossier Details' }).click();
     await remote.page.getByRole('button', { name: '+ Add Lab Printout', exact: true }).click();
     const labPixels = await remote.page.evaluate(() => document.createElement('canvas').toDataURL().split(',')[1]);
@@ -974,7 +1015,8 @@ test('clinic work is audited, scoped, and fresh across open Owner and Member vie
     await dossier.waitFor({ state: 'detached' });
     await viewer.page.getByText('This patient is no longer available in the clinic.').waitFor();
 
-    await viewer.page.getByRole('navigation').getByRole('button', { name: 'Appointments', exact: true }).click();
+    await viewer.page.getByRole('navigation').getByRole('button', { name: 'Overview', exact: true }).click();
+    await viewer.page.getByRole('button', { name: 'All appointments', exact: true }).click();
     await remote.page.getByRole('navigation').getByRole('button', { name: 'Overview', exact: true }).click();
     await remote.page.getByRole('button', { name: 'Follow-up queue', exact: true }).click();
     await remote.page.getByText('No scheduled follow-ups are due.').waitFor();

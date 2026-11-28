@@ -58,6 +58,18 @@ export function subscribeAppointments(
   }), onError, onDenied);
 }
 
+export function subscribePatientBookings(
+  clinicId: string, uid: string, patientId: string,
+  onServer: (records: Appointment[]) => void, onError: (error: Error) => void,
+) {
+  // Equality filters use existing single-field indexes. The dossier is
+  // independent of the date range and page selected in the schedule.
+  return subscribeConfirmedClinicQuery(uid, (db, fs) => fs.query(
+    fs.collection(db, 'clinics', clinicId, 'appointments'),
+    fs.where('patientId', '==', patientId), fs.where('status', '==', 'scheduled'),
+  ), snapshot => onServer(snapshot.docs.map(row => appointmentFromDocument(row.id, row.data()))), onError, onError);
+}
+
 /** Fixed, validated domain action; a future assistant must use this, not arbitrary writes. */
 export async function saveAppointment(input: {
   clinicId: string; id: string; expectedRevision: number | null; draft: AppointmentDraft; expectedUid?: string;

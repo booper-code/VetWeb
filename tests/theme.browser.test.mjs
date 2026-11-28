@@ -163,7 +163,14 @@ test('the static export applies the saved or system theme before hydration', { t
           ['My account', 'Account Settings'],
         ]) {
           await page.getByRole('button', { name: 'Toggle navigation' }).click();
-          await page.getByRole('complementary', { name: 'Main navigation' }).getByRole('button', { name: tab, exact: true }).click();
+          if (tab === 'Appointments') {
+            // The sidebar tab is hidden; the schedule is linked from Overview.
+            const navigation = page.getByRole('complementary', { name: 'Main navigation' });
+            await navigation.getByRole('button', { name: 'Overview', exact: true }).click();
+            await page.getByRole('button', { name: 'All appointments', exact: true }).click();
+          } else {
+            await page.getByRole('complementary', { name: 'Main navigation' }).getByRole('button', { name: tab, exact: true }).click();
+          }
           await assertDarkSurface(page.getByRole('heading', { name: heading, exact: true }));
           if (tab === 'Appointments') {
             await page.getByRole('button', { name: 'New appointment' }).click();

@@ -79,7 +79,7 @@ for live availability. Use the offline demo or emulators for this feature.
 Details: `docs/APPOINTMENTS.md`. The controlled end-of-day AI direction is
 documented in `docs/AI-ACTION-PLAN.md`; it is **design only**, not an implemented
 assistant. Appointment completion never records treatments, stock or payments
-automatically. A completed visit does offer **Record treatment & stock**, which
+automatically. A completed visit does offer **Record visit & stock**, which
 opens a separate, pre-linked treatment form; saving it stays an explicit action.
 
 Final verification: appointment unit/React tests 21 passed; existing workflow
@@ -107,9 +107,11 @@ execution. Production blockers remain unchanged.
 
 ## Structured clinical activity / treatment entry (local)
 
-Feature 2 from `docs/NEXT-TASKS.md` is implemented locally. The patient dossier
-now has a **Clinical activity** section that records a completed treatment visit
-with:
+Feature 2 from `docs/NEXT-TASKS.md` is implemented locally. **Record visit** in
+the patient dossier opens a notes-first form in **History**. Saved visits and
+labs are in **History**, and pending visit charges and the ledger are in
+**Billing**. See [the dossier handoff](PATIENT-DOSSIER-HANDOFF.md). A completed
+treatment visit records:
 
 - `occurredAt` (the real visit time, backdateable for day-end entry) stored
   separately from server-recorded `recordedAt`/audit time;

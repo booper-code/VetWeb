@@ -40,8 +40,8 @@ records that support day-end entry.
       decrements inventory exactly once; no direct stock edits.
 - [x] On appointment completion, allow creating a linked consultation/activity
       record (do not auto-create clinical content). Completed rows offer
-      **Record treatment & stock**, which opens the dossier with the visit time
-      and appointment already linked.
+       **Record visit & stock**, which opens **History** in the dossier with
+       the visit time and appointment already linked.
 - [x] Keep entry time and event time visibly distinct in the UI; allow
       backdated event times for day-end data entry.
 - [x] Rules: members read; owner/editor create/update; no deletes; audit entry
