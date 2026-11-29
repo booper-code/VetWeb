@@ -1,12 +1,13 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PawPrint, TestTube, Activity, User, Sparkles, FileSpreadsheet, PlusCircle, X, Stethoscope, Trash2, Download, Loader2 } from 'lucide-react';
 import type { Appointment, InventoryItem, PatientRecord, Consultation, ConsultationDraft, ConsultationChange } from '@/types';
 import { compressImageFileToBlob, PROFILE_IMAGE_OPTIONS, DOCUMENT_IMAGE_OPTIONS } from '@/lib/images';
 import { imageStorageConfigured, uploadPatientImage } from '@/lib/imageStore';
 import { StoredImage } from '@/components/StoredImage';
 import { exportPatientsPdf } from '@/lib/pdf';
+import { patientBalanceDisplay } from '@/lib/end-of-day-values';
 import { isClinicInventoryAccessDenied, subscribeClinicPatient } from '@/lib/clinic-pages';
 import { PageControls } from '@/components/PageControls';
 import { VisitHistoryCard, VisitRecorder, visitDateLabel, visitLabel } from '@/components/ClinicalActivity';
@@ -17,6 +18,7 @@ import { WorkspacePatientBilling } from '@/components/PatientBilling';
 import { ClinicPatientSearch, type ClinicPatientSearchProps } from '@/components/ClinicPatientSearch';
 import type { BillingGateway } from '@/lib/useBilling';
 import type { PageStatus } from '@/lib/useClinicPages';
+import type { PatientValidationField } from '@/lib/record-validation';
 
 type PendingImage = { blob: Blob; previewUrl: string };
 
@@ -24,6 +26,9 @@ export const PatientRecordsView = ({
   initialPatientId,
   initialPatient,
   initialTreatmentLink,
+  visitPicker,
+  onFinishVisitPicker,
+  onListReplaced,
   patients, 
   consultations,
   demoBookings,
@@ -51,6 +56,9 @@ export const PatientRecordsView = ({
   initialPatientId?: string;
   initialPatient?: PatientRecord;
   initialTreatmentLink?: { patientId: string; appointmentId: string; occurredAt: string } | null;
+  visitPicker?: { origin: HTMLButtonElement };
+  onFinishVisitPicker?: () => void;
+  onListReplaced?: (replaced: boolean) => void;
   patients: PatientRecord[]; 
   consultations: Consultation[];
   demoBookings: Appointment[];
@@ -60,20 +68,20 @@ export const PatientRecordsView = ({
   clinicId: string | null;
   clinicName: string;
   aiEnabled: boolean;
-  onCreatePatient: (name: string, species: string, breed: string, gender: PatientRecord['gender'], owner: string, contact: string, weight: number, admissionTypes: string[], reason: string, pictures?: string[]) => Promise<boolean>;
-  onUpdatePatient: (record: PatientRecord) => Promise<boolean>;
+  onCreatePatient: (name: string, species: string, breed: string, gender: PatientRecord['gender'], owner: string, contact: string, weight: number, admissionTypes: string[], reason: string, pictures?: string[]) => Promise<PatientRecord | false>;
+  onUpdatePatient: (record: PatientRecord, reportError: (message: string, field?: PatientValidationField) => void) => Promise<boolean>;
   searchQuery: string;
   billingGateway: BillingGateway;
   onSaveConsultation: (patient: PatientRecord, draft: ConsultationDraft) => Promise<boolean>;
   onChangeConsultation: (patient: PatientRecord, visit: Consultation, change: ConsultationChange) => Promise<boolean>;
-  onDeletePatient: (id: string, selected?: PatientRecord) => Promise<boolean>;
+  onDeletePatient: (id: string, selected: PatientRecord, reportError: (message: string) => void) => Promise<boolean>;
   onToggleStatus: (id: string) => void;
   triggerToast: (msg: string) => void;
   paging?: { active: PageStatus; discharged: PageStatus; load: (kind: 'Active' | 'Discharged') => void };
   consultationPaging?: { status: PageStatus; load: () => void };
   patientSearch?: Omit<ClinicPatientSearchProps, 'onOpenPatient'> & {
     scopeKey: string;
-    loadPatient: (id: string, stillOpen: () => boolean) => Promise<PatientRecord | null>;
+    loadPatient: (id: string, stillOpen: () => boolean, forVisit?: boolean) => Promise<PatientRecord | null>;
   };
   canEdit?: boolean;
   staffUid?: string;
@@ -82,12 +90,40 @@ export const PatientRecordsView = ({
   const [isExporting, setIsExporting] = useState(false);
   const [isSavingPatient, setIsSavingPatient] = useState(false);
   const [pendingImages, setPendingImages] = useState(0);
+  const [adding, setAdding] = useState(false);
+  const [savedAdmission, setSavedAdmission] = useState<PatientRecord | null>(null);
+  const addAction = useRef<HTMLButtonElement>(null);
+  const admissionName = useRef<HTMLInputElement>(null);
+  const patientsHeading = useRef<HTMLHeadingElement>(null);
+  const admissionResult = useRef<HTMLDivElement>(null);
+  const searchPanel = useRef<HTMLDivElement>(null);
+  const latestPicker = useRef(visitPicker);
+  const pickerResult = useRef<HTMLElement | null>(null);
+  const showAdmission = adding && !visitPicker;
+  useLayoutEffect(() => {
+    latestPicker.current = visitPicker;
+    if (visitPicker) searchPanel.current?.querySelector<HTMLInputElement>('input[type=search]')?.focus();
+  }, [visitPicker]);
+  useLayoutEffect(() => {
+    if (!showAdmission) return;
+    admissionName.current?.focus();
+    onListReplaced?.(true);
+    return () => onListReplaced?.(false);
+  }, [showAdmission, onListReplaced]);
+  useLayoutEffect(() => {
+    if (savedAdmission) admissionResult.current?.focus();
+  }, [savedAdmission]);
   const demoLabExtraction = aiEnabled && clinicId === 'demo-clinic';
 
   const handleExportPdf = async () => {
     setIsExporting(true);
     try {
-      await exportPatientsPdf({ clinicName, patients, consultations });
+      const incomplete = (status: PageStatus) => !status.loaded || status.busy || status.hasMore || !!status.error;
+      await exportPatientsPdf({
+        clinicName, patients, consultations,
+        patientsLimited: !!paging && (!online || incomplete(paging.active) || incomplete(paging.discharged)),
+        consultationsLimited: !!consultationPaging && (!online || incomplete(consultationPaging.status)),
+      });
       triggerToast('Patient records PDF exported.');
     } catch (error) {
       console.error('[Patients] PDF export failed:', error);
@@ -126,21 +162,49 @@ export const PatientRecordsView = ({
   const [isEditing, setIsEditing] = useState(false);
   const [editForm, setEditForm] = useState<PatientRecord | null>(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+  const [profileError, setProfileError] = useState<{ message: string; field?: PatientValidationField } | null>(null);
+  const profileFieldError = (field: PatientValidationField) => profileError?.field === field
+    ? { 'aria-invalid': true, 'aria-describedby': 'dossier-profile-save-error' } : {};
+  const deleteDialog = useRef<HTMLDialogElement>(null);
+  const deleteOrigin = useRef<HTMLButtonElement>(null);
+  const initDeleteDialog = useCallback((element: HTMLDialogElement | null) => {
+    deleteDialog.current = element;
+    if (element && !element.open) element.showModal();
+  }, []);
+  useLayoutEffect(() => {
+    if (!showDeleteConfirm && deleteOrigin.current) {
+      deleteOrigin.current.focus({ preventScroll: true });
+      deleteOrigin.current = null;
+    }
+  }, [showDeleteConfirm]);
   const [linkedVisit, setLinkedVisit] = useState(initialTreatmentLink ?? null);
   const [recordingVisit, setRecordingVisit] = useState(Boolean(initialTreatmentLink));
   const [dossierView, setDossierView] = useState<DossierView>(initialTreatmentLink ? 'History' : 'Overview');
   const [historyFilter, setHistoryFilter] = useState<'all' | 'visits' | 'labs'>('all');
   const dossierBody = useRef<HTMLDivElement>(null);
   const dossierDialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    if (!isSavingPatient && profileError?.field) {
+      dossierDialog.current?.querySelector<HTMLElement>(`#dossier-edit-${profileError.field}`)?.focus();
+    }
+  }, [isSavingPatient, profileError]);
   const initDossierDialog = useCallback((element: HTMLDialogElement | null) => {
     dossierDialog.current = element;
     if (element && !element.open) element.showModal();
   }, []);
+  useLayoutEffect(() => {
+    if (recordingVisit && dossierView === 'History') {
+      dossierBody.current?.querySelector<HTMLTextAreaElement>('#dossier-visit-notes')?.focus();
+    }
+  }, [recordingVisit, dossierView, selectedPatientSnapshot]);
   const [patientDirectoryFilter, setPatientDirectoryFilter] = useState<'Active' | 'Discharged'>(() =>
     (initialPatient ?? patients.find(patient => patient.id === initialPatientId))?.status === 'Discharged' ? 'Discharged' : 'Active');
+  const directoryTabs = useRef<HTMLDivElement>(null);
   const selectedId = showFullReport ? selectedPatientSnapshot?.id : undefined;
   const selection = JSON.stringify([clinicId, staffUid, selectedId]);
   const [confirmedPatient, setConfirmedPatient] = useState<{ selection: string; row: PatientRecord | null } | null>(null);
+  const [lastDossierPatient, setLastDossierPatient] = useState<{ selection: string; row: PatientRecord } | null>(null);
   useEffect(() => {
     if (!clinicId || clinicId === 'demo-clinic' || !staffUid || !selectedId) return;
     let active = true;
@@ -154,36 +218,66 @@ export const PatientRecordsView = ({
   }, [clinicId, staffUid, selectedId, selection]);
   const confirmed = confirmedPatient?.selection === selection ? confirmedPatient.row : undefined;
   const listed = patients.find(patient => patient.id === selectedId);
-  const latest = confirmed && (confirmed.revision ?? 0) >= (listed?.revision ?? 0) ? confirmed : listed;
-  const selectedPatient = confirmed === null ? null : isEditing ? selectedPatientSnapshot : latest ?? selectedPatientSnapshot;
-  // A profile draft uses its original revision, while history and billing
-  // continue to use the latest confirmed patient and ledger.
-  const currentDossierPatient = confirmed === null ? null : latest ?? selectedPatientSnapshot;
+  const remembered = lastDossierPatient?.selection === selection ? lastDossierPatient.row : null;
+  let currentDossierPatient = selectedId && confirmed !== null ? selectedPatientSnapshot : null;
+  if (currentDossierPatient) {
+    // Resolve before rendering the recorder, and retain newer observations if a feed lags.
+    for (const row of [remembered, listed, confirmed]) {
+      if (row && (row.revision ?? 0) >= (currentDossierPatient.revision ?? 0)) currentDossierPatient = row;
+    }
+    if (currentDossierPatient !== remembered) setLastDossierPatient({ selection, row: currentDossierPatient });
+  }
+  // History and billing see the current patient; a profile edit keeps its starting revision.
+  const selectedPatient = isEditing && currentDossierPatient ? selectedPatientSnapshot : currentDossierPatient;
   const chronological = consultationPaging?.status.chronological;
   const history = useMemo(() => currentDossierPatient
     ? patientDossierHistory(currentDossierPatient, consultations, chronological)
     : { items: [], pending: [] }, [currentDossierPatient, consultations, chronological]);
   const moreConsultations = consultationPaging && (consultationPaging.status.hasMore || consultationPaging.status.error);
 
-  function openDossier(patient: PatientRecord) {
+  function openDossier(patient: PatientRecord, forVisit = false) {
+    setLastDossierPatient(null);
     setSelectedPatient(patient);
     setIsEditing(false);
     setEditForm(null);
     setShowDeleteConfirm(false);
+    setProfileError(null);
     setLinkedVisit(null);
-    setRecordingVisit(false);
-    setDossierView('Overview');
+    setRecordingVisit(forVisit);
+    setDossierView(forVisit ? 'History' : 'Overview');
     setHistoryFilter('all');
     setShowFullReport(true);
   }
 
   function closeDossier() {
     if (isSavingPatient || pendingImages > 0) return;
+    deleteDialog.current?.close();
     dossierDialog.current?.close();
     setShowFullReport(false);
     setIsEditing(false);
     setEditForm(null);
     setSelectedPatient(null);
+    setLastDossierPatient(null);
+    setRecordingVisit(false);
+    setLinkedVisit(null);
+    const target = pickerResult.current;
+    pickerResult.current = null;
+    if (target) requestAnimationFrame(() => {
+      (target.isConnected && !target.matches(':disabled') ? target : patientsHeading.current)?.focus();
+    });
+  }
+
+  function cancelVisitPicker() {
+    const origin = visitPicker?.origin;
+    onFinishVisitPicker?.();
+    (origin?.isConnected && !origin.disabled ? origin : patientsHeading.current)?.focus();
+  }
+
+  function cancelPatientDelete() {
+    if (isSavingPatient) return;
+    deleteDialog.current?.close();
+    setShowDeleteConfirm(false);
+    setDeleteError('');
   }
 
   function changeDossierView(view: DossierView, target?: string) {
@@ -301,23 +395,29 @@ export const PatientRecordsView = ({
   const weightError = weight === '' ? 'Enter the weight.' :
     weightNumber < 0.1 || weightNumber > 200 || Number(weightNumber.toFixed(1)) !== weightNumber
       ? 'Enter a weight from 0.1 to 200 kg, with at most one decimal place.' : '';
-  const admissionErrors = [
-    !trimmedName ? 'Enter the patient name.' :
+  const admissionErrors = {
+    name: !trimmedName ? 'Enter the patient name.' :
       !isValidName(trimmedName) ? 'Patient name should contain letters only and be at least 2 characters.' : '',
-    breedError,
-    weightError,
-    !trimmedOwnerName ? 'Enter the guardian name.' :
+    breed: breedError,
+    weight: weightError,
+    guardian: !trimmedOwnerName ? 'Enter the guardian name.' :
       !isValidName(trimmedOwnerName) ? 'Owner name should contain letters only and be at least 2 characters.' : '',
-    !cleanedContact ? 'Enter the phone number.' :
+    phone: !cleanedContact ? 'Enter the phone number.' :
       !isValidPhoneNumber(cleanedContact) ? 'Owner contact number must contain 10 to 15 digits only.' : '',
-    selectedAdmissions.length === 0 ? 'Select at least one admission purpose.' : '',
-  ].filter(Boolean);
+    purpose: selectedAdmissions.length === 0 ? 'Select at least one admission purpose.' : '',
+  };
+  const invalidAdmissionFields = Object.entries(admissionErrors).filter(([, message]) => message);
+  const admissionFieldError = (field: keyof typeof admissionErrors) =>
+    admissionAttempted && admissionErrors[field] ? { 'aria-invalid': true, 'aria-describedby': `admission-${field}-error` } : {};
 
 const handleAdmitPatient = async (e: React.FormEvent) => {
   e.preventDefault();
   if (isSavingPatient || pendingImages) return;
   setAdmissionAttempted(true);
-  if (admissionErrors.length > 0) return;
+  if (invalidAdmissionFields.length > 0) {
+    e.currentTarget.querySelector<HTMLElement>(`#admission-${invalidAdmissionFields[0][0]}`)?.focus();
+    return;
+  }
 
   setIsSavingPatient(true);
   try {
@@ -352,9 +452,13 @@ const handleAdmitPatient = async (e: React.FormEvent) => {
   );
   if (!saved) return;
 
+  setAdding(false);
+  setSavedAdmission(saved);
   // Reset form states completely
   setName('');
+  setSpecies('Canine');
   setBreed('');
+  setGender('Male');
   setOwnerName('');
   setOwnerContact('');
   setWeight('');
@@ -397,6 +501,8 @@ const visiblePatients =
   patientDirectoryFilter === 'Active'
     ? activePatients
     : dischargedPatients;
+const otherTab = patientDirectoryFilter === 'Active' ? 'Discharged' : 'Active';
+const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedPatients).length > 0;
 
 
   return (
@@ -406,14 +512,13 @@ const visiblePatients =
       </p>}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-2xl font-bold text-ink">
-            Admission &amp; Patient Records
+          <h2 ref={patientsHeading} tabIndex={-1} className="text-2xl font-bold text-ink">
+            Patients
           </h2>
-          <p className="font-medium text-muted">
-            Unifies client cards, patient profiles, and workflow tagging in one screen.
-            {paging && ' Search and PDF exports cover loaded records only.'}
-          </p>
         </div>
+        {!showAdmission && !visitPicker && <div className="flex flex-wrap gap-2">
+        <button ref={addAction} type="button" disabled={!canEdit || isSavingPatient}
+          className="vc-btn vc-btn-primary" onClick={() => { setSavedAdmission(null); setAdding(true); }}>Add patient</button>
         <button
           type="button"
           onClick={handleExportPdf}
@@ -423,21 +528,45 @@ const visiblePatients =
           {isExporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
             Export {paging ? 'loaded records ' : ''}PDF
         </button>
+        </div>}
       </div>
 
-      {patientSearch && <ClinicPatientSearch
+      {visitPicker && <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-lg font-bold text-ink">Choose a patient to record a visit</h3>
+        <button type="button" className="vc-btn" onClick={cancelVisitPicker}>Cancel patient selection</button>
+      </div>}
+      {savedAdmission && !visitPicker && <div ref={admissionResult} tabIndex={-1} className="rounded-xl border border-line bg-panel p-3">
+        <p role="status" className="text-sm font-semibold">
+          Patient admitted: {savedAdmission.name} · {savedAdmission.ownerName} · {savedAdmission.id}
+        </p>
+        <button type="button" className="vc-btn mt-2" disabled={!patients.some(patient => patient.id === savedAdmission.id)}
+          onClick={() => {
+            const patient = patients.find(patient => patient.id === savedAdmission.id);
+            if (patient) openDossier(patient);
+          }}>Open record</button>
+      </div>}
+      {patientSearch && <div ref={searchPanel} hidden={showAdmission}><ClinicPatientSearch
         key={patientSearch.scopeKey}
         online={patientSearch.online} isCurrent={patientSearch.isCurrent} load={patientSearch.load}
-        onOpenPatient={async (id, stillOpen) => {
-          const patient = await patientSearch.loadPatient(id, stillOpen);
-          if (!patient || !stillOpen()) return;
-          openDossier(patient);
+        choosingForVisit={!!visitPicker}
+        onOpenPatient={async (id, stillOpen, origin) => {
+          const current = () => stillOpen() && latestPicker.current === visitPicker;
+          const patient = await patientSearch.loadPatient(id, current, !!visitPicker);
+          if (!patient || !current()) return;
+          if (visitPicker) {
+            pickerResult.current = origin;
+            setAdding(false);
+          }
+          openDossier(patient, !!visitPicker);
         }}
-      />}
+      /></div>}
 
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-8">
-        {/* --- LEFT COLUMN: ADMISSION FORM --- */}
-        <div className="h-fit rounded-[14px] border border-line bg-panel p-6 shadow-[0_2px_10px_#243e5607]">
+      <div>
+        {showAdmission && <div className="h-fit rounded-[14px] border border-line bg-panel p-6 shadow-[0_2px_10px_#243e5607]">
+          <button type="button" className="vc-btn mb-3" disabled={isSavingPatient || pendingImages > 0} onClick={() => {
+            setAdding(false);
+            requestAnimationFrame(() => (addAction.current?.disabled ? patientsHeading.current : addAction.current)?.focus());
+          }}>Back to patient directory</button>
           <h3 className="mb-4 flex items-center gap-2 text-lg font-bold text-ink">
             <Activity className="w-5 h-5 text-accent" />
             Add Patient
@@ -446,10 +575,13 @@ const visiblePatients =
           <form onSubmit={handleAdmitPatient} noValidate className="space-y-4">
             <fieldset disabled={!canEdit || isSavingPatient} className="contents">
             <div>
-              <label className="text-xs font-bold text-content-copy block mb-1">
+              <label htmlFor="admission-name" className="text-xs font-bold text-content-copy block mb-1">
                 Patient Name *
               </label>
               <input
+                id="admission-name"
+                ref={admissionName}
+                {...admissionFieldError('name')}
                 type="text"
                 required
                 className="w-full p-2.5 bg-field-subtle border border-field-outline rounded-xl text-sm text-content-title focus:ring-2 focus:ring-teal-500 outline-none font-bold"
@@ -461,10 +593,11 @@ const visiblePatients =
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="text-xs font-bold text-content-copy block mb-1">
+                <label htmlFor="admission-species" className="text-xs font-bold text-content-copy block mb-1">
                   Species
                 </label>
                 <select
+                  id="admission-species"
                   className="w-full p-2.5 bg-field-subtle border border-field-outline rounded-xl text-xs font-bold text-content-title outline-none"
                   value={species}
                   onChange={e => setSpecies(e.target.value)}
@@ -484,7 +617,7 @@ const visiblePatients =
                   id="admission-breed"
                   type="text"
                   required
-                  aria-invalid={admissionAttempted && Boolean(breedError)}
+                  {...admissionFieldError('breed')}
                   className="w-full p-2.5 bg-field-subtle border border-field-outline rounded-xl text-xs text-content-title outline-none"
                   placeholder="e.g. Aspin"
                   value={breed}
@@ -502,7 +635,7 @@ const visiblePatients =
                   id="admission-weight"
                   type="number"
                   required
-                  aria-invalid={admissionAttempted && Boolean(weightError)}
+                  {...admissionFieldError('weight')}
                   step="0.1"
                   min="0.1"
                   max="200"
@@ -517,10 +650,11 @@ const visiblePatients =
               </div>
 
               <div>
-                <label className="text-xs font-bold text-content-copy block mb-1">
+                <label htmlFor="admission-gender" className="text-xs font-bold text-content-copy block mb-1">
                   Gender
                 </label>
                 <select
+                  id="admission-gender"
                   className="w-full p-2.5 bg-field-subtle border border-field-outline rounded-xl text-xs font-bold text-content-title outline-none"
                   value={gender}
                   onChange={e =>
@@ -533,66 +667,15 @@ const visiblePatients =
                 </select>
               </div>
             </div>
-            <div className="border-t border-hairline pt-4 space-y-3">
-              <h4 className="text-[10px] font-black text-content-faint uppercase tracking-wider">
-                Patient Profile Image
-              </h4>
-
-              <div className="flex items-center gap-4">
-                <div className="w-20 h-20 rounded-2xl border border-outline-soft bg-panel-subtle overflow-hidden flex items-center justify-center shrink-0">
-                  {newPatientImage ? (
-                    <StoredImage
-                      value={newPatientImage.previewUrl}
-                      alt="Patient preview"
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <PawPrint className="w-8 h-8 text-slate-300" />
-                  )}
-                </div>
-
-
-                <div className="flex-1 space-y-2">
-                  <input
-                    type="file"
-                    id="newPatientImageUpload"
-                    accept="image/*"
-                    className="hidden"
-                    disabled={isSavingPatient || pendingImages > 0}
-                    onChange={handleNewPatientImageUpload}
-                  />
-
-                  <label
-                    htmlFor="newPatientImageUpload"
-                    className="vc-btn vc-btn-primary cursor-pointer text-xs"
-                  >
-                    <PlusCircle className="w-4 h-4" />
-                    {newPatientImage ? 'Change Patient Photo' : 'Upload Patient Photo'}
-                  </label>
-
-                  {newPatientImage && (
-                    <button
-                      type="button"
-                      onClick={() => setNewPatientImage(null)}
-                      className="ml-2 inline-flex items-center justify-center gap-2 bg-danger-wash hover:bg-danger-tint text-danger-icon border border-danger-stroke text-xs font-bold px-4 py-2.5 rounded-xl transition-all"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                      Remove
-                    </button>
-                  )}
-
-                  <p className="text-[10px] text-content-faint font-medium">
-                    Optional. This image will appear as the patient avatar in the directory and dossier.
-                  </p>
-                </div>
-              </div>
-            </div>
             <div className="border-t border-hairline pt-3 space-y-3">
               <h4 className="text-[10px] font-black text-content-faint uppercase tracking-wider">
                 Owner Contact Details
               </h4>
 
+              <label htmlFor="admission-guardian" className="block text-xs font-bold text-content-copy">Guardian name *</label>
               <input
+                id="admission-guardian"
+                {...admissionFieldError('guardian')}
                 type="text"
                 required
                 className="w-full p-2.5 bg-field-subtle border border-field-outline rounded-xl text-xs font-bold text-content-title outline-none"
@@ -601,7 +684,10 @@ const visiblePatients =
                 onChange={e => setOwnerName(e.target.value)}
               />
 
+              <label htmlFor="admission-phone" className="block text-xs font-bold text-content-copy">Phone number *</label>
               <input
+                id="admission-phone"
+                {...admissionFieldError('phone')}
                 type="tel"
                 inputMode="numeric"
                 pattern="[0-9]*"
@@ -613,16 +699,18 @@ const visiblePatients =
               />
             </div>
 
-            <div className="border-t border-hairline pt-3 space-y-2">
-              <label className="text-xs font-bold text-content-copy block">
+            <div id="admission-purpose" tabIndex={-1} role="group" aria-labelledby="admission-purpose-label"
+              {...admissionFieldError('purpose')} className="border-t border-hairline pt-3 space-y-2">
+              <p id="admission-purpose-label" className="text-xs font-bold text-content-copy block">
                 Admission Purpose *
-              </label>
+              </p>
 
               <div className="flex flex-wrap gap-1.5">
                 {admissionOptions.map(option => (
                   <button
                     key={option}
                     type="button"
+                    aria-pressed={selectedAdmissions.includes(option)}
                     onClick={() => toggleAdmission(option)}
                     className={`px-3 py-1 rounded-full text-[10px] font-bold border transition-all ${
                       selectedAdmissions.includes(option)
@@ -636,23 +724,50 @@ const visiblePatients =
               </div>
             </div>
 
-            <div>
-              <label className="text-xs font-bold text-content-copy block mb-1">
-                Chief Complaint
-              </label>
-              <textarea
-                className="w-full p-2.5 bg-field-subtle border border-field-outline rounded-xl text-xs text-content-title outline-none h-16 resize-none"
-                placeholder="Clinical symptoms..."
-                value={reason}
-                onChange={e => setReason(e.target.value)}
-              />
-            </div>
+            <details className="space-y-3 rounded-xl border border-line p-3">
+              <summary className="cursor-pointer font-semibold text-content-heading">Optional photo and notes
+                {(newPatientImage || reason.trim()) && <span className="text-sm font-normal text-muted"> · Draft added</span>}
+              </summary>
+              <div className="flex flex-wrap items-center gap-3">
+                {newPatientImage && <StoredImage value={newPatientImage.previewUrl} alt="Patient preview"
+                  className="h-20 w-20 rounded-xl object-cover" />}
+                <div className="min-w-0 space-y-2">
+                  <label htmlFor="newPatientImageUpload" className="block text-xs font-bold text-content-copy">
+                    Patient profile photo
+                  </label>
+                  <input type="file" id="newPatientImageUpload" accept="image/*"
+                    className="block w-full min-w-0 text-sm text-content-copy"
+                    disabled={isSavingPatient || pendingImages > 0}
+                    onChange={handleNewPatientImageUpload} />
+                  {newPatientImage && <button type="button" className="vc-btn vc-btn-sm"
+                    onClick={() => setNewPatientImage(null)}>Remove photo</button>}
+                </div>
+              </div>
+              <div>
+                <label htmlFor="admission-complaint" className="text-xs font-bold text-content-copy block mb-1">
+                  Chief complaint
+                </label>
+                <textarea
+                  id="admission-complaint"
+                  className="w-full p-2.5 bg-field-subtle border border-field-outline rounded-xl text-xs text-content-title outline-none h-16 resize-none"
+                  placeholder="Clinical symptoms..."
+                  value={reason}
+                  onChange={e => setReason(e.target.value)}
+                />
+              </div>
+            </details>
 
-            {admissionAttempted && admissionErrors.length > 0 && (
+            {admissionAttempted && invalidAdmissionFields.length > 0 && (
               <div role="alert" className="rounded-xl border border-danger-stroke bg-danger-wash p-3 text-sm text-danger-text">
                 <p className="font-bold">Check the admission details:</p>
                 <ul className="list-disc pl-5">
-                  {admissionErrors.map(message => <li key={message}>{message}</li>)}
+                  {invalidAdmissionFields.map(([field, message]) =>
+                    <li key={field} id={`admission-${field}-error`}>
+                      <a className="underline" href={`#admission-${field}`} onClick={event => {
+                        event.preventDefault();
+                        document.getElementById(`admission-${field}`)?.focus();
+                      }}>{message}</a>
+                    </li>)}
                 </ul>
               </div>
             )}
@@ -665,19 +780,15 @@ const visiblePatients =
             </button>
             </fieldset>
           </form>
-        </div>
+        </div>}
 
-        {/* --- RIGHT COLUMN: ACTIVE DIRECTORY TABLE --- */}
-<div className="flex h-fit flex-col overflow-hidden rounded-[14px] border border-line bg-panel shadow-[0_2px_10px_#243e5607] xl:col-span-2">
-  <div className="p-6 border-b border-outline-soft bg-panel-subtle/50 space-y-4">
+<div hidden={showAdmission || !!visitPicker} className="overflow-hidden rounded-[14px] border border-line bg-panel shadow-[0_2px_10px_#243e5607]">
+  <div className="p-3 sm:p-5 border-b border-outline-soft bg-panel-subtle/50 space-y-2">
     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
       <div>
         <h3 className="text-lg font-bold text-ink">
           Patient Directory
         </h3>
-        <p className="text-xs text-content-hint mt-1">
-          Filter admissions between active patients and discharged records.
-        </p>
       </div>
 
       <span className="text-xs font-bold text-content-hint bg-panel-pressed px-3 py-1 rounded-full w-fit">
@@ -685,11 +796,12 @@ const visiblePatients =
       </span>
     </div>
 
-    <div className="flex flex-wrap gap-2">
+    <div ref={directoryTabs} className="flex flex-wrap gap-2">
       {(['Active', 'Discharged'] as const).map((filter) => (
         <button
           key={filter}
           type="button"
+          aria-pressed={patientDirectoryFilter === filter}
           onClick={() => {
             setPatientDirectoryFilter(filter);
             if (paging && filter === 'Discharged' && !paging.discharged.loaded) paging.load(filter);
@@ -799,7 +911,17 @@ const visiblePatients =
                   <tr>
                     <td colSpan={3} className="p-12 text-center text-content-faint">
                       <PawPrint className="w-8 h-8 mx-auto mb-2 opacity-20" />
-                      No {patientDirectoryFilter.toLowerCase()} patients found in the directory.
+                      {searchQuery.trim() ? <>
+                        <p>No matching loaded {patientDirectoryFilter.toLowerCase()} patients.</p>
+                        {otherTabHasMatches ? <button type="button" className="vc-btn mt-2" onClick={() => {
+                          setPatientDirectoryFilter(otherTab);
+                          requestAnimationFrame(() => directoryTabs.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus());
+                        }}>Show {otherTab.toLowerCase()} matches</button> : patientSearch?.online && <button
+                          type="button" className="vc-btn mt-2"
+                          onClick={() => searchPanel.current?.querySelector<HTMLInputElement>('input[type=search]')?.focus()}>
+                          Go to clinic search
+                        </button>}
+                      </> : `No ${patientDirectoryFilter.toLowerCase()} patients in the loaded directory.`}
                     </td>
                   </tr>
                 )}
@@ -823,13 +945,14 @@ const visiblePatients =
           }}
           className="fixed inset-0 m-auto w-[calc(100%-1rem)] max-w-4xl overflow-hidden rounded-2xl border border-outline-soft bg-panel p-0 text-content-heading shadow-2xl backdrop:bg-slate-900/60"
         >
-          <div className="flex max-h-[calc(100dvh-1rem)] flex-col md:max-h-[90dvh]">
+          <div inert={showDeleteConfirm} aria-hidden={showDeleteConfirm || undefined}
+            className={`flex max-h-[calc(100dvh-1rem)] flex-col md:max-h-[90dvh] ${showDeleteConfirm ? 'invisible' : ''}`}>
             <header className="shrink-0 border-b border-hairline bg-panel px-3 pt-3 sm:px-6 sm:pt-4">
               <div className="flex items-start justify-between gap-2">
                 <div className="flex min-w-0 items-start gap-3">
                   <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-brand-stroke bg-brand-wash">
                     {currentDossierPatient.profilePicture || currentDossierPatient.pictures?.[0]
-                      ? <StoredImage value={currentDossierPatient.profilePicture || currentDossierPatient.pictures?.[0]} alt={currentDossierPatient.name} className="h-full w-full object-cover" />
+                      ? <StoredImage value={currentDossierPatient.profilePicture || currentDossierPatient.pictures?.[0]} alt="" className="h-full w-full object-cover" />
                       : <PawPrint className="h-6 w-6 text-brand-text" aria-hidden="true" />}
                   </div>
                   <div className="min-w-0 break-words">
@@ -888,7 +1011,7 @@ const visiblePatients =
 
               <section aria-labelledby="dossier-history-title" className={`space-y-4 ${dossierView !== 'History' ? 'hidden print:block' : ''}`}>
                 <h3 id="dossier-history-title" tabIndex={-1} className="text-lg font-bold">History</h3>
-                {recordingVisit && <div className="print:hidden"><VisitRecorder
+                {recordingVisit && <div data-linked-visit={linkedVisit ? '' : undefined} className="print:hidden"><VisitRecorder
                   key={currentDossierPatient.id}
                   patient={currentDossierPatient} inventory={inventory} canEdit={canEdit}
                   staffUid={staffUid} staffName={staffName}
@@ -896,6 +1019,11 @@ const visiblePatients =
                   initialOccurredAt={linkedVisit?.patientId === currentDossierPatient.id ? linkedVisit.occurredAt : undefined}
                   onSave={draft => onSaveConsultation(currentDossierPatient, draft)}
                   onClose={saved => {
+                    if (!saved && visitPicker && pickerResult.current) {
+                      closeDossier();
+                      return;
+                    }
+                    if (saved && visitPicker && pickerResult.current) onFinishVisitPicker?.();
                     setRecordingVisit(false);
                     setLinkedVisit(null);
                     if (dossierView === 'History') {
@@ -919,7 +1047,7 @@ const visiblePatients =
                   }}>Show all</button>}
                 </div>
                 {!history.items.some(item => historyFilter === 'all' || item.kind === historyFilter) &&
-                  <p className="vc-note">No records in this view.</p>}
+                  <p className={`vc-note ${history.items.length ? 'print:hidden' : ''}`}>No records in this view.</p>}
                 {history.items.map(item => (
                   <div key={item.target} className={historyFilter !== 'all' && item.kind !== historyFilter ? 'hidden print:block' : undefined}>
                     {item.kind === 'visits'
@@ -1033,7 +1161,7 @@ const visiblePatients =
                       </h4>
                       <div>
                          <label htmlFor="dossier-edit-name" className="text-[10px] font-bold text-content-faint uppercase block mb-1">Name</label>
-                         <input id="dossier-edit-name" type="text" className="w-full p-2 bg-field-subtle border border-field-outline rounded-lg text-sm font-bold text-content-title outline-none" value={editForm.name} onChange={e => handleEditChange('name', e.target.value)} />
+                         <input id="dossier-edit-name" {...profileFieldError('name')} type="text" className="w-full p-2 bg-field-subtle border border-field-outline rounded-lg text-sm font-bold text-content-title outline-none" value={editForm.name} onChange={e => handleEditChange('name', e.target.value)} />
                       </div>
                       <div className="grid grid-cols-2 gap-2">
                          <div>
@@ -1051,11 +1179,11 @@ const visiblePatients =
                         </div>
                         <div>
                           <label htmlFor="dossier-edit-weight" className="text-[10px] font-bold text-content-faint uppercase block mb-1">Weight (kg)</label>
-                          <input id="dossier-edit-weight" type="number" step="0.1" className="w-full p-2 bg-field-subtle border border-field-outline rounded-lg text-xs font-bold text-content-title outline-none" value={editForm.weight} onChange={e => handleEditChange('weight', parseFloat(e.target.value) || 0)} />
+                          <input id="dossier-edit-weight" {...profileFieldError('weight')} type="number" step="0.1" className="w-full p-2 bg-field-subtle border border-field-outline rounded-lg text-xs font-bold text-content-title outline-none" value={editForm.weight} onChange={e => handleEditChange('weight', parseFloat(e.target.value) || 0)} />
                         </div>
                         <div>
                           <label htmlFor="dossier-edit-gender" className="text-[10px] font-bold text-content-faint uppercase block mb-1">Gender</label>
-                          <select id="dossier-edit-gender" className="w-full p-2 bg-field-subtle border border-field-outline rounded-lg text-xs font-bold text-content-title outline-none" value={editForm.gender} onChange={e => handleEditChange('gender', e.target.value)}>
+                          <select id="dossier-edit-gender" {...profileFieldError('gender')} className="w-full p-2 bg-field-subtle border border-field-outline rounded-lg text-xs font-bold text-content-title outline-none" value={editForm.gender} onChange={e => handleEditChange('gender', e.target.value)}>
                             <option value="Male">Male</option>
                             <option value="Female">Female</option>
                             <option value="Unknown">Unknown</option>
@@ -1064,7 +1192,7 @@ const visiblePatients =
                       </div>
                       <div>
                         <label htmlFor="dossier-edit-status" className="text-[10px] font-bold text-content-faint uppercase block mb-1">Admit Status</label>
-                        <select id="dossier-edit-status" className="w-full p-2 bg-field-subtle border border-field-outline rounded-lg text-xs font-bold text-content-title outline-none" value={editForm.status} onChange={e => handleEditChange('status', e.target.value)}>
+                        <select id="dossier-edit-status" {...profileFieldError('status')} className="w-full p-2 bg-field-subtle border border-field-outline rounded-lg text-xs font-bold text-content-title outline-none" value={editForm.status} onChange={e => handleEditChange('status', e.target.value)}>
                           <option value="Waiting">Waiting</option>
                           <option value="In Treatment">In Treatment</option>
                           <option value="Confined">Confined</option>
@@ -1087,6 +1215,7 @@ const visiblePatients =
                           <label htmlFor="dossier-edit-phone" className="text-[10px] font-bold text-content-faint uppercase block mb-1">Contact Number</label>
                           <input
                             id="dossier-edit-phone"
+                            {...profileFieldError('phone')}
                             type="tel"
                             inputMode="numeric"
                             pattern="[0-9]*"
@@ -1097,7 +1226,7 @@ const visiblePatients =
                         </div>
                         <div>
                           <label htmlFor="dossier-edit-email" className="text-[10px] font-bold text-content-faint uppercase block mb-1">Email Address</label>
-                          <input id="dossier-edit-email" type="email" className="w-full p-2 bg-field-subtle border border-field-outline rounded-lg text-sm font-bold text-content-title outline-none" value={editForm.ownerEmail || ''} onChange={e => handleEditChange('ownerEmail', e.target.value)} />
+                          <input id="dossier-edit-email" {...profileFieldError('email')} type="email" className="w-full p-2 bg-field-subtle border border-field-outline rounded-lg text-sm font-bold text-content-title outline-none" value={editForm.ownerEmail || ''} onChange={e => handleEditChange('ownerEmail', e.target.value)} />
                         </div>
                         <div>
                           <label htmlFor="dossier-edit-address" className="text-[10px] font-bold text-content-faint uppercase block mb-1">Residence Address</label>
@@ -1107,8 +1236,7 @@ const visiblePatients =
 
                       <div className="bg-panel-subtle p-4 rounded-xl border border-hairline flex items-center justify-between mt-4">
                         <div>
-                          <span className="text-[10px] text-content-faint font-bold uppercase block">Ledger Balance (PHP)</span>
-                          <p className="text-sm font-black text-content-heading">PHP {editForm.balance.toFixed(2)}</p>
+                          <p className="text-sm font-black text-content-heading">{patientBalanceDisplay(currentDossierPatient).text}</p>
                           <p className="text-xs text-content-hint">Use Patient billing to record payments or correct the balance.</p>
                         </div>
                       </div>
@@ -1257,7 +1385,7 @@ const visiblePatients =
                                     </button>}
                                   </div>
                                 ) : (
-                                  <label className="flex flex-col items-center justify-center w-full h-48 border-2 border-dashed border-outline rounded-xl bg-panel hover:bg-panel-subtle cursor-pointer transition-colors group">
+                                  <label className="flex flex-col items-center justify-center w-full h-48 border-2 border-dashed border-outline rounded-xl bg-panel hover:bg-panel-subtle cursor-pointer transition-colors group focus-within:ring-2 focus-within:ring-brand-text">
                                     <div className="bg-panel-raised p-3 rounded-full mb-2 group-hover:bg-brand-wash transition-colors">
                                       <FileSpreadsheet className="w-6 h-6 text-content-faint group-hover:text-brand-mark" />
                                     </div>
@@ -1265,7 +1393,7 @@ const visiblePatients =
                                     <span className="text-[10px] text-content-faint mt-1 text-center px-4">Snap a photo of the CBC or Chemistry printout</span>
                                     <input 
                                       type="file" 
-                                      className="hidden" 
+                                      className="sr-only"
                                       accept="image/*" 
                                       disabled={isSavingPatient || pendingImages > 0}
                                       onChange={async (e) => {
@@ -1284,7 +1412,7 @@ const visiblePatients =
                               {/* Right: Metrics Key Values */}
                               <div className="min-w-0 flex flex-col md:col-span-2">
                                 <div className="flex items-center justify-between mb-2">
-                                  <label className="text-[10px] font-bold text-content-faint uppercase">{demoLabExtraction ? 'Analyte Data (Manual or Demo)' : 'Analyte Data (Manual)'}</label>
+                                  <p className="text-[10px] font-bold text-content-faint uppercase">{demoLabExtraction ? 'Analyte Data (Manual or Demo)' : 'Analyte Data (Manual)'}</p>
                                   <button 
                                     type="button"
                                     onClick={() => {
@@ -1307,12 +1435,13 @@ const visiblePatients =
                                       {demoLabExtraction ? 'Use the demo extraction for example data, or manually add metric rows.' : 'Manually add metric rows.'}
                                     </div>
                                   ) : (
-                                    Object.entries(result.metrics || {}).map(([key, val]) => (
+                                    Object.entries(result.metrics || {}).map(([key, val], metricIndex) => (
                                       <div key={key} className="flex items-center bg-panel-subtle border border-hairline rounded-lg overflow-hidden focus-within:ring-1 focus-within:ring-teal-500">
-                                        <span className="bg-panel-pressed/50 px-3 py-2 text-xs font-black text-content-secondary uppercase border-r border-outline-soft min-w-[70px] text-center">
+                                        <label htmlFor={`dossier-lab-${index}-metric-${metricIndex}`} className="bg-panel-pressed/50 px-3 py-2 text-xs font-black text-content-secondary uppercase border-r border-outline-soft min-w-[70px] text-center">
                                           {key}
-                                        </span>
+                                        </label>
                                         <input 
+                                          id={`dossier-lab-${index}-metric-${metricIndex}`}
                                           type="text"
                                           className="w-full p-2 text-sm font-bold text-content-heading outline-none bg-transparent"
                                           value={val as string}
@@ -1376,15 +1505,17 @@ const visiblePatients =
                   {aiEnabled && <div className="bg-gradient-to-br from-purple-950/5 via-indigo-950/5 to-panel-subtle rounded-2xl p-6 border border-feature-stroke/80 shadow-sm space-y-3 relative overflow-hidden">
                     <div className="absolute top-0 left-0 w-1.5 h-full bg-purple-600" />
                     <div className="flex items-center justify-between mb-1">
-                      <h4 className="text-xs font-bold text-feature-text-max uppercase tracking-wider flex items-center gap-1.5">
+                      <h4 id="dossier-ai-summary-label" className="text-xs font-bold text-feature-text-max uppercase tracking-wider flex items-center gap-1.5">
                         <Sparkles className="w-4 h-4 text-feature-icon" /> 2. AI Synthesis of Clinical Data
                       </h4>
                       <span className="text-[10px] font-black tracking-widest uppercase bg-feature-wash text-feature-text px-2 py-0.5 rounded border border-feature-stroke">Gemini Output Window</span>
                     </div>
-                    <p className="text-xs text-feature-text-deep/60 mb-2">
+                    <p id="dossier-ai-summary-hint" className="text-xs text-feature-text-deep/60 mb-2">
                       Paste a summary here.{demoLabExtraction && ' Demo extraction inserts example data only and does not analyze the image.'}
                     </p>
                     <textarea 
+                      aria-labelledby="dossier-ai-summary-label"
+                      aria-describedby="dossier-ai-summary-hint"
                       className="w-full p-4 bg-field-panel/90 border border-feature-stroke rounded-xl text-sm text-content-heading font-medium focus:ring-2 focus:ring-purple-500 outline-none resize-y min-h-[120px] shadow-sm"
                       placeholder="Waiting for AI synthesis of the blood work... (e.g. 'Elevated WBC suggests acute localized infection...')"
                       value={editForm.aiLabSummary || ""}
@@ -1464,8 +1595,7 @@ const visiblePatients =
 
                       <div className="bg-panel-subtle p-4 rounded-xl border border-hairline flex items-center justify-between mt-auto">
                         <div>
-                          <span className="text-[10px] text-content-faint font-bold uppercase block">Ledger Balance Summary</span>
-                          <p className="text-lg font-black text-content-heading">PHP {selectedPatient.balance.toFixed(2)}</p>
+                          <p className="text-lg font-black text-content-heading">{patientBalanceDisplay(currentDossierPatient).text}</p>
                         </div>
                       </div>
                     </div>
@@ -1507,53 +1637,23 @@ const visiblePatients =
             </div>
 
             {dossierView === 'Profile' && <div className="shrink-0 border-t border-outline-soft bg-panel p-3 sm:p-4">
+              {profileError && isEditing && <p id="dossier-profile-save-error" role="alert" className="mb-2 text-sm text-danger-text-deep">{profileError.message}</p>}
               {isEditing ? (
   <div className="flex w-full flex-wrap items-stretch gap-2">
-    {showDeleteConfirm ? (
-      <div className="flex flex-1 gap-3 bg-danger-wash border border-danger-stroke p-2 rounded-xl animate-in fade-in zoom-in-95 duration-200">
-        <button
-          type="button"
-          disabled={!canEdit || isSavingPatient}
-          onClick={async () => {
-            if (!selectedPatient || !canEdit) return;
-            setIsSavingPatient(true);
-            let removed = false;
-             try { removed = await onDeletePatient(selectedPatient.id, selectedPatient); }
-            finally { setIsSavingPatient(false); }
-            if (!removed) return;
-            closeDossier();
-            setShowDeleteConfirm(false);
-
-            if (typeof triggerToast === 'function') {
-              triggerToast("Patient record permanently deleted.");
-            }
-          }}
-          className="flex-1 bg-red-600 hover:bg-red-700 text-white font-bold px-4 py-3 rounded-xl text-xs transition-all shadow-md flex items-center justify-center gap-2"
-        >
-          <Trash2 className="w-4 h-4" />
-          Confirm Delete
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setShowDeleteConfirm(false)}
-          className="bg-panel hover:bg-panel-raised text-content-copy border border-outline-soft font-bold px-4 py-3 rounded-xl text-xs transition-all"
-        >
-          Cancel
-        </button>
-      </div>
-    ) : (
       <button
         type="button"
         disabled={!canEdit || isSavingPatient || pendingImages > 0}
-        onClick={() => setShowDeleteConfirm(true)}
+        onClick={event => {
+          deleteOrigin.current = event.currentTarget;
+          setDeleteError('');
+          setShowDeleteConfirm(true);
+        }}
         aria-label="Permanently delete this patient record"
         className="bg-danger-wash hover:bg-danger-tint text-danger-icon border border-danger-stroke font-bold px-4 py-3 rounded-xl text-sm transition-all shadow-sm flex items-center justify-center gap-2"
         title="Permanently delete this patient record"
       >
         <Trash2 className="w-4 h-4" />
       </button>
-    )}
 
     <button
       type="button"
@@ -1561,6 +1661,7 @@ const visiblePatients =
       onClick={() => {
         setIsEditing(false);
         setEditForm(null);
+        setProfileError(null);
         setShowDeleteConfirm(false);
       }}
       className="vc-btn flex-1"
@@ -1573,10 +1674,11 @@ const visiblePatients =
       disabled={!canEdit || isSavingPatient || pendingImages > 0}
       onClick={async () => {
         if (!editForm) return;
+        setProfileError(null);
         setIsSavingPatient(true);
         let saved: boolean;
         try {
-          saved = await onUpdatePatient(editForm);
+          saved = await onUpdatePatient(editForm, (message, field) => setProfileError({ message, field }));
         } finally {
           setIsSavingPatient(false);
         }
@@ -1597,6 +1699,7 @@ const visiblePatients =
                     onClick={() => {
                       setEditForm(JSON.parse(JSON.stringify(selectedPatient)));
                       setSelectedPatient(selectedPatient);
+                      setProfileError(null);
                       setIsEditing(true);
                     }}
                     className="vc-btn vc-btn-primary"
@@ -1606,6 +1709,33 @@ const visiblePatients =
               )}
             </div>}
           </div>
+            {showDeleteConfirm && (
+              <dialog ref={initDeleteDialog} aria-labelledby="delete-patient-title"
+                onCancel={event => { event.preventDefault(); cancelPatientDelete(); }}
+                className="fixed inset-0 m-auto max-h-[calc(100dvh-1rem)] w-[calc(100%-1rem)] max-w-md overflow-y-auto rounded-xl border border-danger-stroke bg-panel p-5 text-content-title backdrop:bg-slate-900/55">
+                <h2 id="delete-patient-title" className="text-lg font-bold">Permanently delete this patient record?</h2>
+                <p className="mt-2 break-words font-semibold">{selectedPatient.name} · {selectedPatient.id}</p>
+                <p className="mt-2 text-sm">This removes the patient record and cannot be undone.</p>
+                {deleteError && <p role="alert" className="mt-2 text-sm text-danger-text-deep">{deleteError}</p>}
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <button type="button" disabled={isSavingPatient} onClick={cancelPatientDelete} className="vc-btn">Cancel</button>
+                  <button type="button" disabled={!canEdit || isSavingPatient} className="vc-btn vc-btn-danger"
+                    onClick={async () => {
+                      if (!canEdit || isSavingPatient) return;
+                      setDeleteError('');
+                      setIsSavingPatient(true);
+                      let removed = false;
+                      try { removed = await onDeletePatient(selectedPatient.id, selectedPatient, setDeleteError); }
+                      finally { setIsSavingPatient(false); }
+                      if (removed) {
+                        closeDossier();
+                        setShowDeleteConfirm(false);
+                        triggerToast('Patient record permanently deleted.');
+                      }
+                    }}>Confirm Delete</button>
+                </div>
+              </dialog>
+            )}
         </dialog>
       )}
     </div>

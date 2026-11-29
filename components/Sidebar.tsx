@@ -18,6 +18,7 @@ export const Sidebar = ({
   setActiveTab,
   isOpen,
   setIsOpen,
+  onCloseNavigation,
   currentUser,
   currentClinicName,
   currentClinicRole,
@@ -30,6 +31,7 @@ export const Sidebar = ({
   setActiveTab: (tab: string) => void;
   isOpen: boolean;
   setIsOpen: (open: boolean) => void;
+  onCloseNavigation?: () => void;
   currentUser: string | null;
   currentClinicName: string;
   currentClinicRole: ClinicRole | null;
@@ -92,9 +94,10 @@ export const Sidebar = ({
 
   return (
     <aside
+      id="workspace-navigation"
       aria-label="Main navigation"
       className={`fixed inset-y-0 left-0 z-50 flex w-[246px] shrink-0 flex-col overflow-hidden bg-nav px-3 py-4 text-slate-200 transition-transform duration-200 md:relative md:translate-x-0 ${
-        isOpen ? 'translate-x-0' : '-translate-x-full'
+        isOpen ? 'translate-x-0' : 'invisible -translate-x-full md:visible'
       }`}
     >
       <div className="flex items-center gap-2 px-2 pb-5 text-[21px] font-extrabold tracking-[-0.9px] text-white">
@@ -105,6 +108,8 @@ export const Sidebar = ({
           ✚
         </span>
         <span>VetCloud<span className="text-[#91dfc8]">Pro</span></span>
+        <button type="button" aria-label="Close navigation" className="ml-auto grid h-8 w-8 place-items-center rounded-lg hover:bg-white/10 md:hidden"
+          onClick={onCloseNavigation ?? (() => setIsOpen(false))}>×</button>
       </div>
 
       {currentClinicName && (

@@ -82,7 +82,8 @@ test('static-export demo appointment workflow works without Firebase/R2, includi
     const colorSchemes = ['light', 'dark'];
     await visitsHeading.waitFor();
     const header = page.getByRole('banner');
-    const search = header.getByRole('searchbox', { name: 'Search records' });
+    const search = header.getByRole('searchbox', { name: 'Filter loaded appointments' });
+    const inventoryFilter = header.getByRole('searchbox', { name: 'Filter loaded items' });
     const recordVisit = header.getByRole('button', { name: 'Record visit', exact: true });
     const toggleNavigation = header.getByRole('button', { name: 'Toggle navigation' });
     const clinicSetup = page.getByRole('button', { name: 'Clinic setup', exact: true });
@@ -100,7 +101,7 @@ test('static-export demo appointment workflow works without Firebase/R2, includi
     assert.equal(await page.getByRole('button', { name: 'Team & invitations', exact: true }).count(), 0);
     assert.equal(await page.getByRole('button', { name: 'Clinical audit', exact: true }).count(), 0);
     assert.equal(await page.getByRole('button', { name: 'Laboratory & AI', exact: true }).count(), 0);
-    assert.ok(Math.abs(await centerY(search) - await centerY(recordVisit)) <= 1, 'desktop header controls should share a center line');
+    assert.equal(await header.getByRole('searchbox').count(), 0, 'Overview does not filter loaded records');
     await page.getByText('Recent legacy consultations', { exact: true }).click();
     const legacyVisit = page.getByRole('listitem').filter({ hasText: 'SOAP-00010' });
     await legacyVisit.getByText('Draft', { exact: true }).waitFor();
@@ -111,11 +112,12 @@ test('static-export demo appointment workflow works without Firebase/R2, includi
     for (const colorScheme of colorSchemes) {
       await page.emulateMedia({ colorScheme });
       await page.waitForFunction(theme => document.documentElement.dataset.theme === theme, colorScheme);
-      await assertReadableText(search, '::placeholder');
       await assertReadableText(visitsHeading);
       await assertReadableText(page.getByRole('button', { name: 'Refresh appointments', exact: true }));
     }
     await openAppointments();
+    assert.ok(Math.abs(await centerY(search) - await centerY(recordVisit)) <= 1, 'desktop header controls should share a center line');
+    await assertReadableText(header.getByText('Filter loaded appointments', { exact: true }));
     await page.getByRole('heading', { name: 'Appointments & reminders', exact: true }).waitFor();
     assert.match(await page.locator('main').innerText(), /Asia\/Manila/);
     const statusFilter = page.getByRole('combobox', { name: 'Status', exact: true });
@@ -177,7 +179,7 @@ test('static-export demo appointment workflow works without Firebase/R2, includi
     await page.getByRole('button', { name: 'Close dossier', exact: true }).click();
     const inventory = navigation.getByRole('button', { name: 'Inventory', exact: true });
     await inventory.click();
-    assert.equal(await search.inputValue(), '', 'opening a linked patient must not filter the inventory catalog');
+    assert.equal(await inventoryFilter.inputValue(), '', 'opening a linked patient must not filter the inventory catalog');
     assert.match(await page.getByText(/^\d+ Items Listed$/).innerText(), /^[1-9]\d* Items Listed$/);
     await openAppointments();
     await refineSchedule.click();
@@ -196,7 +198,7 @@ test('static-export demo appointment workflow works without Firebase/R2, includi
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
     await page.getByRole('button', { name: 'Close dossier', exact: true }).click();
     await inventory.click();
-    assert.equal(await search.inputValue(), '', 'opening linked treatment must not filter the inventory catalog');
+    assert.equal(await inventoryFilter.inputValue(), '', 'opening linked treatment must not filter the inventory catalog');
     assert.match(await page.getByText(/^\d+ Items Listed$/).innerText(), /^[1-9]\d* Items Listed$/);
     await openAppointments();
     await refineSchedule.click();

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { Appointment, AppointmentDraft, AppointmentStatus, AppointmentType, PatientRecord } from '@/types';
 import type { AppointmentWindow } from '@/lib/appointment-values';
 import {
@@ -21,9 +21,14 @@ function editForm(row: Appointment, dueLocal = toLocalDateTime(row.dueAt)): Form
     occurredLocal: row.occurredAt ? toLocalDateTime(row.occurredAt) : '', snapshot: row };
 }
 
+function newBooking(): Form {
+  return { id: crypto.randomUUID(), revision: null, patientId: '', type: 'Checkup', status: 'scheduled',
+    dueLocal: `${localDate(new Date())}T09:00`, duration: '30', notes: '', occurredLocal: '' };
+}
+
 export function AppointmentsView({
   rows, patients, canEdit, isDemo, online, busy, loaded, error, hasMore, fromCache, window: dateWindow, refreshedAt,
-  onWindow, onLoad, onSave, onOpenPatient, onRecordTreatment, clinicId, searchQuery, assistantEnabled, assistantReview,
+  onWindow, onLoad, onSave, onOpenPatient, onRecordTreatment, clinicId, searchQuery, assistantEnabled, assistantReview, startBooking,
 }: {
   rows: Appointment[]; patients: PatientRecord[]; canEdit: boolean; isDemo: boolean; online: boolean;
   busy: boolean; loaded: boolean; error: string; hasMore: boolean; fromCache: boolean; refreshedAt: string;
@@ -35,13 +40,52 @@ export function AppointmentsView({
   onRecordTreatment?: (row: Appointment, stillOpen: () => boolean) => Promise<void>;
   assistantEnabled?: boolean;
   assistantReview?: AssistantReschedule;
+  startBooking?: boolean;
 }) {
   const [rangeDraft, setRange] = useState<AppointmentWindow | null>(null);
   const range = rangeDraft ?? dateWindow;
   const [status, setStatus] = useState('scheduled');
   const [type, setType] = useState('all');
-  const [form, setForm] = useState<Form | null>(null);
+  const editable = canEdit && (isDemo || online);
+  const [form, setForm] = useState<Form | null>(() => startBooking && editable ? newBooking() : null);
+  const formHeading = useRef<HTMLHeadingElement>(null);
+  const patientField = useRef<HTMLSelectElement>(null);
+  const dateField = useRef<HTMLInputElement>(null);
+  const scheduleHeading = useRef<HTMLHeadingElement>(null);
+  const editButtonPrefix = useId();
+  const savedAppointmentId = useRef<string | null>(null);
+  const formOrigin = useRef<{ button: HTMLButtonElement; pane: HTMLElement | null; scroll: number } | null>(null);
+  const formId = form?.id;
+  const newAppointment = form?.revision === null;
+  const assistantDraft = form?.assistant;
+  useLayoutEffect(() => {
+    if (!formId || assistantDraft) return;
+    const field = newAppointment ? patientField.current : dateField.current;
+    field?.focus({ preventScroll: true });
+    formHeading.current?.scrollIntoView?.({ block: 'start' });
+  }, [formId, assistantDraft, newAppointment]);
+  useLayoutEffect(() => {
+    const heading = formHeading.current;
+    if (!assistantDraft || !heading) return;
+    const openDialog = heading.ownerDocument.activeElement?.closest('dialog[open]');
+    if (!openDialog) {
+      heading.focus();
+      return;
+    }
+    const focusEditor = () => heading.focus();
+    openDialog.addEventListener('close', focusEditor, { once: true });
+    return () => openDialog.removeEventListener('close', focusEditor);
+  }, [assistantDraft]);
   const [saving, setSaving] = useState(false);
+  useLayoutEffect(() => {
+    if (saving || savedAppointmentId.current === null) return;
+    const id = savedAppointmentId.current;
+    savedAppointmentId.current = null;
+    if (formId) return;
+    const heading = scheduleHeading.current;
+    const edit = heading?.ownerDocument.getElementById(`${editButtonPrefix}-${id}`) as HTMLButtonElement | null | undefined;
+    (edit && !edit.disabled ? edit : heading)?.focus();
+  }, [editButtonPrefix, formId, saving]);
   const [message, setMessage] = useState('');
   const [formError, setFormError] = useState('');
   const [opening, setOpening] = useState('');
@@ -51,7 +95,6 @@ export function AppointmentsView({
   const lock = useRef(false);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const editable = canEdit && (isDemo || online);
   const canUseAssistant = assistantEnabled && editable;
   const scheduleReady = loaded && !busy && !error && !fromCache;
   const pendingReview = canUseAssistant && assistantReview !== handledReview ? assistantReview : undefined;
@@ -84,12 +127,25 @@ export function AppointmentsView({
     setMessage('The assistant draft expired because the appointment or workspace changed. Nothing was saved.');
   }
 
-  function start(row?: Appointment) {
+  function start(button: HTMLButtonElement, row?: Appointment) {
     if (form && !window.confirm('Discard the current appointment form and open another?')) return;
+    const pane = button.closest('main');
+    formOrigin.current = { button, pane, scroll: pane?.scrollTop ?? 0 };
     setMessage(''); setFormError('');
-    setForm(row ? editForm(row)
-      : { id: crypto.randomUUID(), revision: null, patientId: '', type: 'Checkup', status: 'scheduled',
-        dueLocal: `${localDate(new Date())}T09:00`, duration: '30', notes: '', occurredLocal: '' });
+    setForm(row ? editForm(row) : newBooking());
+  }
+  function discardForm() {
+    setForm(null);
+    const origin = form?.assistant ? null : formOrigin.current;
+    formOrigin.current = null;
+    requestAnimationFrame(() => {
+      if (origin?.button.isConnected && !origin.button.disabled) {
+        if (origin.pane) origin.pane.scrollTop = origin.scroll;
+        origin.button.focus({ preventScroll: true });
+      } else {
+        scheduleHeading.current?.focus();
+      }
+    });
   }
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -111,7 +167,14 @@ export function AppointmentsView({
       if (invalid) throw new Error(invalid);
     } catch (error) { setFormError(error instanceof Error ? error.message : 'Check the appointment details.'); return; }
     const patientName = form.snapshot?.patientName ?? patients.find(patient => patient.id === form.patientId)?.name ?? form.patientId;
-    if (!window.confirm(`Save ${form.type} for ${patientName} on ${new Date(draft.dueAt).toLocaleString()} as ${form.status}?${draft.occurredAt ? ` Actual visit: ${new Date(draft.occurredAt).toLocaleString()}.` : ''} This does not record treatments, stock use or payments.`)) return;
+    const review = [
+      `Save ${form.type} for ${patientName} on ${new Date(draft.dueAt).toLocaleString()} as ${form.status}?`,
+      `Duration: ${draft.durationMinutes} minutes.`,
+      draft.occurredAt && `Actual visit: ${new Date(draft.occurredAt).toLocaleString()}.`,
+      draft.notes && `Scheduling notes: ${draft.notes}`,
+      'Booking only: this does not record treatment, use stock, post charges or send a reminder.',
+    ].filter(Boolean).join('\n\n');
+    if (!window.confirm(review)) return;
     lock.current = true; setSaving(true); setFormError('');
     try {
       const saved = form.assistant
@@ -119,6 +182,8 @@ export function AppointmentsView({
         : await onSave(form.id, form.revision, draft);
       if (!mounted.current) return;
       if (!saved) { setFormError('Workspace or schedule changed. The save may have completed; refresh before retrying.'); return; }
+      formOrigin.current = null;
+      savedAppointmentId.current = form.id;
       setForm(null); setMessage('Appointment saved. It appears only if it matches the selected date/status/type filters.');
     } catch (error) {
       if (mounted.current) setFormError(error instanceof Error ? error.message : 'Appointment was not confirmed saved. Refresh and retry.');
@@ -152,9 +217,9 @@ export function AppointmentsView({
   }
   return <section className="vc-stack text-ink">
     <div className="flex flex-wrap items-start justify-between gap-3">
-      <div><h2 className="text-2xl font-black text-ink">Appointments &amp; reminders</h2>
+      <div><h2 ref={scheduleHeading} tabIndex={-1} className="text-2xl font-black text-ink">Appointments &amp; reminders</h2>
         <p className="mt-1 text-sm text-muted">Schedule checkups, vaccines and follow-ups. Times use this device’s timezone: <strong>{timezone}</strong>.</p></div>
-      <button type="button" className="vc-btn vc-btn-primary ml-auto" disabled={!editable || saving} onClick={() => start()}>New appointment</button>
+      <button type="button" className="vc-btn vc-btn-primary ml-auto" disabled={!editable || saving} onClick={event => start(event.currentTarget)}>New appointment</button>
     </div>
     <p className="rounded-[12px] border border-warning-stroke bg-warning-wash p-3 text-sm text-ink">
       Scheduling only: marking complete never records vaccine administration, clinical treatment, inventory usage or payment automatically.
@@ -206,18 +271,19 @@ export function AppointmentsView({
         <button type="button" className={buttonClass} onClick={() => setHandledReview(pendingReview)}>Dismiss assistant draft</button>
       </div>
     </div>}
-    {form && <form onSubmit={event => void submit(event)} aria-label="Appointment details" className="space-y-4 rounded-[14px] border border-brand-outline bg-panel p-5">
-      <h3 className="font-bold text-content-emphasis">{form.revision === null ? 'New appointment' : 'Edit appointment'}</h3>
+    {form && <form data-workspace-entry onSubmit={event => void submit(event)} aria-label="Appointment details" className="space-y-4 rounded-[14px] border border-brand-outline bg-panel p-5">
+      <h3 ref={formHeading} tabIndex={assistantDraft ? -1 : undefined} data-workspace-entry={assistantDraft ? '' : undefined}
+        className="font-bold text-content-emphasis">{form.revision === null ? 'New appointment' : 'Edit appointment'}</h3>
       {form.assistant && <p className="vc-note">Assistant draft: {assistantManilaTime(form.assistant.proposal.originalDueAt)} → {assistantManilaTime(form.assistant.proposal.proposedDueAt)}. Nothing saved yet. The date and time field below uses this device’s timezone.</p>}
-      <p className="text-xs text-content-emphasis">Choose a loaded patient. If missing, load their active/history page in Admission &amp; Medical first. Patient identity is fixed after creation.</p>
+      <p className="text-xs text-content-emphasis">Choose a loaded patient. If missing, load their record in Patients first. Patient identity is fixed after creation. Times use {timezone} on this device.</p>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <label className="text-sm">Patient<select className={fieldClass} required disabled={saving || !editable || form.revision !== null} value={form.patientId} onChange={event => draftChanged({ patientId: event.target.value })}>
+        <label className="text-sm">Patient<select ref={patientField} aria-label="Patient" className={fieldClass} required disabled={saving || !editable || form.revision !== null} value={form.patientId} onChange={event => draftChanged({ patientId: event.target.value })}>
           <option value="">Select patient</option>
           {form.snapshot && !patients.some(patient => patient.id === form.patientId) && <option value={form.patientId}>{form.snapshot.patientName} · {form.patientId}</option>}
           {patients.map(patient => <option key={patient.id} value={patient.id}>{patient.name} · {patient.ownerName} · {patient.id}</option>)}
         </select></label>
         <label className="text-sm">Type<select className={fieldClass} value={form.type} disabled={saving || !editable} onChange={event => draftChanged({ type: event.target.value as AppointmentType })}>{APPOINTMENT_TYPES.map(value => <option key={value}>{value}</option>)}</select></label>
-        <label className="text-sm">Scheduled date &amp; time<input className={fieldClass} type="datetime-local" required value={form.dueLocal} disabled={saving || !editable} onChange={event => draftChanged({ dueLocal: event.target.value })} /></label>
+        <label className="text-sm">Scheduled date &amp; time<input ref={dateField} className={fieldClass} type="datetime-local" required value={form.dueLocal} disabled={saving || !editable} onChange={event => draftChanged({ dueLocal: event.target.value })} /></label>
         <label className="text-sm">Duration (minutes)<input className={fieldClass} type="number" required min="5" max="480" step="1" value={form.duration} disabled={saving || !editable} onChange={event => draftChanged({ duration: event.target.value })} /></label>
         <label className="text-sm">Appointment status<select className={fieldClass} value={form.status} disabled={saving || !editable} onChange={event => draftChanged({ status: event.target.value as AppointmentStatus, occurredLocal: '' })}>{APPOINTMENT_STATUSES.map(value => <option key={value}>{value}</option>)}</select></label>
         {form.status === 'completed' && <label className="text-sm">Actual visit date &amp; time<input className={fieldClass} type="datetime-local" required value={form.occurredLocal} disabled={saving || !editable} onChange={event => draftChanged({ occurredLocal: event.target.value })} /></label>}
@@ -225,14 +291,16 @@ export function AppointmentsView({
       <p className="text-xs text-content-emphasis">Entering work later? Set the actual visit time above. The server separately records when this entry was saved.</p>
       <label className="block text-sm">Scheduling notes<textarea className={fieldClass} maxLength={2000} value={form.notes} disabled={saving || !editable} onChange={event => draftChanged({ notes: event.target.value })} /></label>
       {formError && <p role="alert" className="rounded-lg border border-danger-stroke-strong bg-danger-wash p-3 text-content-emphasis">{formError}</p>}
+      <p className="text-sm text-muted">Booking only. Saving does not record treatment, use stock, post charges or send a reminder.</p>
       <div className="flex flex-wrap gap-2"><button className="vc-btn vc-btn-primary" disabled={saving || !editable}>{saving ? 'Saving…' : 'Review & save appointment'}</button>
-        <button type="button" className={buttonClass} disabled={saving} onClick={() => setForm(null)}>Discard form</button></div>
+        <button type="button" className={buttonClass} disabled={saving} onClick={discardForm}>Discard form</button></div>
     </form>}
     <div className="space-y-3">
       {visible.map(row => <article key={row.id} className="space-y-3 rounded-[13px] border border-line bg-panel p-4">
         <div className="flex flex-wrap justify-between gap-2">
           <div><h3 className="font-bold text-content-emphasis">{row.patientName} · {row.type}</h3><p className="text-sm text-content-emphasis">{new Date(row.dueAt).toLocaleString()} · {row.durationMinutes} min · {row.status}</p></div>
-          <button type="button" className={buttonClass} disabled={!editable || saving} onClick={() => start(row)}>Edit appointment for {row.patientName}</button>
+          <button id={`${editButtonPrefix}-${row.id}`} type="button" className={buttonClass} disabled={!editable || saving}
+            onClick={event => start(event.currentTarget, row)}>Edit appointment for {row.patientName}</button>
         </div>
         <p className="text-sm text-content-emphasis">Owner: {row.ownerName} · {row.ownerContact || 'No contact on file'}</p>
         {row.occurredAt && <p className="text-sm text-content-emphasis">Actual visit: {new Date(row.occurredAt).toLocaleString()}</p>}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { InventoryItem } from '@/types';
 import { manilaStockDay, stockAlertFor, type StockAlert } from '@/lib/stock-alert-values';
 import { useClinicScan, type ClinicScanPage } from '@/lib/useClinicScan';
@@ -12,14 +12,21 @@ const reasonLabels: Record<StockAlert['reasons'][number], string> = {
   'expiring-soon': 'Expiring soon',
 };
 
-export function StockAlerts({ online, isCurrent, load }: {
+export function StockAlerts({ online, isCurrent, load, openOnEntry = false }: {
   online: boolean;
   isCurrent: () => boolean;
   load: (after: string | null) => Promise<ClinicScanPage<InventoryItem, string>>;
+  openOnEntry?: boolean;
 }) {
+  const [expanded, setExpanded] = useState(openOnEntry);
+  const checkAction = useRef<HTMLButtonElement>(null);
+  const toggleAction = useRef<HTMLButtonElement>(null);
   const [day, setDay] = useState<string | null>(null);
   const canRead = () => online && isCurrent();
   const { state, start, next } = useClinicScan({ load, select: stockAlertFor, identify: item => item.itemCode, isCurrent: canRead });
+  useLayoutEffect(() => {
+    if (openOnEntry) (checkAction.current ?? toggleAction.current)?.focus();
+  }, [openOnEntry]);
 
   function refresh() {
     if (!canRead()) return;
@@ -29,8 +36,11 @@ export function StockAlerts({ online, isCurrent, load }: {
   }
 
   return (
-    <section aria-label="Stock alerts" className="space-y-3 rounded-[14px] border border-line bg-panel p-4">
-      <h3 className="font-bold text-ink">Stock alerts</h3>
+    <section aria-label="Stock alerts" data-workspace-entry
+      className={expanded ? 'space-y-3 rounded-[14px] border border-line bg-panel px-3 py-2' : undefined}>
+      <button ref={toggleAction} type="button" className="vc-btn vc-btn-sm" aria-expanded={expanded}
+        aria-controls="stock-alert-controls" onClick={() => setExpanded(value => !value)}>Stock alerts</button>
+      <div id="stock-alert-controls" hidden={!expanded} className="space-y-3 pb-2">
       <p className="text-sm text-muted">
         Check the clinic catalog for items to reorder or expiring within 30 days. Stock without a recorded expiry date cannot be checked for expiry.
       </p>
@@ -57,12 +67,13 @@ export function StockAlerts({ online, isCurrent, load }: {
           </li>)}
         </ul>}
         <div className="flex flex-wrap gap-2">
-          {state.phase === 'idle' && <button type="button" className="vc-btn vc-btn-primary" onClick={refresh}>Check stock alerts</button>}
+          {state.phase === 'idle' && <button ref={checkAction} type="button" className="vc-btn vc-btn-primary" onClick={refresh}>Check stock alerts</button>}
           {state.phase === 'partial' && <button type="button" className="vc-btn vc-btn-primary" onClick={next}>Continue scan</button>}
           {state.phase === 'error' && <button type="button" className="vc-btn vc-btn-primary" onClick={next}>Retry scan</button>}
           {state.phase !== 'idle' && state.phase !== 'loading' && <button type="button" className="vc-btn" onClick={refresh}>Refresh alerts</button>}
         </div>
       </>}
+      </div>
     </section>
   );
 }

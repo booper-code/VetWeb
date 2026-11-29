@@ -2,6 +2,13 @@
 
 import { useEffect, useRef, useState } from 'react';
 
+export function OfflineBannerMessage() {
+  return <>
+    <h2 className="font-bold">No internet connection</h2>
+    <p>Clinic data is read-only until the connection returns. Cached clinic data may be stale. Clinic changes require a connection. The fictional demo can run offline.</p>
+  </>;
+}
+
 /** Shell registration only: no record caching or automatic update activation. */
 export default function OfflineStatus({ staticShell }: { staticShell: boolean }) {
   const [offline, setOffline] = useState(false);
@@ -44,8 +51,7 @@ export default function OfflineStatus({ staticShell }: { staticShell: boolean })
     };
   }, [staticShell]);
 
-  // Publish the live banner height so full-screen overlays (e.g. the inventory
-  // drawer) can reserve that space instead of covering the connection notice.
+  // Publish the live banner height for shell overlays outside native dialogs.
   useEffect(() => {
     const banner = bannerRef.current;
     if (!offline || !banner) return;
@@ -69,12 +75,7 @@ export default function OfflineStatus({ staticShell }: { staticShell: boolean })
           ? 'vc-offline-banner sticky top-0 z-50 border-b border-warning-stroke bg-warning-wash px-4 py-2 text-center text-sm text-warning-text-max'
           : 'sr-only'}
       >
-        {offline && (
-          <>
-            <h2 className="font-bold">No internet connection</h2>
-            <p>Clinic data is read-only until the connection returns. Cached clinic data may be stale. Clinic changes require a connection. The fictional demo can run offline.</p>
-          </>
-        )}
+        {offline && <OfflineBannerMessage />}
       </div>
       {notice && (
         <div role="status" className="border-b border-warning-stroke bg-warning-wash px-4 py-2 text-center text-sm text-warning-text-max">

@@ -593,7 +593,9 @@ try {
   assert.equal((await getDoc(doc(db, 'clinics', clinicId, 'members', editor.uid))).data().role, 'member');
   const pending = await invite(clinicId, 'Renamed Clinic', emails.outsider, 'member');
   await signInWithEmailAndPassword(auth, emails.editor, password);
-  assert.equal((await listUserClinics(editor.uid))[0].role, 'member');
+  const memberships = await listUserClinics(editor.uid);
+  assert.equal(memberships.serverConfirmed, true);
+  assert.equal(memberships.clinics[0].role, 'member');
   await denied('member cannot revoke a pending invite', () => updateDoc(pending, { status: 'revoked', revokedAt: serverTimestamp() }));
   await updateDoc(clinicRef, { name: 'Member Renamed Clinic' });
 

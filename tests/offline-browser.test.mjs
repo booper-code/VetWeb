@@ -838,7 +838,7 @@ test('clinic work is audited, scoped, and fresh across open Owner and Member vie
     await remote.page.getByRole('navigation').getByRole('button', { name: 'Inventory', exact: true }).click();
     await remote.page.getByRole('row').filter({ hasText: 'MED-ENR50' }).waitFor();
     const renamed = 'Full groom - remote update';
-    await remote.page.getByRole('row').filter({ hasText: 'Full groom (bath, haircut, nails)' }).click();
+    await remote.page.getByRole('button', { name: 'Full groom (bath, haircut, nails)', exact: true }).click();
     const details = remote.page.getByRole('dialog', { name: 'Inventory item details' });
     await details.getByRole('button', { name: 'Edit Item Details' }).click();
     await details.locator('input[type="text"]').first().fill(renamed);
@@ -849,7 +849,7 @@ test('clinic work is audited, scoped, and fresh across open Owner and Member vie
     assert.equal(await viewer.page.getByRole('row').filter({ hasText: 'Full groom (bath, haircut, nails)' }).count(), 0);
     assert.equal(await other.page.getByRole('row').filter({ hasText: renamed }).count(), 0);
 
-    await remote.page.getByRole('row').filter({ hasText: 'MED-ENR50' }).click();
+    await remote.page.getByRole('row').filter({ hasText: 'MED-ENR50' }).getByRole('button').click();
     await details.getByRole('button', { name: 'Edit Item Details' }).click();
     await details.getByRole('button', { name: 'Delete Catalog Item' }).click();
     await details.getByRole('button', { name: 'Yes, Confirm Delete' }).click();
@@ -1097,6 +1097,13 @@ test('clinic work is audited, scoped, and fresh across open Owner and Member vie
     assert.equal(await other.page.getByText(/saved to cloud database/i).count(), 0);
     const offlineRows = await fetch(`http://${host}/v1/${otherClinic}/inventory?pageSize=100`, { headers: admin });
     assert.deepEqual((await offlineRows.json()).documents ?? [], []);
+    const everyday = other.page.getByRole('navigation', { name: 'Everyday work' });
+    await everyday.getByRole('button', { name: 'Patients', exact: true }).click();
+    assert.equal(await other.page.getByRole('button', { name: 'Record visit', exact: true }).isDisabled(), true);
+    assert.equal(await other.page.getByRole('button', { name: 'Add patient', exact: true }).isDisabled(), true);
+    await other.page.getByRole('searchbox', { name: 'Filter loaded records' }).waitFor();
+    await other.page.getByText(/Offline: use Filter loaded records/).waitFor();
+    assert.equal(await other.page.getByRole('form', { name: 'Search clinic patients' }).count(), 0);
     await other.context.setOffline(false);
     await offlineBanner(other.page).waitFor({ state: 'detached' });
     const reconnectedRows = await fetch(`http://${host}/v1/${otherClinic}/inventory?pageSize=100`, { headers: admin });

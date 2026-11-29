@@ -28,6 +28,23 @@ test('debt keeps legacy and unknown separate and displays large centavo totals e
   assert.equal(formatCloseMinor(9007199254740993n), 'PHP 90,071,992,547,409.93');
 });
 
+test('patient display and report totals agree for mixed balances and explicit missing legacy data', () => {
+  const { patientBalanceDisplay, patientBalanceRow, summarizeBalances } = values();
+  const patients = [
+    { id: 'verified', balance: 800, billing: { balanceMinor: 12345 } },
+    { id: 'paid', balance: 20, billing: { balanceMinor: 0 } },
+    { id: 'legacy', balance: 75.5 },
+    { id: 'unknown', balance: 0, legacyBillingBalance: null },
+  ];
+  assert.deepEqual(patients.map(patient => patientBalanceDisplay(patient).text), [
+    'Current ledger debt: PHP 123.45', 'Current ledger debt: PHP 0.00',
+    'Unverified legacy amount: PHP 75.50', 'Balance unknown',
+  ]);
+  assert.deepEqual({ ...summarizeBalances(patients.map(patientBalanceRow)) }, {
+    ledgerMinor: 12345n, unverifiedMinor: 7550n, unverifiedCount: 1, unknownCount: 1,
+  });
+});
+
 test('demo close uses the same business dates and explicit links without connecting to Firebase', async () => {
   const { createDemoEndOfDayLoader } = loadSource('../../lib/end-of-day.ts', {
     '@/lib/firebase': { initializeFirebase: () => { throw new Error('Unexpected network initialization'); } },

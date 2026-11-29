@@ -1,17 +1,30 @@
 import type { PatientRecord, InventoryItem } from '@/types';
 import { isExpiryDate, isStockedCategory } from '@/lib/stock-alert-values';
 
-export function patientValidationError(record: PatientRecord): string | null {
-  if (!record.name.trim() || record.name.length > 150) return 'Enter a patient name of up to 150 characters.';
-  if (!['Male', 'Female', 'Unknown'].includes(record.gender)) return 'Choose a valid gender.';
-  if (!['Waiting', 'In Treatment', 'Confined', 'Ready for Pickup', 'Discharged'].includes(record.status)) return 'Choose a valid clinical status.';
-  if (!Number.isFinite(record.weight) || record.weight < 0 || !Number.isFinite(record.balance) || record.balance < 0) {
-    return 'Weight and balance must be non-negative finite numbers.';
+export type PatientValidationField = 'name' | 'gender' | 'status' | 'weight' | 'phone' | 'email';
+
+export function patientValidationIssue(record: PatientRecord): { message: string; field?: PatientValidationField } | null {
+  if (!record.name.trim() || record.name.length > 150) return { field: 'name', message: 'Enter a patient name of up to 150 characters.' };
+  if (!['Male', 'Female', 'Unknown'].includes(record.gender)) return { field: 'gender', message: 'Choose a valid gender.' };
+  if (!['Waiting', 'In Treatment', 'Confined', 'Ready for Pickup', 'Discharged'].includes(record.status)) {
+    return { field: 'status', message: 'Choose a valid clinical status.' };
+  }
+  const badWeight = !Number.isFinite(record.weight) || record.weight < 0;
+  if (badWeight || !Number.isFinite(record.balance) || record.balance < 0) {
+    return { field: badWeight ? 'weight' : undefined, message: 'Weight and balance must be non-negative finite numbers.' };
   }
   const digits = record.ownerContact.replace(/\D/g, '');
-  if (record.ownerContact && (digits.length < 7 || digits.length > 15)) return 'Enter a valid owner contact number.';
-  if (record.ownerEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(record.ownerEmail)) return 'Enter a valid owner email address.';
+  if (record.ownerContact && (digits.length < 7 || digits.length > 15)) {
+    return { field: 'phone', message: 'Enter a valid owner contact number.' };
+  }
+  if (record.ownerEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(record.ownerEmail)) {
+    return { field: 'email', message: 'Enter a valid owner email address.' };
+  }
   return null;
+}
+
+export function patientValidationError(record: PatientRecord): string | null {
+  return patientValidationIssue(record)?.message ?? null;
 }
 
 export function inventoryValidationError(item: InventoryItem): string | null {

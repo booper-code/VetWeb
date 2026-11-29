@@ -1,5 +1,6 @@
 import type { BillingEntry } from '@/lib/billing';
 import { readLegacyBalance, type PaymentMethod } from '@/lib/billing-values';
+import type { PatientRecord } from '@/types';
 
 export type CloseOriginal = Extract<BillingEntry, { kind: 'payment' | 'unitemized-settlement' | 'charge' }>;
 export type CloseDayEntry = { entry: Exclude<CloseOriginal, { kind: 'charge' }>; reversed: boolean };
@@ -8,6 +9,31 @@ export type CloseBalance = { id: string; ledgerMinor: unknown; legacyBalance: un
 export type CloseVisit = { id: string; patientId: string; patientName: string; occurredAtMs: number; linkedTreatment: boolean };
 export type CloseRows = { entries: CloseDayEntry; corrections: CloseCorrection; balances: CloseBalance; visits: CloseVisit };
 export type CloseKind = keyof CloseRows;
+type PatientBalanceRecord = Pick<PatientRecord, 'id' | 'billing' | 'legacyBillingBalance' | 'balance'>;
+
+export function balanceCategory(ledgerMinor: unknown, legacyBalance: unknown) {
+  if (typeof ledgerMinor === 'number' && Number.isSafeInteger(ledgerMinor) && ledgerMinor >= 0) {
+    return { kind: 'verified', minor: ledgerMinor } as const;
+  }
+  const legacy = readLegacyBalance(legacyBalance);
+  return legacy.kind === 'valid'
+    ? { kind: 'unverified', minor: legacy.minor } as const
+    : { kind: 'unknown' } as const;
+}
+
+export function patientBalanceRow(patient: PatientBalanceRecord): CloseBalance {
+  return { id: patient.id, ledgerMinor: patient.billing?.balanceMinor,
+    legacyBalance: patient.legacyBillingBalance === undefined ? patient.balance : patient.legacyBillingBalance };
+}
+
+export function patientBalanceDisplay(patient: PatientBalanceRecord) {
+  const row = patientBalanceRow(patient);
+  const balance = balanceCategory(row.ledgerMinor, row.legacyBalance);
+  const label = balance.kind === 'verified' ? 'Current ledger debt'
+    : balance.kind === 'unverified' ? 'Unverified legacy amount' : 'Balance unknown';
+  const amount = balance.kind === 'unknown' ? null : formatCloseMinor(BigInt(balance.minor));
+  return { balance, label, amount, text: amount === null ? label : `${label}: ${amount}` };
+}
 
 const zero = BigInt(0);
 const centavosPerPeso = BigInt(100);
@@ -23,15 +49,12 @@ export function summarizeCollections(rows: readonly CloseDayEntry[]): Record<Pay
 export function summarizeBalances(rows: readonly CloseBalance[]) {
   const totals = { ledgerMinor: zero, unverifiedMinor: zero, unverifiedCount: 0, unknownCount: 0 };
   for (const { ledgerMinor, legacyBalance } of rows) {
-    if (typeof ledgerMinor === 'number' && Number.isSafeInteger(ledgerMinor) && ledgerMinor >= 0) {
-      totals.ledgerMinor += BigInt(ledgerMinor);
-    } else {
-      const legacy = readLegacyBalance(legacyBalance);
-      if (legacy.kind === 'valid') {
-        totals.unverifiedMinor += BigInt(legacy.minor);
-        totals.unverifiedCount++;
-      } else totals.unknownCount++;
-    }
+    const balance = balanceCategory(ledgerMinor, legacyBalance);
+    if (balance.kind === 'verified') totals.ledgerMinor += BigInt(balance.minor);
+    else if (balance.kind === 'unverified') {
+      totals.unverifiedMinor += BigInt(balance.minor);
+      totals.unverifiedCount++;
+    } else totals.unknownCount++;
   }
   return totals;
 }

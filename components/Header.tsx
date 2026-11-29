@@ -13,6 +13,8 @@ const roleLabel = (role: ClinicRole | null) => {
 
 export const Header = ({
   toggleSidebar,
+  sidebarOpen,
+  filterLabel,
   searchQuery,
   setSearchQuery,
   currentClinicRole,
@@ -21,10 +23,12 @@ export const Header = ({
   assistantAction
 }: {
   toggleSidebar: () => void;
+  sidebarOpen: boolean;
+  filterLabel?: string;
   searchQuery: string;
   setSearchQuery: React.Dispatch<React.SetStateAction<string>>;
   currentClinicRole: ClinicRole | null;
-  onRecordVisit: () => void;
+  onRecordVisit: (event: React.MouseEvent<HTMLButtonElement>) => void;
   canEdit: boolean;
   assistantAction?: React.ReactNode;
 }) => (
@@ -33,6 +37,9 @@ export const Header = ({
       <button
         type="button"
         aria-label="Toggle navigation"
+        id="workspace-navigation-toggle"
+        aria-controls="workspace-navigation"
+        aria-expanded={sidebarOpen}
         onClick={toggleSidebar}
         className="col-start-1 row-start-1 grid h-10 w-10 place-items-center rounded-[9px] border border-menu-line bg-menu-tint text-menu-text md:hidden"
       >
@@ -49,23 +56,23 @@ export const Header = ({
         {roleLabel(currentClinicRole)}
       </div>
 
-      <label
-        htmlFor="workspace-search"
-        className="col-span-2 col-start-1 row-start-2 block min-w-0 md:order-1 md:mr-auto md:max-w-[470px] md:flex-1"
-      >
-        <span className="sr-only">Search records</span>
+      {filterLabel && <div className="col-span-2 col-start-1 row-start-2 flex min-w-0 flex-wrap items-center gap-1 md:order-1 md:mr-auto md:max-w-[470px] md:flex-1">
+        <label htmlFor="workspace-search" className="w-full text-xs font-semibold text-ink md:w-auto">{filterLabel}</label>
         <input
           id="workspace-search"
           type="search"
           value={searchQuery}
           maxLength={100}
           onChange={event => setSearchQuery(event.target.value)}
-          placeholder="Search a patient, appointment or item…"
-          className="block h-10 w-full rounded-[9px] border border-search-line bg-search-field px-3 py-1.5 text-[13px] text-ink placeholder:text-muted"
+          className="block h-10 w-full min-w-0 flex-1 rounded-[9px] border border-search-line bg-search-field px-3 py-1.5 text-[13px] text-ink [&::-webkit-search-cancel-button]:hidden"
         />
-      </label>
+        {searchQuery && <button type="button" className="vc-btn vc-btn-sm" onClick={event => {
+          setSearchQuery('');
+          event.currentTarget.ownerDocument.getElementById('workspace-search')?.focus();
+        }}>Clear filter</button>}
+      </div>}
 
-      <div className={`col-start-3 row-start-2 flex items-center justify-end gap-2 md:order-2 ${assistantAction ? 'max-[359px]:col-span-3 max-[359px]:row-start-3' : ''}`}>
+      <div className={`col-start-3 row-start-2 flex items-center justify-end gap-2 self-end md:order-2 md:ml-auto md:self-center ${assistantAction ? 'max-[359px]:col-span-3 max-[359px]:row-start-3' : ''}`}>
         {assistantAction}
         <button
           type="button"

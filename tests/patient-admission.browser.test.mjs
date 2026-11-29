@@ -5,6 +5,7 @@ import { withStaticDemoBrowser } from './helpers/static-demo-browser.mjs';
 test('admission explains missing breed and weight until they are corrected', { timeout: 120000 }, async () => {
   await withStaticDemoBrowser(async ({ page, button, go }) => {
     await go('Patients');
+    await button(page, 'Add patient').click();
     await page.getByPlaceholder('e.g. Buster').fill('Fictional Admission Patient');
     await page.getByPlaceholder('Guardian Name *').fill('Fictional Guardian');
     await page.getByPlaceholder('Phone Number *').fill('09170000000');

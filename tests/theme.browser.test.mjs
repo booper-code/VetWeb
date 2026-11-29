@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { extname, resolve, sep } from 'node:path';
+import { extname, join, resolve, sep } from 'node:path';
 import { chromium } from 'playwright';
 import { buildThemeWorkspaceFixture } from './fixtures/theme-workspace.mjs';
 
@@ -53,7 +53,7 @@ test('the static export applies the saved or system theme before hydration', { t
         return;
       }
       if (url.pathname === '/theme-fixture.js') {
-        response.writeHead(200, { 'Content-Type': 'text/javascript' }).end(fixtureScript);
+        response.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' }).end(fixtureScript);
         return;
       }
       const path = resolve(root, `.${url.pathname === '/' ? '/index.html' : decodeURIComponent(url.pathname)}`);
@@ -156,7 +156,7 @@ test('the static export applies the saved or system theme before hydration', { t
         await page.setViewportSize({ width: 320, height: 720 });
         for (const [tab, heading] of [
           ['Appointments', 'Appointments & reminders'],
-          ['Patients', 'Admission & Patient Records'],
+          ['Patients', 'Patients'],
           ['Inventory', 'Inventory & Service Control'],
           ['Staff & Payroll', 'Staff & Payroll'],
           ['Clinic setup', 'Clinic Settings & Import Portal'],
@@ -178,7 +178,10 @@ test('the static export applies the saved or system theme before hydration', { t
             await assertDarkSurface(form.getByLabel('Scheduled date & time'));
             await form.getByRole('button', { name: 'Discard form' }).click();
           }
-          if (tab === 'Patients') await assertDarkSurface(page.getByPlaceholder('e.g. Buster'));
+          if (tab === 'Patients') {
+            await page.getByRole('button', { name: 'Add patient', exact: true }).click();
+            await assertDarkSurface(page.getByPlaceholder('e.g. Buster'));
+          }
           if (tab === 'Inventory') await assertDarkSurface(page.getByRole('heading', { name: 'Unified Catalog List' }));
           if (tab === 'Staff & Payroll') await assertDarkSurface(page.getByRole('heading', { name: 'Clinic roster' }));
           if (tab === 'Clinic setup') await assertDarkSurface(page.getByRole('heading', { name: 'Offline device privacy' }));
@@ -196,12 +199,163 @@ test('the static export applies the saved or system theme before hydration', { t
         await page.getByRole('button', { name: 'Logout', exact: true }).click();
         await page.getByRole('heading', { name: 'Secure Staff Login' }).waitFor();
         assert.equal(await select.inputValue(), 'light');
-        assert.deepEqual(errors, []);
+         assert.deepEqual(errors, []);
+      } finally { await context.close(); }
+    });
+    await t.test('a changed or removed inventory row cannot be deleted from a stale editor', async () => {
+      fixtureScript ||= await buildThemeWorkspaceFixture();
+      const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+      try {
+        await page.goto(`${origin}/theme-fixture?inventory-review`);
+        const button = name => page.getByRole('button', { name, exact: true });
+        await button('Fictional stock').click();
+        await button('Edit Item Details').click();
+        await page.getByLabel('Item Name / Description').fill('Unsaved fictional name');
+        await button('Delete Catalog Item').click();
+        await page.evaluate(() => window.changeFixtureItem(false));
+        await page.getByText('This item changed. Reopen it before confirming deletion.', { exact: true }).waitFor();
+        assert.equal(await button('Yes, Confirm Delete').count(), 0);
+        await button('Cancel').click();
+        await page.evaluate(() => window.changeFixtureItem(true));
+        await page.getByRole('status').getByText('Item no longer available.').waitFor();
+        assert.equal(await button('Close').evaluate(node => node === document.activeElement), true);
+        await page.keyboard.press('Escape');
+        await button('Keep editing').click();
+        await page.getByText('Item no longer available.').waitFor();
+        await page.keyboard.press('Escape');
+        await button('Discard changes').click();
+        await page.getByRole('dialog').waitFor({ state: 'detached' });
+        assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Unified Catalog List');
+      } finally { await page.close(); }
+    });
+    await t.test('a vanished shortcut never opens another row and a read-only drawer exposes no edit action', async () => {
+      fixtureScript ||= await buildThemeWorkspaceFixture();
+      const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+      try {
+        await page.goto(`${origin}/theme-fixture?inventory-review&vanished&read-only`);
+        await page.getByRole('status').getByText('Item no longer available.').waitFor();
+        const drawer = page.getByRole('dialog');
+        assert.equal(await drawer.count(), 0);
+        assert.equal(await page.getByRole('button', { name: 'Add item or service' }).isDisabled(), true);
+        await page.getByRole('button', { name: 'Fictional stock', exact: true }).click();
+        assert.equal(await drawer.getByRole('button', { name: 'Edit Item Details' }).isDisabled(), true);
+      } finally { await page.close(); }
+    });
+    await t.test('visit selection displays the freshest exact-ID patient while directory and detail reads catch up', async () => {
+      fixtureScript ||= await buildThemeWorkspaceFixture();
+      const page = await browser.newPage();
+      try {
+        page.setDefaultTimeout(5000);
+        const button = name => page.getByRole('button', { name, exact: true });
+        const dossier = page.getByRole('dialog');
+        const recorder = dossier.getByRole('group', { name: 'Record visit details' });
+        const selectPatient = async () => {
+          await page.goto(`${origin}/theme-fixture?patient-review`);
+          await button('Start fixture visit').click();
+          await page.getByRole('searchbox').fill('Current');
+          await button('Search').click();
+          await button('Choose patient Current name (P-1)').click();
+          await recorder.getByLabel('Clinical notes').waitFor();
+        };
+        await selectPatient();
+        assert.equal(await recorder.getByLabel('Clinical notes').isEnabled(), true);
+        assert.equal(await dossier.getByRole('heading', { name: 'Current name', exact: true }).count(), 1);
+        assert.equal(await dossier.getByRole('link', { name: '09222222222' }).count(), 1);
+        assert.match(await recorder.innerText(), /Current name.*Current guardian/);
+        await page.waitForFunction(() => typeof window.confirmFixturePatient === 'function');
+        const confirm = (revision, name) => page.evaluate(({ revision, name }) => window.confirmFixturePatient({
+          revision, name, ownerName: name + ' guardian', ownerContact: '09333333333', status: 'Outpatient',
+          species: 'Canine', breed: 'Aspin', weight: 10,
+        }), { revision, name });
+        await confirm(3, 'Newer name');
+        await dossier.getByRole('heading', { name: 'Newer name', exact: true }).waitFor();
+        await recorder.getByLabel('Clinical notes').fill('Keep this visit draft');
+        await page.evaluate(() => window.listFixturePatient(0));
+        await confirm(1, 'Late older name');
+        await page.evaluate(() => new Promise(requestAnimationFrame));
+        assert.match(await recorder.innerText(), /Newer name.*Newer name guardian/);
+        assert.equal(await recorder.getByLabel('Clinical notes').inputValue(), 'Keep this visit draft');
+
+        await button('Profile').click();
+        await button('Edit Dossier Details').click();
+        await confirm(4, 'Confirmed profile update');
+        await dossier.getByRole('heading', { name: 'Confirmed profile update', exact: true }).waitFor();
+        await button('Save Changes to Dossier').click();
+        await dossier.getByRole('alert').getByText('Profile draft revision: 3').waitFor();
+        await page.evaluate(() => window.confirmFixturePatient(null));
+        await dossier.waitFor({ state: 'hidden' });
+        await page.getByRole('status').getByText(/no longer available/).waitFor();
+        assert.equal(await page.evaluate(() => window.visitFixtureWrites), 0);
+
+        await selectPatient();
+        await page.waitForFunction(() => typeof window.denyFixturePatient === 'function');
+        await page.evaluate(() => window.denyFixturePatient());
+        await dossier.waitFor({ state: 'hidden' });
+        await page.getByRole('status').getByText(/no longer available/).waitFor();
+      } finally { await page.close(); }
+    });
+    await t.test('clinic creation waits for a server-confirmed empty membership list', async () => {
+      fixtureScript ||= await buildThemeWorkspaceFixture();
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+      try {
+        await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+        const page = await context.newPage();
+        page.setDefaultTimeout(4000);
+        await page.goto(`${origin}/theme-fixture?cache-empty&invalid-invite`);
+        const retry = page.getByRole('button', { name: 'Retry', exact: true });
+        const empty = page.getByText(/No clinic memberships yet/);
+        const create = page.getByRole('button', { name: 'Create clinic', exact: true });
+        const known = page.getByRole('button', { name: /Owner clinic/ });
+        const unconfirmed = page.getByText(/Could not confirm your clinic memberships/);
+        const noSetup = async () => {
+          assert.equal(await empty.count(), 0);
+          assert.equal(await create.count(), 0);
+        };
+        await create.or(unconfirmed).waitFor();
+        await noSetup();
+        await unconfirmed.waitFor();
+        await context.setOffline(true);
+        await retry.click();
+        await unconfirmed.waitFor();
+        await noSetup();
+
+        await context.setOffline(false);
+        await page.evaluate(() => {
+          window.recoverMemberships = true;
+          window.fixtureLoad = new Promise(resolve => { window.releaseFixtureLoad = resolve; });
+        });
+        await retry.click();
+        await page.getByText('Loading clinics…').waitFor();
+        await noSetup();
+        await page.evaluate(() => window.releaseFixtureLoad());
+        await known.waitFor();
+        await page.getByText('This invitation is unavailable.', { exact: false }).waitFor();
+        assert.equal(await empty.count(), 0);
+
+        await page.evaluate(() => { window.recoverMemberships = false; });
+        await retry.click();
+        await unconfirmed.waitFor();
+        await known.waitFor();
+        await noSetup();
+        await page.evaluate(() => { window.failMemberships = true; });
+        await retry.click();
+        await page.getByText(/Could not load your clinics/).waitFor();
+        await known.waitFor();
+        await noSetup();
+
+        await page.goto(`${origin}/theme-fixture?pending-empty`);
+        await unconfirmed.waitFor();
+        await noSetup();
+
+        await page.goto(`${origin}/theme-fixture?empty`);
+        await empty.waitFor();
+        await page.getByPlaceholder('Clinic name').fill('Fictional new clinic');
+        assert.equal(await create.isEnabled(), true);
       } finally { await context.close(); }
     });
     await t.test('clinic selection and gated components use the real themed styles with local adapters', async () => {
       assert.ok(initializer && styles.length, 'the fixture requires the built shell initializer and stylesheet');
-      fixtureScript = await buildThemeWorkspaceFixture();
+      fixtureScript ||= await buildThemeWorkspaceFixture();
       const context = await browser.newContext({ colorScheme: 'dark', viewport: { width: 1280, height: 900 }, serviceWorkers: 'block' });
       try {
         await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
@@ -212,6 +366,24 @@ test('the static export applies the saved or system theme before hydration', { t
         const select = page.getByRole('combobox', { name: 'Appearance' });
         await page.goto(`${origin}/theme-fixture?load-error`);
         await assertDarkSurface(page.getByRole('alert'));
+        assert.equal(await page.getByText(/No clinic memberships yet/).count(), 0);
+        assert.equal(await page.getByRole('button', { name: 'Create clinic' }).count(), 0);
+        if (process.env.CLINIC_UX_SCREENSHOTS) {
+          await select.selectOption('light');
+          await page.setViewportSize({ width: 390, height: 844 });
+          await page.screenshot({ path: join(process.env.CLINIC_UX_SCREENSHOTS, 'workspace-error.png') });
+          await select.selectOption('dark');
+          await page.setViewportSize({ width: 1280, height: 900 });
+        }
+        await page.evaluate(() => { window.recoverMemberships = true; });
+        await page.getByRole('button', { name: 'Retry' }).click();
+        await page.getByRole('button', { name: /Owner clinic/ }).waitFor();
+        await page.getByText('Signed in as local-fixture@example.test').waitFor();
+        await page.goto(`${origin}/theme-fixture?empty`);
+        await page.getByText(/No clinic memberships yet/).waitFor();
+        await page.goto(`${origin}/theme-fixture?invalid-invite`);
+        await page.getByRole('alert').filter({ hasText: /invitation/i }).waitFor();
+        await page.getByRole('button', { name: /Owner clinic/ }).waitFor();
         await page.goto(`${origin}/theme-fixture?loading&long-email`);
         await assertDarkSurface(page.getByText('Loading clinics…'));
         await page.evaluate(() => window.releaseFixtureLoad());
@@ -244,8 +416,9 @@ test('the static export applies the saved or system theme before hydration', { t
           assert.ok(box && box.x >= cardBounds.x && box.x + box.width <= cardBounds.x + cardBounds.width,
             `${control} must not be clipped by the clinic card`);
         }
-         await page.getByRole('button', { name: /Member clinic/ }).click();
-         await assertDarkSurface(page.getByRole('status').filter({ hasText: 'Member workspace' }));
+          await page.getByRole('button', { name: /Member clinic/ }).click();
+          await assertDarkSurface(page.getByRole('status').filter({ hasText: 'Member workspace' }));
+          await page.getByRole('button', { name: 'Toggle navigation' }).click();
          assert.equal(await navigation.getByRole('button', { name: 'Clinical audit', exact: true }).count(), 1);
          assert.equal(await navigation.getByRole('button', { name: 'Team & invitations', exact: true }).count(), 0);
         assert.deepEqual(errors, []);

@@ -559,7 +559,11 @@ test('billing commits and rules protect money, stock, receipt and clinic boundar
     });
 
     await t.test('close uses bounded clinic reads for Manila days, corrections and treatment links', async () => {
-      const service = await compile('end-of-day.ts', { '@/lib/firebase': handles, '@/lib/billing-values': valuesUrl });
+      const service = await compile('end-of-day.ts', {
+        '@/lib/firebase': handles,
+        '@/lib/billing-values': valuesUrl,
+        '@/lib/end-of-day-values': await compile('end-of-day-values.ts', { '@/lib/billing-values': valuesUrl }),
+      });
       const { loadEndOfDayPage } = await import(service);
       const day = Date.parse('2026-11-18T16:00:00Z');
       const nextDay = day + 86400000;

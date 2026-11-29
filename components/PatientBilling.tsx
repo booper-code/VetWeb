@@ -8,6 +8,7 @@ import {
   calculateBillingTransition, readLegacyBalance, type BillingDraft, type PaymentMethod, type ResolvedBillingDraft,
 } from '@/lib/billing-values';
 import { exportPaymentReceiptPdf } from '@/lib/pdf';
+import { patientBalanceDisplay } from '@/lib/end-of-day-values';
 import { useBilling, type BillingGateway, type BillingSession } from '@/lib/useBilling';
 import { BILLING_RECONCILIATION_LIMIT, billingLedgerKey, type BillingReconciliation } from '@/lib/billing-reconciliation';
 
@@ -277,11 +278,12 @@ export function PatientBilling({ patient, inventory, canEdit, billing }: {
     } finally { if (mounted.current) setPrinting(false); }
   };
 
+  const balanceDisplay = patientBalanceDisplay(patient);
   return <section aria-labelledby={heading} className="bg-panel rounded-2xl p-4 sm:p-6 border border-outline-soft shadow-sm space-y-4 min-w-0">
     <div className="flex flex-wrap justify-between gap-3">
       <div><h4 id={heading} tabIndex={-1} className="font-bold text-content-heading">Patient billing</h4>
-        <p className="text-sm text-content-hint">{needsOpening ? 'Legacy balance — not verified' : 'Outstanding balance'}</p></div>
-      <strong className="text-xl text-content-title">{amountOrUnknown(balance)}</strong>
+        <p className="text-sm text-content-hint">{balanceDisplay.label}</p></div>
+      {balanceDisplay.amount !== null && <strong className="text-xl text-content-title">{balanceDisplay.amount}</strong>}
     </div>
     {canEdit && billing.pending && <div className="bg-panel-subtle rounded-xl border border-outline-soft p-3 space-y-2">
       <p className="font-bold">{billing.pendingPaymentPosted ? 'Payment saved' : 'Unconfirmed billing save'}</p>

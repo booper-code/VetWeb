@@ -241,6 +241,20 @@ test('real form retains its draft on failure and locks duplicate submits', async
     assert.match(app.window.document.body.textContent, /Cached results may be incomplete/);
   } finally { await app.close(); }
 });
+test('an uncertain appointment save leaves the draft open and reports uncertainty', async () => {
+  const app = await viewHarness({ save: async () => false });
+  try {
+    const { document } = app.window;
+    const edit = [...document.querySelectorAll('button')].find(button => button.textContent.startsWith('Edit appointment'));
+    await act(() => edit.click());
+    const form = document.querySelector('form[aria-label="Appointment details"]');
+    await act(async () => form.dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true })));
+    assert.equal(form.isConnected, true);
+    assert.equal(form.querySelector('textarea').value, row.notes);
+    assert.match(form.querySelector('[role="alert"]').textContent, /save may have completed/);
+    assert.doesNotMatch(document.body.textContent, /Appointment saved/);
+  } finally { await app.close(); }
+});
 test('viewer sees schedule but no enabled editing controls', async () => {
   const app = await viewHarness({ canEdit: false });
   try {

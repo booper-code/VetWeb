@@ -6,6 +6,7 @@ test('demo inventory scans one row per item and respects clearing and non-stock 
   withStaticDemoBrowser(async ({ page, button }) => {
     await button(page, 'Stock alerts').click();
     const panel = page.getByRole('region', { name: 'Stock alerts', exact: true });
+    await button(page, 'Add item or service').click();
     const add = page.getByRole('form', { name: 'New inventory item' });
     const drawer = page.getByRole('dialog', { name: 'Inventory item details' });
     const name = 'Fictional clinic supply';
@@ -16,6 +17,7 @@ test('demo inventory scans one row per item and respects clearing and non-stock 
     await add.getByPlaceholder('0.00', { exact: true }).nth(1).fill('2');
     await add.getByLabel('Expiry date', { exact: true }).fill('2026-11-20');
     await button(add, 'Add to Catalog').click();
+    await button(page, 'Back to catalog').click();
     const catalogRow = page.getByRole('row').filter({ hasText: name });
     await catalogRow.waitFor();
     await button(panel, 'Check stock alerts').click();
@@ -30,7 +32,8 @@ test('demo inventory scans one row per item and respects clearing and non-stock 
     await button(drawer, 'Edit Item Details').click();
     await drawer.getByLabel('Expiry date', { exact: true }).fill('');
     await button(drawer, 'Save Changes').click();
-    await drawer.getByText('Not recorded', { exact: true }).waitFor();
+    await drawer.getByRole('group', { name: 'Expiry date', exact: true })
+      .getByText('Not recorded', { exact: true }).waitFor();
     await button(drawer, 'Close inventory item').click();
     await button(panel, 'Refresh alerts').click();
     await alert.getByText('Reorder', { exact: true }).waitFor();

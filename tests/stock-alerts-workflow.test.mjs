@@ -22,6 +22,7 @@ async function setup(props = {}) {
     await act(async () => button.click());
   };
   await render();
+  await click('Stock alerts');
   return { ...dom, doc, render, click };
 }
 

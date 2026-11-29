@@ -3,6 +3,7 @@
 import { CalendarDays, Package, PawPrint, Plus } from 'lucide-react';
 import type { Appointment, Consultation, InventoryItem, PatientRecord } from '@/types';
 import { compareConsultationHistory } from '@/lib/consultation-values';
+import { formatCloseMinor, patientBalanceDisplay, patientBalanceRow, summarizeBalances } from '@/lib/end-of-day-values';
 
 type WorkspaceView = 'quick' | 'advanced';
 
@@ -51,6 +52,9 @@ export const DashboardHome = ({
   onRecordVisit,
   onOpenPatient,
   onOpenAppointments,
+  onBookAppointment,
+  onOpenStockAlerts,
+  onViewStock,
   onRefreshAppointments,
   appointmentsBusy = false,
   appointmentsError = '',
@@ -72,9 +76,12 @@ export const DashboardHome = ({
   canOpenFollowUps?: boolean;
   canOpenStockAlerts?: boolean;
   onNavigate?: (tab: string) => void;
-  onRecordVisit?: () => void;
+  onRecordVisit?: React.MouseEventHandler<HTMLButtonElement>;
   onOpenPatient?: (id: string) => void;
   onOpenAppointments?: () => void;
+  onBookAppointment?: () => void;
+  onOpenStockAlerts?: () => void;
+  onViewStock?: (itemCode: string) => void;
   onRefreshAppointments?: () => void;
   appointmentsBusy?: boolean;
   appointmentsError?: string;
@@ -103,8 +110,9 @@ export const DashboardHome = ({
     item.stock <= item.threshold
   );
 
-  const patientsWithBalance = patients.filter(patient => patient.balance > 0);
-  const totalReceivables = patients.reduce((sum, patient) => sum + patient.balance, 0);
+  const patientsWithBalance = patients.map(patient => ({ patient, display: patientBalanceDisplay(patient) }))
+    .filter(({ display }) => display.balance.kind !== 'unknown' && display.balance.minor > 0);
+  const balanceTotals = summarizeBalances(patients.map(patientBalanceRow));
 
   const dueAppointments = appointments
     .filter(appointment =>
@@ -214,20 +222,20 @@ export const DashboardHome = ({
             </div>
             <div className="vc-clean-actions">
               <span className="vc-badge vc-badge-red">Low stock</span>
-              <button type="button" onClick={go('inventory')} className="vc-btn vc-btn-sm">
+              <button type="button" onClick={() => onViewStock ? onViewStock(item.itemCode) : onNavigate?.('inventory')} className="vc-btn vc-btn-sm">
                 View stock
               </button>
             </div>
           </div>
         ))}
-        {balanceRows.map(patient => (
+        {balanceRows.map(({ patient, display }) => (
           <div key={`balance-${patient.id}`} className="vc-clean-row">
             <div className="vc-clean-item">
               <strong>
                 {patient.name}
                 <span className="vc-muted"> · {patient.ownerName}</span>
               </strong>
-              <p>Outstanding balance: {formatMoney(patient.balance)}</p>
+              <p>{display.text}</p>
             </div>
             <div className="vc-clean-actions">
               <button type="button" onClick={() => openPatient(patient.id)} className="vc-btn vc-btn-sm">
@@ -262,7 +270,7 @@ export const DashboardHome = ({
           </div>
           {(canOpenClose || canOpenFollowUps || canOpenStockAlerts) && <div className="flex flex-wrap gap-2">
             {canOpenFollowUps && <button type="button" className="vc-btn" onClick={go('follow-ups')}>Follow-up queue</button>}
-            {canOpenStockAlerts && <button type="button" className="vc-btn" onClick={go('inventory')}>Stock alerts</button>}
+            {canOpenStockAlerts && <button type="button" className="vc-btn" onClick={onOpenStockAlerts ?? go('inventory')}>Stock alerts</button>}
             {canOpenClose && <button type="button" className="vc-btn" onClick={go('end-of-day-close')}>End-of-Day Close</button>}
           </div>}
         </div>
@@ -278,10 +286,10 @@ export const DashboardHome = ({
             <strong>Find a patient</strong>
             <span className="vc-action-desc">Open their medical and owner information.</span>
           </button>
-          <button type="button" onClick={go('appointments')} disabled={!canEdit} className="vc-action-card">
+          <button type="button" onClick={onBookAppointment ?? openAppointments} disabled={!canEdit} className="vc-action-card">
             <span className="vc-action-icon" aria-hidden="true"><CalendarDays className="h-5 w-5" /></span>
             <strong>Book an appointment</strong>
-            <span className="vc-action-desc">Create or reschedule a clinic visit.</span>
+            <span className="vc-action-desc">Create a new booking for a clinic visit.</span>
           </button>
           <button type="button" onClick={go('inventory')} className="vc-action-card">
             <span className="vc-action-icon" aria-hidden="true"><Package className="h-5 w-5" /></span>
@@ -313,6 +321,11 @@ export const DashboardHome = ({
               <button type="button" onClick={go('patients')} className="vc-btn vc-btn-sm">Patient directory</button>
             </div>
             {attentionList(4)}
+            {patients.length > 0 && <dl className="space-y-1 border-t border-line pt-3 text-[13px]">
+              <div className="flex flex-wrap justify-between gap-x-2"><dt>Current ledger debt</dt><dd>{formatCloseMinor(balanceTotals.ledgerMinor)}</dd></div>
+              <div className="flex flex-wrap justify-between gap-x-2"><dt>Unverified legacy amount ({balanceTotals.unverifiedCount})</dt><dd>{formatCloseMinor(balanceTotals.unverifiedMinor)}</dd></div>
+              <div className="flex flex-wrap justify-between gap-x-2"><dt>Patients with unknown balances</dt><dd>{balanceTotals.unknownCount}</dd></div>
+            </dl>}
           </section>
         </div>
 
@@ -380,9 +393,9 @@ export const DashboardHome = ({
         </div>
         <div className="vc-lead-action flex flex-wrap gap-2">
           {canOpenFollowUps && <button type="button" className="vc-btn" onClick={go('follow-ups')}>Follow-up queue</button>}
-          {canOpenStockAlerts && <button type="button" className="vc-btn" onClick={go('inventory')}>Stock alerts</button>}
+          {canOpenStockAlerts && <button type="button" className="vc-btn" onClick={onOpenStockAlerts ?? go('inventory')}>Stock alerts</button>}
           {canOpenClose && <button type="button" className="vc-btn" onClick={go('end-of-day-close')}>End-of-Day Close</button>}
-          <button type="button" onClick={go('appointments')} disabled={!canEdit} className="vc-btn vc-btn-primary">
+          <button type="button" onClick={onBookAppointment ?? openAppointments} disabled={!canEdit} className="vc-btn vc-btn-primary">
             <Plus className="h-4 w-4" aria-hidden="true" />
             New appointment
           </button>
@@ -406,9 +419,11 @@ export const DashboardHome = ({
           <p className="vc-caption">At or under reorder threshold</p>
         </div>
         <div className="vc-stat">
-          <p className="vc-eyebrow">Outstanding balances</p>
-          <p className="vc-metric">{formatMoney(totalReceivables)}</p>
-          <p className="vc-caption">Loaded balances, not collections</p>
+          <p className="vc-eyebrow">Current ledger debt</p>
+          <p className="vc-metric">{formatCloseMinor(balanceTotals.ledgerMinor)}</p>
+          <p className="vc-caption">Unverified legacy amount: {formatCloseMinor(balanceTotals.unverifiedMinor)} ({balanceTotals.unverifiedCount})</p>
+          <p className="vc-caption">Patients with unknown balances: {balanceTotals.unknownCount}</p>
+          <p className="vc-caption">Loaded records only</p>
         </div>
       </div>
 

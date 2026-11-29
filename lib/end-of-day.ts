@@ -3,7 +3,7 @@ import type { Appointment, Consultation, PatientRecord } from '@/types';
 import type { BillingEntry } from '@/lib/billing';
 import { BILLING_DAY_MS, PAYMENT_METHODS, billingDayStartMs } from '@/lib/billing-values';
 import { initializeFirebase } from '@/lib/firebase';
-import type { CloseCorrection, CloseDayEntry, CloseKind, CloseOriginal, CloseRows, CloseVisit } from '@/lib/end-of-day-values';
+import { patientBalanceRow, type CloseCorrection, type CloseDayEntry, type CloseKind, type CloseOriginal, type CloseRows, type CloseVisit } from '@/lib/end-of-day-values';
 
 export const CLOSE_PAGE_SIZE = 25;
 export type CloseCursor = QueryDocumentSnapshot<DocumentData> | number;
@@ -153,10 +153,7 @@ export function createDemoEndOfDayLoader({ entries, patients, appointments, cons
           return correction.original.kind === 'charge' ? [] : [correction];
         }) };
       },
-      balances: async () => page([...patients].sort(byId).map(patient => ({
-        id: patient.id, ledgerMinor: patient.billing?.balanceMinor,
-        legacyBalance: patient.legacyBillingBalance === undefined ? patient.balance : patient.legacyBillingBalance,
-      }))),
+      balances: async () => page([...patients].sort(byId).map(patientBalanceRow)),
       visits: async () => page(appointments.flatMap(visit => {
         const occurredAtMs = Date.parse(visit.occurredAt ?? '');
         if (visit.status !== 'completed' || !inDay(occurredAtMs, dayStartMs)) return [];

@@ -1,6 +1,9 @@
 import type { Consultation, InventoryItem, PatientRecord } from '@/types';
 import type { PaymentReceipt } from '@/lib/billing';
 import { billingLocalTime, formatBillingAmount } from '@/lib/billing-values';
+import { consultationMatchesPatient } from '@/lib/consultation-values';
+import { isStockedCategory } from '@/lib/stock-alert-values';
+import { formatCloseMinor, patientBalanceDisplay, patientBalanceRow, summarizeBalances } from '@/lib/end-of-day-values';
 
 const currency = (value: number) =>
   `PHP ${Number(value || 0).toLocaleString('en-PH', {
@@ -87,8 +90,21 @@ const tableTheme = {
   headStyles: { fillColor: [15, 23, 42] as [number, number, number], textColor: 255, fontSize: 8 },
   bodyStyles: { fontSize: 8, textColor: [51, 65, 85] as [number, number, number] },
   alternateRowStyles: { fillColor: [248, 250, 252] as [number, number, number] },
-  margin: { left: 40, right: 40 }
+  margin: { left: 40, right: 40, bottom: 42 }
 };
+
+function writeWrappedText(doc: PdfDoc, value: string, y: number, lineHeight: number) {
+  const lines: string[] = doc.splitTextToSize(value, doc.internal.pageSize.getWidth() - 80);
+  for (const line of lines) {
+    if (y > doc.internal.pageSize.getHeight() - tableTheme.margin.bottom) {
+      doc.addPage();
+      y = 50;
+    }
+    doc.text(line, 40, y);
+    y += lineHeight;
+  }
+  return y;
+}
 
 export const exportInventoryPdf = async ({
   clinicName,
@@ -103,9 +119,10 @@ export const exportInventoryPdf = async ({
   ]);
 
   const doc = new jsPDF({ unit: 'pt', format: 'a4' }) as PdfDoc;
-  const stockValue = items.reduce((total, item) => total + item.stock * item.buyingPrice, 0);
-  const retailValue = items.reduce((total, item) => total + item.stock * item.sellingPrice, 0);
-  const lowStock = items.filter(item => item.category !== 'Service' && item.category !== 'Grooming' && item.stock <= item.threshold);
+  const stocked = items.filter(item => isStockedCategory(item.category));
+  const stockValue = stocked.reduce((total, item) => total + item.stock * item.buyingPrice, 0);
+  const retailValue = stocked.reduce((total, item) => total + item.stock * item.sellingPrice, 0);
+  const lowStock = stocked.filter(item => item.stock <= item.threshold);
 
   addHeader(
     doc,
@@ -122,15 +139,15 @@ export const exportInventoryPdf = async ({
       item.itemCode,
       item.itemName,
       item.category,
-      item.category === 'Service' || item.category === 'Grooming' ? '-' : String(item.stock),
-      item.category === 'Service' || item.category === 'Grooming' ? '-' : currency(item.buyingPrice),
+      isStockedCategory(item.category) ? String(item.stock) : '-',
+      isStockedCategory(item.category) ? currency(item.buyingPrice) : '-',
       currency(item.sellingPrice),
-      item.category === 'Service' || item.category === 'Grooming' ? '-' : String(item.threshold)
+      isStockedCategory(item.category) ? String(item.threshold) : '-'
     ]),
     didParseCell: data => {
       if (data.section === 'body' && data.column.index === 3) {
         const item = items[data.row.index];
-        if (item && item.category !== 'Service' && item.category !== 'Grooming' && item.stock <= item.threshold) {
+        if (item && isStockedCategory(item.category) && item.stock <= item.threshold) {
           data.cell.styles.textColor = [185, 28, 28];
           data.cell.styles.fontStyle = 'bold';
         }
@@ -141,13 +158,16 @@ export const exportInventoryPdf = async ({
   const finalY = doc.lastAutoTable?.finalY ?? 120;
   doc.setFontSize(9);
   doc.setTextColor(51, 65, 85);
-  doc.text(`Inventory cost value: ${currency(stockValue)}`, 40, finalY + 20);
-  doc.text(`Retail value: ${currency(retailValue)}`, 40, finalY + 34);
+  let cursor = finalY + 20;
+  if (cursor + 14 > doc.internal.pageSize.getHeight() - tableTheme.margin.bottom) {
+    doc.addPage();
+    cursor = 50;
+  }
+  doc.text(`Inventory cost value: ${currency(stockValue)}`, 40, cursor);
+  doc.text(`Retail value: ${currency(retailValue)}`, 40, cursor + 14);
   if (lowStock.length) {
     doc.setTextColor(185, 28, 28);
-    doc.text(`Reorder needed: ${lowStock.map(item => `${item.itemName} (${item.stock})`).join(', ')}`, 40, finalY + 52, {
-      maxWidth: doc.internal.pageSize.getWidth() - 80
-    });
+    writeWrappedText(doc, `Reorder needed: ${lowStock.map(item => `${item.itemName} (${item.stock})`).join(', ')}`, cursor + 32, 12);
   }
 
   addFooters(doc);
@@ -157,11 +177,15 @@ export const exportInventoryPdf = async ({
 export const exportPatientsPdf = async ({
   clinicName,
   patients,
-  consultations
+  consultations,
+  patientsLimited = false,
+  consultationsLimited = false,
 }: {
   clinicName: string;
   patients: PatientRecord[];
   consultations: Consultation[];
+  patientsLimited?: boolean;
+  consultationsLimited?: boolean;
 }) => {
   const [{ jsPDF }, { default: autoTable }] = await Promise.all([
     import('jspdf'),
@@ -169,19 +193,23 @@ export const exportPatientsPdf = async ({
   ]);
 
   const doc = new jsPDF({ unit: 'pt', format: 'a4' }) as PdfDoc;
-  const openBalance = patients.reduce((total, patient) => total + Number(patient.balance || 0), 0);
+  const balances = summarizeBalances(patients.map(patientBalanceRow));
   const active = patients.filter(patient => patient.status !== 'Discharged');
 
   addHeader(
     doc,
     clinicName,
     'Admission & Medical Records',
-    `${patients.length} patient record(s) · ${active.length} active · ${consultations.length} consultation(s) · Outstanding balance ${currency(openBalance)}`
+    `${patients.length} patient record(s) · ${active.length} active · ${consultations.length} consultation(s)`
   );
 
+  doc.text(patientsLimited ? 'Balances for loaded patient records only' : 'Balances for included patient records', 40, 105);
+  doc.text(`Current ledger debt: ${formatCloseMinor(balances.ledgerMinor)}`, 40, 117);
+  doc.text(`Unverified legacy amount: ${formatCloseMinor(balances.unverifiedMinor)} (${balances.unverifiedCount})`, 40, 129);
+  doc.text(`Patients with unknown balances: ${balances.unknownCount}`, 40, 141);
   autoTable(doc, {
     ...tableTheme,
-    startY: 104,
+    startY: 154,
     head: [['ID', 'Patient', 'Species / Breed', 'Owner', 'Contact', 'Status', 'Balance']],
     body: patients.map(patient => [
       patient.id,
@@ -190,7 +218,7 @@ export const exportPatientsPdf = async ({
       patient.ownerName,
       patient.ownerContact,
       patient.status,
-      currency(patient.balance)
+      patientBalanceDisplay(patient).text
     ])
   });
 
@@ -203,12 +231,26 @@ export const exportPatientsPdf = async ({
   doc.setFontSize(8);
   doc.setTextColor(100, 116, 139);
   doc.text(`Generated ${stamp()}`, doc.internal.pageSize.getWidth() - 40, 46, { align: 'right' });
-
   let cursor = 66;
+  if (consultationsLimited) {
+    doc.text('Consultation history includes loaded records only.', 40, cursor - 5);
+    cursor += 12;
+  }
+  if (patientsLimited && consultations.some(consultation => !consultation.patientId)) {
+    doc.text('Unlinked legacy visits were omitted because the patient list is incomplete.', 40, cursor - 5);
+    cursor += 12;
+  }
+
+  const names = new Map<string, number>();
+  for (const patient of patients) {
+    const name = patient.name.trim().toLowerCase();
+    names.set(name, (names.get(name) ?? 0) + 1);
+  }
 
   patients.forEach(patient => {
+    const allowLegacyNameMatch = !patientsLimited && names.get(patient.name.trim().toLowerCase()) === 1;
     const patientConsultations = consultations.filter(
-      consultation => consultation.patient.toLowerCase() === patient.name.toLowerCase()
+      consultation => (consultation.patientId || allowLegacyNameMatch) && consultationMatchesPatient(consultation, patient)
     );
 
     if (cursor > 680) {
@@ -234,7 +276,7 @@ export const exportPatientsPdf = async ({
       `Owner: ${patient.ownerName} · ${patient.ownerContact}${patient.ownerEmail ? ` · ${patient.ownerEmail}` : ''}`,
       `Signalment: ${text(patient.species)} · ${text(patient.breed)} · ${patient.gender} · ${patient.weight} kg`,
       `Admission: ${patient.admissionTypes?.join(', ') || '-'} · Reason: ${text(patient.reason)}`,
-      `Balance: ${currency(patient.balance)}`
+      patientBalanceDisplay(patient).text
     ];
 
     if (patient.notes) details.push(`Notes: ${patient.notes}`);
@@ -248,9 +290,7 @@ export const exportPatientsPdf = async ({
 
     doc.setTextColor(51, 65, 85);
     details.forEach(detail => {
-      const lines = doc.splitTextToSize(detail, doc.internal.pageSize.getWidth() - 80);
-      doc.text(lines, 40, cursor);
-      cursor += lines.length * 10 + 3;
+      cursor = writeWrappedText(doc, detail, cursor, 10) + 3;
     });
 
     if (patientConsultations.length) {

@@ -1,0 +1,76 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { build } from 'esbuild';
+
+const { outputFiles: [bundle] } = await build({
+  entryPoints: ['lib/pdf.ts'], bundle: true, packages: 'external',
+  platform: 'node', format: 'cjs', write: false,
+});
+const pdfModule = { exports: {} };
+new Function('require', 'module', 'exports', bundle.text)(createRequire(import.meta.url), pdfModule, pdfModule.exports);
+const { exportPatientsPdf } = pdfModule.exports;
+
+const pat = { id: 'A-1', name: 'Pat', species: 'Canine', breed: 'Fictional breed', gender: 'Unknown',
+  weight: 1, ownerName: 'Fictional guardian', ownerContact: '', status: 'Confined', balance: 75.5 };
+const visit = { id: 'legacy-visit', patient: 'Pat', date: '2026-11-20', type: 'Checkup', status: 'Completed' };
+
+async function exportText(options) {
+  const directory = await mkdtemp(join(tmpdir(), 'patient-pdf-'));
+  const cwd = process.cwd();
+  try {
+    process.chdir(directory);
+    await exportPatientsPdf({ clinicName: 'Fictional clinic', ...options });
+    const [file] = await readdir(directory);
+    const pdf = await readFile(file, 'latin1');
+    assert.match(pdf, /^%PDF-/);
+    const [summary, charts] = pdf.split('Patient charts');
+    assert.ok(charts, 'the generated PDF contains chart pages');
+    return { summary, charts };
+  } finally {
+    process.chdir(cwd);
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+test('a partial patient PDF omits unlinked visits and keeps exact ID matches after a rename', async () => {
+  const { summary, charts } = await exportText({
+    patients: [pat], patientsLimited: true,
+    consultations: [
+      { ...visit, notes: 'Unlinked note for an omitted same-name patient' },
+      { ...visit, id: 'linked-visit', patientId: pat.id, patient: 'Former name', notes: 'Renamed patient linked note' },
+      { ...visit, id: 'omitted-visit', patientId: 'B-2', notes: 'Linked note for omitted patient' },
+    ],
+  });
+  assert.match(summary, /Balances for loaded patient records only/);
+  assert.match(summary, /Unverified legacy amount: PHP 75\.50/);
+  assert.doesNotMatch(charts, /Unlinked note for an omitted|Linked note for omitted patient/);
+  assert.match(charts, /Unlinked legacy visits were omitted/);
+  assert.doesNotMatch(charts, /Consultation history includes loaded records only/);
+  assert.equal(charts.match(/Renamed patient linked note/g)?.length, 1);
+  assert.match(charts, /Pat · A-1[\s\S]*Renamed patient linked note/);
+});
+
+test('a complete patient PDF keeps unique legacy matches but never assigns ambiguous same-name visits', async () => {
+  const { summary, charts } = await exportText({
+    patients: [pat, { ...pat, id: 'B-2' }, { ...pat, id: 'C-3', name: 'Unique patient' }],
+    consultationsLimited: true,
+    consultations: [
+      { ...visit, notes: 'Ambiguous legacy note' },
+      { ...visit, id: 'linked-b', patientId: 'B-2', notes: 'Exact ID note' },
+      { ...visit, id: 'unique-legacy', patient: 'Unique patient', notes: 'Unique legacy note' },
+    ],
+  });
+  assert.match(summary, /Balances for included patient records/);
+  assert.match(charts, /Consultation history includes loaded records only/);
+  assert.doesNotMatch(charts, /Ambiguous legacy note/);
+  const [first, rest] = charts.split('Pat · B-2');
+  const [second, third] = rest.split('Unique patient · C-3');
+  assert.doesNotMatch(first, /Exact ID note|Unique legacy note/);
+  assert.match(second, /Exact ID note/);
+  assert.doesNotMatch(second, /Unique legacy note/);
+  assert.match(third, /Unique legacy note/);
+});

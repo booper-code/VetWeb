@@ -293,7 +293,12 @@ export function WorkspaceAssistant({ schedule, canEdit, onNavigate, onReview, on
       <span className="hidden lg:inline">AI Assistant</span>
     </button>
     <dialog ref={dialog} id={`${id}-dialog`} aria-labelledby={`${id}-title`}
-      onClose={() => { if (!dialog.current?.open) launcher.current?.focus(); }}
+      onClose={event => {
+        const closed = event.currentTarget;
+        if (!closed.open && closed.ownerDocument.activeElement === closed.ownerDocument.body) {
+          launcher.current?.focus();
+        }
+      }}
       onCancel={event => { event.preventDefault(); minimize(); }}
       className="vc-assistant-dialog fixed inset-0 m-auto h-[min(46rem,calc(100dvh_-_1rem))] max-h-none w-[calc(100%_-_1rem)] max-w-3xl overflow-hidden rounded-2xl border border-line bg-panel text-ink shadow-xl backdrop:bg-slate-950/70">
       <div className="grid h-full min-h-0 grid-rows-[auto_minmax(0,1fr)_auto]">

@@ -25,52 +25,78 @@ export const ClinicWorkspaceScreen = ({
   onSelectClinic: (membership: ClinicMembership) => void;
   onLogout: () => void;
 }) => {
-  const [clinics, setClinics] = useState<ClinicMembership[]>([]);
-  const [invitation, setInvitation] = useState<ClinicInvitation | null>(null);
+  const [memberships, setMemberships] = useState<{
+    refreshKey: number; clinics: ClinicMembership[] | null; error: string;
+  } | null>(null);
+  const [invitationResult, setInvitationResult] = useState<{
+    key: string; invitation?: ClinicInvitation; needsVerification?: boolean; error?: string;
+  } | null>(null);
   const [clinicName, setClinicName] = useState('');
-  const [isLoading, setIsLoading] = useState(true);
   const [isWorking, setIsWorking] = useState(false);
   const [error, setError] = useState('');
-  const [needsVerification, setNeedsVerification] = useState(false);
   const [verificationMessage, setVerificationMessage] = useState('');
   const [verificationBusy, setVerificationBusy] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
+  const invitationKey = JSON.stringify([user.uid, invitationClinicId, invitationId, refreshKey]);
+  const currentInvitation = invitationResult?.key === invitationKey ? invitationResult : null;
+  const invitation = currentInvitation?.invitation;
+  const invitationError = currentInvitation?.error;
+  const needsVerification = currentInvitation?.needsVerification;
+  const clinics = memberships?.clinics;
+  const isLoading = memberships?.refreshKey !== refreshKey;
+  const membershipError = !isLoading && memberships?.error;
 
   useEffect(() => {
     let active = true;
-    const loadWorkspace = async () => {
-      setIsLoading(true);
-      setError('');
-      setInvitation(null);
-      setNeedsVerification(false);
+    const loadMemberships = async () => {
       try {
-        const memberships = await listUserClinics(user.uid);
-        if (active) setClinics(memberships);
-
-        if (invitationClinicId && invitationId) {
-          // Leave the retry controls available if the network refresh fails.
-          if (active) setNeedsVerification(true);
-          if (!await refreshInvitationVerification(user.uid)) {
-            if (active) setNeedsVerification(true);
-            return;
-          }
-          if (active) setNeedsVerification(false);
-          const invite = await getClinicInvitation(invitationClinicId, invitationId);
-          if (active) setInvitation(invite);
+        const { clinics, serverConfirmed } = await listUserClinics(user.uid);
+        if (!active) return;
+        if (clinics.length === 0 && !serverConfirmed) {
+          setMemberships(previous => ({
+            refreshKey, clinics: previous?.clinics ?? null,
+            error: 'Could not confirm your clinic memberships. Reconnect and retry.',
+          }));
+        } else {
+          setMemberships({ refreshKey, clinics, error: '' });
         }
       } catch (loadError) {
         console.error('[Clinic workspace] Failed to load memberships:', loadError);
-        if (active) {
-          setError('Could not load the workspace or invitation. Check your connection and that the invitation is current and addressed to this account.');
-        }
-      } finally {
-        if (active) setIsLoading(false);
+        if (active) setMemberships(previous => ({
+          refreshKey, clinics: previous?.clinics ?? null,
+          error: 'Could not load your clinics. Check your connection and retry.',
+        }));
       }
     };
-
-    loadWorkspace();
+    void loadMemberships();
     return () => { active = false; };
-  }, [user.uid, invitationClinicId, invitationId, refreshKey]);
+  }, [user.uid, refreshKey]);
+
+  useEffect(() => {
+    let active = true;
+    const loadInvitation = async () => {
+      if (!invitationClinicId || !invitationId) return;
+      try {
+        if (!await refreshInvitationVerification(user.uid)) {
+          if (active) setInvitationResult({ key: invitationKey, needsVerification: true });
+          return;
+        }
+        if (!active) return;
+        const invite = await getClinicInvitation(invitationClinicId, invitationId);
+        if (!active) return;
+        setInvitationResult(invite
+          ? { key: invitationKey, invitation: invite }
+          : { key: invitationKey, error: 'This invitation is unavailable. Ask the clinic owner for a current link.' });
+      } catch {
+        if (active) setInvitationResult({
+          key: invitationKey,
+          error: 'Could not open the invitation. Check your connection and that the link is current and addressed to this account.',
+        });
+      }
+    };
+    void loadInvitation();
+    return () => { active = false; };
+  }, [user.uid, invitationClinicId, invitationId, invitationKey]);
 
   const handleVerification = async (resend: boolean) => {
     setVerificationBusy(true);
@@ -78,7 +104,6 @@ export const ClinicWorkspaceScreen = ({
     try {
       const verified = await refreshInvitationVerification(user.uid);
       if (verified) {
-        setNeedsVerification(false);
         setVerificationMessage('Email verified.');
         setRefreshKey(value => value + 1);
       } else if (resend) {
@@ -162,19 +187,20 @@ export const ClinicWorkspaceScreen = ({
             </section>
           )}
           {verificationMessage && <p role="status" className="text-sm text-content-copy">{verificationMessage}</p>}
-          {error && (
+          {(membershipError || invitationError) && (
             <div role="alert" className="rounded-xl border border-danger-stroke bg-danger-wash px-4 py-3 text-sm text-danger-text-deep">
-              {error}
-              <button type="button" disabled={isLoading} onClick={() => setRefreshKey(value => value + 1)} className="ml-3 font-bold underline">Retry</button>
+              {membershipError && <p>{membershipError}</p>}
+              {invitationError && <p>{invitationError}</p>}
+              <button type="button" disabled={isLoading || isWorking} onClick={() => setRefreshKey(value => value + 1)} className="mt-2 font-bold underline">Retry</button>
             </div>
           )}
+          {error && <p role="alert" className="rounded-xl border border-danger-stroke bg-danger-wash px-4 py-3 text-sm text-danger-text-deep">{error}</p>}
 
-          {isLoading ? (
-            <div className="py-10 flex items-center justify-center gap-3 text-content-hint">
+          {isLoading && (
+            <div role="status" className="py-10 flex items-center justify-center gap-3 text-content-hint">
               <Loader2 className="w-5 h-5 animate-spin text-brand-text" /> Loading clinics…
             </div>
-          ) : (
-            <>
+          )}
               {invitation && (
                 <section className="rounded-2xl border border-brand-stroke bg-brand-wash p-5">
                   <div className="flex gap-3">
@@ -203,7 +229,7 @@ export const ClinicWorkspaceScreen = ({
                 </section>
               )}
 
-              <section>
+              {clinics && (clinics.length > 0 || (!isLoading && !membershipError)) && <section>
                 <div className="flex items-center gap-2 mb-3">
                   <Building2 className="w-5 h-5 text-brand-text-strong" />
                   <h2 className="font-black text-content-title">Clinics you can access</h2>
@@ -230,9 +256,9 @@ export const ClinicWorkspaceScreen = ({
                     No clinic memberships yet. Create a clinic or accept an invitation.
                   </p>
                 )}
-              </section>
+              </section>}
 
-              <section className="border-t border-outline-soft pt-6">
+              {clinics && !isLoading && !membershipError && <section className="border-t border-outline-soft pt-6">
                 <div className="flex items-center gap-2 mb-3">
                   <Plus className="w-5 h-5 text-brand-text-strong" />
                   <h2 className="font-black text-content-title">Create a new clinic</h2>
@@ -255,9 +281,7 @@ export const ClinicWorkspaceScreen = ({
                     Create clinic
                   </button>
                 </form>
-              </section>
-            </>
-          )}
+              </section>}
         </div>
       </div>
     </div>

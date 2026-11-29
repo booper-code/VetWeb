@@ -81,6 +81,7 @@ test('header assistant answers and prefills an existing appointment, then only m
     await button(popup, 'Open Inventory').click();
     await page.getByRole('heading', { name: 'Inventory & Service Control' }).waitFor();
     assert.equal(await page.getByRole('table').getByRole('row').count(), 8, 'seven fictional catalog rows plus the header');
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Inventory & Service Control');
     await launcher.click();
     const archivedCount = chat.getByText('At the time of the lookup: There are 7 items in this clinic’s inventory catalog.');
     await archivedCount.waitFor();
@@ -131,6 +132,7 @@ test('header assistant answers and prefills an existing appointment, then only m
 
     await moveAndReview();
     assert.equal(await form.getByLabel('Scheduled date & time').inputValue(), '2026-11-23T22:30');
+    await form.getByRole('heading', { name: 'Edit appointment' }).and(page.locator(':focus')).waitFor();
     assert.equal(await first.innerText(), oldFirst);
     await cdp.send('Emulation.setTimezoneOverride', { timezoneId: 'Asia/Manila' });
     const dismissUnexpected = prompt => prompt.dismiss();

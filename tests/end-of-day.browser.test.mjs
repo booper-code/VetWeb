@@ -60,7 +60,7 @@ test('exported demo close separates paid-in-full settlements, visit links, and l
     const openClose = async () => { await go('Overview'); await close.click(); };
     const openDobby = async () => {
       await go('Patients');
-      await page.getByRole('searchbox', { name: 'Search records' }).fill('');
+      await page.getByRole('searchbox', { name: 'Filter loaded records' }).fill('');
       await page.getByRole('row').filter({ hasText: 'Dobby' }).click();
       await page.getByRole('navigation', { name: 'Patient dossier views' }).getByRole('button', { name: 'Billing', exact: true }).click();
       return region('Patient billing');

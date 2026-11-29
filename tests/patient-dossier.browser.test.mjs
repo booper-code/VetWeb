@@ -173,12 +173,13 @@ test('the dossier editor preserves a billing balance and does not offer a direct
     await openDobby(app);
     await openView(page, 'Profile');
     await button(page, 'Edit Dossier Details').click();
-    const ledger = page.getByText('Ledger Balance (PHP)', { exact: true }).locator('..');
+    const balance = 'Unverified legacy amount: PHP 1,500.00';
+    const ledger = page.getByText(balance, { exact: true }).locator('..');
     assert.equal(await ledger.locator('input').count(), 0);
-    await ledger.getByText('PHP 1500.00', { exact: true }).waitFor();
+    await ledger.waitFor();
     await button(page, 'Save Changes to Dossier').click();
-    await page.getByText('Ledger Balance Summary', { exact: true }).locator('..')
-      .getByText('PHP 1500.00', { exact: true }).waitFor();
+    await button(page, 'Edit Dossier Details').waitFor();
+    await page.getByText(balance, { exact: true }).waitFor();
   }));
 
 test('double confirmation records one visit and dispenses stock only once', { timeout: 30000 }, () =>

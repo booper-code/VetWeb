@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from 'react';
+import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, useSyncExternalStore } from 'react';
 import { Sparkles } from 'lucide-react';
 import type { InventoryItem, PatientRecord, Consultation, ConsultationDraft, ConsultationChange } from '@/types';
 import { initializeFirebase, dbRef, firestore, restoreFirebaseSession } from '@/lib/firebase';
@@ -17,7 +17,7 @@ import type { BillingGateway } from '@/lib/useBilling';
 import { getDevicePreference, watchDevicePreference } from '@/lib/offline-device';
 import OfflineDeviceSettings from '@/components/OfflineDeviceSettings';
 import { AuditLogView } from '@/components/AuditLogView';
-import { patientValidationError, inventoryValidationError } from '@/lib/record-validation';
+import { patientValidationError, patientValidationIssue, inventoryValidationError, type PatientValidationField } from '@/lib/record-validation';
 import { ImageStorageControls } from '@/components/ImageStorageControls';
 import { createMutationScope } from '@/lib/mutation-scope';
 import { useAppointments } from '@/lib/useAppointments';
@@ -70,6 +70,21 @@ import { renameClinic, setClinicAIEnabled, subscribeClinicAI } from '@/lib/clini
 import type { ClinicMembership, ClinicRole, ClinicSessionUser } from '@/types';
 
 const assistantWorker = process.env.NEXT_PUBLIC_ASSISTANT_TOOLS_URL;
+const mobileNavigationQuery = '(width < 48rem)';
+const filterLabels: Partial<Record<string, string>> = {
+  patients: 'Filter loaded records',
+  inventory: 'Filter loaded items',
+  appointments: 'Filter loaded appointments',
+  audit: 'Filter loaded audit events',
+};
+type WorkspaceShortcut = { kind: 'record-visit'; origin: HTMLButtonElement }
+  | { kind: 'booking' } | { kind: 'stock-alerts' } | { kind: 'stock-item'; itemCode: string };
+const mobileNavigation = () => typeof window !== 'undefined' ? window.matchMedia?.(mobileNavigationQuery) : undefined;
+const subscribeMobileNavigation = (notify: () => void) => {
+  const query = mobileNavigation();
+  query?.addEventListener('change', notify);
+  return () => query?.removeEventListener('change', notify);
+};
 
 export default function App() {
   const [mutationScope] = useState(createMutationScope);
@@ -81,14 +96,52 @@ export default function App() {
   const clinicQueryHistory = useRef<{ key: string; turns: ClinicPlanTurn[] }>({ key: '', turns: [] });
   const [loggingOut, setLoggingOut] = useState(false);
   const [activeTab, setActiveTab] = useState('dashboard');
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const smallViewport = useSyncExternalStore(subscribeMobileNavigation, () => mobileNavigation()?.matches ?? false, () => false);
+  const mobileMenuOpen = smallViewport && sidebarOpen;
+  const mainPane = useRef<HTMLElement>(null);
+  const previousTab = useRef(activeTab);
+  const navigationFocus = useRef<'module' | 'toggle' | null>(null);
+  useLayoutEffect(() => {
+    const changed = previousTab.current !== activeTab;
+    previousTab.current = activeTab;
+    const main = mainPane.current;
+    if (!main || mobileMenuOpen) return;
+    const requested = navigationFocus.current;
+    navigationFocus.current = null;
+    if (!changed && requested === 'toggle') {
+      main.ownerDocument.getElementById('workspace-navigation-toggle')?.focus();
+      return;
+    }
+    if (!changed && requested !== 'module') return;
+    const focused = main.ownerDocument.activeElement;
+    if (focused?.closest('[data-workspace-entry]')) return;
+    main.scrollTop = 0;
+    if (focused?.closest('dialog[open]')) return;
+    const heading = [...main.querySelectorAll<HTMLElement>('h1, h2')]
+      .find(element => !element.closest('dialog') && element.getClientRects().length);
+    if (heading) heading.tabIndex = -1;
+    (heading ?? main).focus({ preventScroll: true });
+  }, [activeTab, mobileMenuOpen]);
   const [assistantHandoff, setAssistantHandoff] = useState<{ scopeKey: string; proposal: AssistantReschedule } | null>(null);
   const [assistantAccess, setAssistantAccess] = useState<{ workspace: string; role: ClinicRole | null; version: number } | null>(null);
   const assistantAccessRef = useRef<typeof assistantAccess>(null);
   const assistantAccessVersion = useRef(0);
   const assistantCurrent = useRef<{ scopeKey: string; schedule: AssistantSchedule } | null>(null);
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const closeMobileNavigation = () => {
+    navigationFocus.current = 'toggle';
+    setSidebarOpen(false);
+  };
+  useLayoutEffect(() => {
+    const doc = mainPane.current?.ownerDocument;
+    if (!mobileMenuOpen) return;
+    const navigation = doc?.getElementById('workspace-navigation');
+    (navigation?.querySelector<HTMLElement>('[aria-current="page"]') ?? navigation?.querySelector('button'))?.focus();
+  }, [mobileMenuOpen]);
   const [successToast, setSuccessToast] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [listReplaced, setListReplaced] = useState(false);
+  const [shortcut, setShortcut] = useState<{ scope: string; action: WorkspaceShortcut } | null>(null);
   const [patientToOpen, setPatientToOpen] = useState<PatientRecord | null>(null);
   const [treatmentLink, setTreatmentLink] = useState<{
     patientId: string; appointmentId: string; occurredAt: string;
@@ -114,6 +167,13 @@ export default function App() {
   const canReadClinic = !!currentClinicId && !!sessionUser && (currentClinicId === 'demo-clinic' || currentClinicRole !== null);
   const clinicScanOnline = currentClinicId === 'demo-clinic' || online;
   const clinicScanKey = `${currentClinicId}:${sessionUser?.uid ?? ''}:${workspaceGeneration}:${clinicScanOnline}`;
+  const workspaceKey = JSON.stringify([currentClinicId, sessionUser?.uid, workspaceGeneration]);
+  const activeShortcut = shortcut?.scope === workspaceKey ? shortcut.action : undefined;
+  useEffect(() => {
+    if (shortcut && (!activeShortcut || activeShortcut.kind !== 'record-visit' || !canChangeRecords)) {
+      setShortcut(null);
+    }
+  }, [shortcut, activeShortcut, canChangeRecords]);
   const aiEnabled = currentClinicId === 'demo-clinic'
     ? demoAIEnabled
     : clinicAI?.clinicId === currentClinicId && clinicAI.enabled;
@@ -366,7 +426,7 @@ export default function App() {
     if (currentClinicId === 'demo-clinic') {
       setPatients(prev => [newPat, ...prev]);
       triggerToast(`Successfully admitted ${newPat.name} to the clinic queue.`);
-      return true;
+      return newPat;
     }
 
     try {
@@ -408,9 +468,10 @@ export default function App() {
       });
       console.log(`[Firebase] Successfully committed patient record ${newPat.id} to cloud!`);
       if (!mutationScope.isCurrent(captured)) return false;
-      setPatients(prev => prev.some(row => row.id === newPat.id) ? prev : [{ ...newPat, revision: saved.revision }, ...prev]);
+      const savedPatient = { ...newPat, revision: saved.revision };
+      setPatients(prev => prev.some(row => row.id === newPat.id) ? prev : [savedPatient, ...prev]);
       triggerToast(`Successfully admitted ${newPat.name} to the clinic queue.`);
-      return true;
+      return savedPatient;
     } catch (e) {
       if (!mutationScope.isCurrent(captured)) return false;
       console.error('[Firebase Error] Failed to write patient document:', e);
@@ -515,11 +576,14 @@ export default function App() {
     }
   };
 
-  const deleteInventoryItem = async (itemCode: string) => {
+  const deleteInventoryItem = async (itemCode: string, reviewedRevision?: number) => {
     if (leaving.current || !mutationScope.isCurrent(workspaceGeneration)) throw new Error('Workspace is closing. No changes were started.');
     const captured = mutationScope.capture();
     if (!canChangeRecords) throw new Error('Inventory changes require an online clinic session.');
     const existing = inventory.find(item => item.itemCode === itemCode);
+    if (reviewedRevision !== undefined && (!existing || (existing.revision ?? 0) !== reviewedRevision)) {
+      throw new Error('This item changed. Reopen it before confirming deletion.');
+    }
     if (existing?.billingStockEntryId) throw new Error('This item is part of billing history and must remain available for stock returns.');
     if (currentClinicId === 'demo-clinic') {
       setInventory(previous => previous.filter(item => item.itemCode !== itemCode));
@@ -543,7 +607,7 @@ export default function App() {
       if (!existing) throw new Error('Reload the item before deleting.');
       const saved = await mutateClinicalRecord({
         clinicId: currentClinicId, collection: 'inventory', id: itemCode,
-        expectedRevision: existing.revision ?? 0, action: 'delete'
+        expectedRevision: reviewedRevision ?? existing.revision ?? 0, action: 'delete'
       });
       if (!mutationScope.isCurrent(captured)) throw new Error('Workspace changed. The prior clinic’s delete may have completed.');
       setInventory(previous => previous.filter(item => item.itemCode !== itemCode
@@ -558,15 +622,16 @@ export default function App() {
     }
   };
 
-  const updatePatientRecord = async (updatedRecord: PatientRecord) => {
+  const updatePatientRecord = async (updatedRecord: PatientRecord,
+    reportError: (message: string, field?: PatientValidationField) => void = triggerToast) => {
     if (leaving.current || !mutationScope.isCurrent(workspaceGeneration)) return false;
     const captured = mutationScope.capture();
     if (!canChangeRecords) {
-      triggerToast('Clinical changes require an online clinic session.');
+      reportError('Clinical changes require an online clinic session.');
       return false;
     }
-    const invalid = patientValidationError(updatedRecord);
-    if (invalid) { triggerToast(invalid); return false; }
+    const invalid = patientValidationIssue(updatedRecord);
+    if (invalid) { reportError(invalid.message, invalid.field); return false; }
     if (currentClinicId === 'demo-clinic') {
       setPatients(prev => prev.map(p => p.id === updatedRecord.id ? {
         ...updatedRecord, balance: p.balance, billing: p.billing, legacyBillingBalance: p.legacyBillingBalance,
@@ -577,20 +642,20 @@ export default function App() {
     }
 
     if (!dbRef || !firestore) {
-      triggerToast('Database unavailable. Changes were not saved; please try again.');
+      reportError('Database unavailable. Changes were not saved; please try again.');
       return false;
     }
 
     try {
       console.log(`[Firebase] Overwriting patient document ${updatedRecord.id} in cloud...`);
       if (!currentClinicId) {
-        triggerToast('No clinic workspace detected. Please login again.');
+        reportError('No clinic workspace detected. Please login again.');
         return false;
       }
 
       const recordBytes = firestoreDocBytes(updatedRecord);
       if (recordBytes > MAX_PATIENT_DOC_BYTES) {
-        triggerToast(
+        reportError(
           `Patient photos are too large to store (${formatBytes(recordBytes)} of ${formatBytes(MAX_PATIENT_DOC_BYTES)} allowed). Remove a photo and save again.`
         );
         return false;
@@ -614,27 +679,27 @@ export default function App() {
     } catch (e) {
       if (!mutationScope.isCurrent(captured)) return false;
       console.error('[Firebase Error] Failed to update patient document:', e);
-      triggerToast(e instanceof Error ? e.message : 'Could not save this record.');
+      reportError(e instanceof Error ? e.message : 'Could not save this record.');
       return false;
     }
   };
 
-  const deletePatientRecord = async (id: string, selected?: PatientRecord) => {
+  const deletePatientRecord = async (id: string, selected?: PatientRecord, reportError = triggerToast) => {
     if (leaving.current || !mutationScope.isCurrent(workspaceGeneration)) return false;
     const captured = mutationScope.capture();
     if (!canChangeRecords) {
-      triggerToast('Clinical changes require an online clinic session.');
+      reportError('Clinical changes require an online clinic session.');
       return false;
     }
     const existing = selected?.id === id ? selected : patients.find(patient => patient.id === id);
     if (existing?.billing || existing?.balance || existing?.billableItems?.length
       || (existing?.legacyBillingBalance !== undefined && existing.legacyBillingBalance !== 0)) {
-      triggerToast('This patient has financial history. Discharge the patient instead of deleting the record.');
+      reportError('This patient has financial history. Discharge the patient instead of deleting the record.');
       return false;
     }
     if (currentClinicId === 'demo-clinic') {
       if (consultations.some(visit => visit.patientId === id && visit.visitBilling)) {
-        triggerToast('This patient has visit billing history. Discharge the patient instead of deleting the record.');
+        reportError('This patient has visit billing history. Discharge the patient instead of deleting the record.');
         return false;
       }
       setPatients(prev => prev.filter(p => p.id !== id));
@@ -643,14 +708,14 @@ export default function App() {
     }
 
     if (!dbRef || !firestore) {
-      triggerToast('Database unavailable. Nothing was deleted.');
+      reportError('Database unavailable. Nothing was deleted.');
       return false;
     }
 
     try {
       console.log(`[Firebase] Deleting patient document ${id} from cloud...`);
       if (!currentClinicId) {
-        triggerToast('No clinic workspace detected. Please login again.');
+        reportError('No clinic workspace detected. Please login again.');
         return false;
       }
 
@@ -658,7 +723,7 @@ export default function App() {
       const guard = await firestore.getDocFromServer(firestore.doc(dbRef, 'clinics', currentClinicId, 'patientVisitBilling', id));
       if (!mutationScope.isCurrent(captured)) return false;
       if (guard.exists()) {
-        triggerToast('This patient has visit billing history. Discharge the patient instead of deleting the record.');
+        reportError('This patient has visit billing history. Discharge the patient instead of deleting the record.');
         return false;
       }
       await mutateClinicalRecord({
@@ -674,7 +739,7 @@ export default function App() {
     } catch (e) {
       if (!mutationScope.isCurrent(captured)) return false;
       console.error('[Firebase Error] Failed to delete patient document:', e);
-      triggerToast('Failed to complete purge request from cloud server.');
+      reportError('Failed to complete purge request from cloud server.');
       return false;
     }
   };
@@ -903,7 +968,7 @@ export default function App() {
     const patient = await loadAppointmentPatient(id, stillOpen, freshRecord);
     if (!patient) return;
     setTreatmentLink(null);
-    setPatientToOpen(patient); setSearchQuery(''); setActiveTab('patients');
+    setShortcut(null); setPatientToOpen(patient); setSearchQuery(''); setActiveTab('patients');
   };
 
   const openAppointmentTreatment = async (
@@ -918,22 +983,26 @@ export default function App() {
       appointmentId: appointment.id,
       occurredAt: appointment.occurredAt || appointment.dueAt
     });
-    setPatientToOpen(patient); setSearchQuery(''); setActiveTab('patients');
-  };
-
-  const handleRecordVisit = () => {
-    setPatientToOpen(null);
-    setTreatmentLink(null);
-    setActiveTab('patients');
-    triggerToast(canChangeRecords
-      ? 'Choose a patient to record a visit.'
-      : 'An online clinic session is required to record a visit.');
+    setShortcut(null); setPatientToOpen(patient); setSearchQuery(''); setActiveTab('patients');
   };
 
   const navigateTo = (tab: string) => {
-    setPatientToOpen(null);
+    if (tab !== activeTab) {
+      setSearchQuery('');
+      setPatientToOpen(null);
+    }
+    setShortcut(null);
     setTreatmentLink(null);
     setActiveTab(tab);
+  };
+
+  const openShortcut = (tab: string, action: WorkspaceShortcut) => {
+    navigateTo(tab);
+    setShortcut({ scope: workspaceKey, action });
+  };
+
+  const handleRecordVisit = (event: React.MouseEvent<HTMLButtonElement>) => {
+    if (canChangeRecords) openShortcut('patients', { kind: 'record-visit', origin: event.currentTarget });
   };
 
   const assistantSchedule = useMemo<AssistantSchedule>(() => ({
@@ -1151,7 +1220,10 @@ export default function App() {
             onNavigate={navigateTo}
             onRecordVisit={handleRecordVisit}
             onOpenPatient={openAppointmentPatient}
-            onOpenAppointments={() => setActiveTab('appointments')}
+            onOpenAppointments={() => navigateTo('appointments')}
+            onBookAppointment={() => openShortcut('appointments', { kind: 'booking' })}
+            onOpenStockAlerts={() => openShortcut('inventory', { kind: 'stock-alerts' })}
+            onViewStock={itemCode => openShortcut('inventory', { kind: 'stock-item', itemCode })}
             onRefreshAppointments={() => void appointments.load(true)}
             appointmentsBusy={appointments.busy}
             appointmentsError={appointments.error}
@@ -1172,16 +1244,20 @@ export default function App() {
           searchQuery={searchQuery} onWindow={appointments.changeWindow} onLoad={appointments.load}
           onSave={saveAppointmentFromEditor} onOpenPatient={openAppointmentPatient}
           onRecordTreatment={openAppointmentTreatment}
+          startBooking={activeShortcut?.kind === 'booking'}
           assistantEnabled={assistantCanEdit}
           assistantReview={assistantReview}
         /> : null;
       case 'patients':
         return (
           <PatientRecordsView 
-            key={`${currentClinicId}:${patientToOpen?.id ?? ''}`}
+            key={JSON.stringify([workspaceKey, patientToOpen?.id])}
             initialPatientId={patientToOpen?.id}
             initialPatient={patientToOpen ?? undefined}
             initialTreatmentLink={treatmentLink}
+            visitPicker={canChangeRecords && activeShortcut?.kind === 'record-visit' ? activeShortcut : undefined}
+            onFinishVisitPicker={() => setShortcut(null)}
+            onListReplaced={setListReplaced}
             patients={patients} 
             consultations={consultations}
             demoBookings={appointments.demoRecords()}
@@ -1205,8 +1281,8 @@ export default function App() {
               load: async after => currentClinicId === 'demo-clinic'
                 ? loadDemoClinicScanPage(patients, patient => patient.id, after)
                 : loadClinicScanPage(currentClinicId, 'patients', after),
-              loadPatient: async (id, stillOpen) => {
-                const patient = await loadAppointmentPatient(id, stillOpen);
+              loadPatient: async (id, stillOpen, forVisit) => {
+                const patient = await loadAppointmentPatient(id, stillOpen, forVisit && !isDemoWorkspace);
                 if (patient && stillOpen()) setTreatmentLink(null);
                 return patient;
               },
@@ -1231,8 +1307,8 @@ export default function App() {
           </p>;
         }
         return (
-          <><InventoryControlView
-            key={currentClinicId}
+            <><InventoryControlView
+            key={workspaceKey}
             inventory={inventory} 
             clinicName={currentClinicName}
             onAddInventoryItem={createInventoryItem}
@@ -1240,13 +1316,18 @@ export default function App() {
             onDeleteInventoryItem={deleteInventoryItem}
             searchQuery={searchQuery}
             triggerToast={notifyCurrentWorkspace}
+            onListReplaced={setListReplaced}
+            initialItemCode={activeShortcut?.kind === 'stock-item' ? activeShortcut.itemCode : undefined}
             stockAlerts={currentClinicId && canReadClinic ? <StockAlerts
               key={clinicScanKey} online={clinicScanOnline} isCurrent={clinicScanIsCurrent}
+              openOnEntry={activeShortcut?.kind === 'stock-alerts'}
               load={async after => currentClinicId === 'demo-clinic'
                 ? loadDemoClinicScanPage(inventory, item => item.itemCode, after)
                 : loadClinicScanPage(currentClinicId, 'inventory', after)}
             /> : undefined}
             partialData={currentClinicId !== 'demo-clinic'}
+            showBatchPreview={isDemoWorkspace}
+            offline={!online}
             canEdit={canChangeRecords}
           />
           {currentClinicId !== 'demo-clinic' && <PageControls label="inventory"
@@ -1335,7 +1416,11 @@ export default function App() {
       setCurrentClinicId(null);
       setCurrentClinicName('');
       setCurrentClinicRole(null);
+      setActiveTab('dashboard');
+      setSidebarOpen(false);
+      setShortcut(null);
       setPatientToOpen(null);
+      setTreatmentLink(null);
       setSearchQuery('');
       setInviteClinicId('');
       setInviteId('');
@@ -1402,6 +1487,9 @@ export default function App() {
       setCurrentClinicName('');
       setCurrentClinicRole(null);
       setPatientToOpen(null); setSearchQuery('');
+      setSidebarOpen(false);
+      setShortcut(null);
+      setTreatmentLink(null);
       setCurrentUser(sessionUser ? `${sessionUser.displayName} (${sessionUser.email})` : null);
       setActiveTab('dashboard');
       setPatients([]);
@@ -1461,6 +1549,7 @@ export default function App() {
   if (!currentClinicId && sessionUser) {
     return (
       <ClinicWorkspaceScreen
+        key={sessionUser.uid}
         user={sessionUser}
         invitationClinicId={inviteClinicId}
         invitationId={inviteId}
@@ -1471,28 +1560,28 @@ export default function App() {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 overflow-hidden bg-canvas font-sans">
-      {/* Toast Notification Container */}
-      {successToast && (
-        <div id="workspace-toast" role="status" className="fixed bottom-5 right-5 z-[60] flex max-w-[min(460px,calc(100vw-40px))] items-center gap-3 rounded-xl bg-[#173b36] px-5 py-3.5 text-white shadow-[0_12px_36px_#10271e50]">
-          <Sparkles className="w-4 h-4 shrink-0 text-[#9ef2d8]" aria-hidden="true" />
-          <span className="text-[13px] font-medium">{successToast}</span>
-        </div>
-      )}
-
+    <div className="flex min-h-0 flex-1 overflow-hidden bg-canvas font-sans"
+      onKeyDown={event => {
+        if (event.key !== 'Escape' || event.defaultPrevented || !mobileMenuOpen) return;
+        closeMobileNavigation();
+      }}>
       {/* Overlay for mobile devices */}
       {sidebarOpen && (
         <div 
           className="fixed inset-0 bg-slate-900/50 z-40 md:hidden backdrop-blur-sm transition-opacity"
-          onClick={() => setSidebarOpen(false)}
+          onClick={closeMobileNavigation}
         />
       )}
 
       <Sidebar
         activeTab={activeTab} 
-        setActiveTab={tab => { setPatientToOpen(null); setActiveTab(tab); }}
+        setActiveTab={tab => {
+          if (mobileMenuOpen) navigationFocus.current = 'module';
+          navigateTo(tab);
+        }}
         isOpen={sidebarOpen} 
         setIsOpen={setSidebarOpen}
+        onCloseNavigation={closeMobileNavigation}
         currentUser={currentUser}
         currentClinicName={currentClinicName}
         currentClinicRole={currentClinicRole}
@@ -1502,9 +1591,11 @@ export default function App() {
         onLogout={handleLogout}
       />
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div inert={mobileMenuOpen} className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <Header
-          toggleSidebar={() => setSidebarOpen(!sidebarOpen)}
+          toggleSidebar={() => sidebarOpen ? closeMobileNavigation() : setSidebarOpen(true)}
+          sidebarOpen={sidebarOpen}
+          filterLabel={listReplaced || (activeShortcut?.kind === 'record-visit' && canChangeRecords) ? undefined : filterLabels[activeTab]}
           searchQuery={searchQuery}
           setSearchQuery={setSearchQuery}
           currentClinicRole={currentClinicRole}
@@ -1521,11 +1612,17 @@ export default function App() {
           /> : undefined}
         />
 
-        <main tabIndex={-1} className="flex-1 overflow-y-auto px-4 py-6 sm:px-7 sm:py-7">
+        <main ref={mainPane} tabIndex={-1} className="flex-1 overflow-y-auto px-4 py-6 sm:px-7 sm:py-7">
           <div className="mx-auto w-full max-w-[1450px]">
             {renderContent()}
           </div>
         </main>
+        {successToast && (
+          <div id="workspace-toast" role="status" className="pointer-events-none flex shrink-0 items-center gap-3 bg-[#173b36] px-4 py-2 text-white">
+            <Sparkles className="h-4 w-4 shrink-0 text-[#9ef2d8]" aria-hidden="true" />
+            <span className="text-[13px] font-medium">{successToast}</span>
+          </div>
+        )}
       </div>
     </div>
   );

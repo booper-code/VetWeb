@@ -32,7 +32,10 @@ const membershipFromData = (clinicId: string, data: DocumentData): ClinicMembers
   return { clinicId, clinicName: typeof data.clinicName === 'string' ? data.clinicName : 'Untitled clinic', role };
 };
 
-export const listUserClinics = async (uid: string): Promise<ClinicMembership[]> => {
+export const listUserClinics = async (uid: string): Promise<{
+  clinics: ClinicMembership[];
+  serverConfirmed: boolean;
+}> => {
   const { db, fs } = await getHandles();
   const memberships = await fs.getDocs(fs.collection(db, 'users', uid, 'clinics'));
 
@@ -53,9 +56,12 @@ export const listUserClinics = async (uid: string): Promise<ClinicMembership[]> 
     })
   );
 
-  return resolved
-    .filter((membership): membership is ClinicMembership => membership !== null)
-    .sort((a: ClinicMembership, b: ClinicMembership) => a.clinicName.localeCompare(b.clinicName));
+  return {
+    clinics: resolved
+      .filter((membership): membership is ClinicMembership => membership !== null)
+      .sort((a: ClinicMembership, b: ClinicMembership) => a.clinicName.localeCompare(b.clinicName)),
+    serverConfirmed: !memberships.metadata.fromCache && !memberships.metadata.hasPendingWrites,
+  };
 };
 
 /** Creates a clinic and both membership records in one atomic batch. */

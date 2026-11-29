@@ -799,7 +799,9 @@ export const StaffPayrollView = ({
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <div className="relative">
+                  <label htmlFor="payroll-period" className="sr-only">Payroll period</label>
                   <select
+                    id="payroll-period"
                     value={selectedPeriodId}
                     onChange={event => setSelectedPeriodId(event.target.value)}
                     className="appearance-none rounded-xl border border-field-outline bg-field-panel px-3 py-2 pr-8 text-xs font-bold text-content-copy outline-none"

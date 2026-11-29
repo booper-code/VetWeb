@@ -277,18 +277,19 @@ export const SystemSettingsView = ({
             id="inventoryCsvUpload"
             accept=".csv,text/csv"
             disabled={isImporting}
-            className="hidden"
+            aria-describedby="inventory-csv-result"
+            className="peer sr-only"
             onChange={handleCSVFileImport}
           />
 
           <label
             htmlFor="inventoryCsvUpload"
-            className="w-full bg-slate-950 text-white font-bold py-3 rounded-xl hover:bg-slate-800 text-sm transition-all flex items-center justify-center gap-2 shadow-sm mt-4 cursor-pointer"
+            className="w-full bg-slate-950 text-white font-bold py-3 rounded-xl hover:bg-slate-800 text-sm transition-all flex items-center justify-center gap-2 shadow-sm mt-4 cursor-pointer peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-brand-text"
           >
             <Database className="w-4 h-4 text-teal-400" />
             {isImporting ? 'Importing inventory…' : 'Import Inventory CSV'}
           </label>
-          <p role="status" aria-label="Inventory CSV import result" className="text-sm font-medium text-content-secondary">
+          <p id="inventory-csv-result" role="status" aria-label="Inventory CSV import result" className="text-sm font-medium text-content-secondary">
             {isImporting ? 'Importing CSV…' : importResult}
           </p>
         </div>

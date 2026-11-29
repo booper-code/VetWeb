@@ -139,6 +139,25 @@ test('too-short and offline queries do not read cloud pages', async () => {
   } finally { await app.close(); }
 });
 
+test('editing a submitted clinic query removes stale choices without issuing a new read', async () => {
+  let reads = 0;
+  const app = await setup({ load: async () => {
+    reads += 1;
+    return { rows: [patient('one', 'Max One')], next: null };
+  } });
+  try {
+    await app.submit('max');
+    assert.match(app.doc.body.textContent, /Max One/);
+    const input = app.doc.querySelector('form input');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(app.window.HTMLInputElement.prototype, 'value').set.call(input, 'luna');
+      input.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    });
+    assert.doesNotMatch(app.doc.body.textContent, /Max One/);
+    assert.equal(reads, 1);
+  } finally { await app.close(); }
+});
+
 test('a pending dossier open is invalidated when the search panel unmounts', async () => {
   const opening = deferred();
   let opened = false;
