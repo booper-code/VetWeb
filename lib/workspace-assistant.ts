@@ -77,8 +77,8 @@ const help: Array<{ topic: RegExp; message: string; destination: AssistantDestin
     message: 'Open Everyday work → Patients to find a patient and open their record.' },
   { topic: /^(?:the )?(?:inventory|stock alerts)$/, destination: 'inventory',
     message: 'Open Everyday work → Inventory for stock information and alerts.' },
-  { topic: /^(?:the )?end.of.day close$/, destination: 'dashboard',
-    message: 'Owners and editors can open End-of-Day Close from Overview.' },
+  { topic: /^(?:the )?end[- ]of[- ]day (?:report|close)$/, destination: 'dashboard',
+    message: 'Open Overview → End-of-day report.' },
 ];
 
 function parseManilaTime(value: string): string | null {

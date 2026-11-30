@@ -108,7 +108,7 @@ test('overview identifies legacy balances as unverified', { timeout: 30000 }, ()
     await capture(page, 'overview-balances');
     await page.getByText(/Unverified legacy amount: PHP 1,500\.00/).first().waitFor();
     await page.getByText('Unverified legacy amount: PHP 4,500.00', { exact: true }).waitFor();
-    await button(page, 'End-of-Day Close').click();
+    await button(page, 'End-of-day report').click();
     await page.getByRole('region', { name: 'Current outstanding balances' })
       .getByText('PHP 6,000.00', { exact: true }).waitFor();
     await go('Patients');

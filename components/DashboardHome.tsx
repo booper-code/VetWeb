@@ -271,7 +271,7 @@ export const DashboardHome = ({
           {(canOpenClose || canOpenFollowUps || canOpenStockAlerts) && <div className="flex flex-wrap gap-2">
             {canOpenFollowUps && <button type="button" className="vc-btn" onClick={go('follow-ups')}>Follow-up queue</button>}
             {canOpenStockAlerts && <button type="button" className="vc-btn" onClick={onOpenStockAlerts ?? go('inventory')}>Stock alerts</button>}
-            {canOpenClose && <button type="button" className="vc-btn" onClick={go('end-of-day-close')}>End-of-Day Close</button>}
+            {canOpenClose && <button type="button" className="vc-btn" onClick={go('end-of-day-close')}>End-of-day report</button>}
           </div>}
         </div>
 
@@ -394,7 +394,7 @@ export const DashboardHome = ({
         <div className="vc-lead-action flex flex-wrap gap-2">
           {canOpenFollowUps && <button type="button" className="vc-btn" onClick={go('follow-ups')}>Follow-up queue</button>}
           {canOpenStockAlerts && <button type="button" className="vc-btn" onClick={onOpenStockAlerts ?? go('inventory')}>Stock alerts</button>}
-          {canOpenClose && <button type="button" className="vc-btn" onClick={go('end-of-day-close')}>End-of-Day Close</button>}
+          {canOpenClose && <button type="button" className="vc-btn" onClick={go('end-of-day-close')}>End-of-day report</button>}
           <button type="button" onClick={onBookAppointment ?? openAppointments} disabled={!canEdit} className="vc-btn vc-btn-primary">
             <Plus className="h-4 w-4" aria-hidden="true" />
             New appointment

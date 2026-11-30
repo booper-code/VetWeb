@@ -15,8 +15,8 @@ const { outputFiles } = await build({
       const [workspace, setWorkspace] = useState(0);
       return <>
         <button type="button" onClick={() => setWorkspace(value => value + 1)}>Switch fixture clinic</button>
-        <SystemSettingsView key={workspace} inventory={[]} onAddInventoryItem={async () => {}}
-          aiEnabled={enabled} canManageAI isDemo={demo} onSetAIEnabled={async value => setEnabled(value)} triggerToast={() => {}} />
+        <SystemSettingsView key={workspace} inventory={[]} onAddInventoryItem={async () => {}} beginImport={() => null}
+          aiEnabled={enabled} canManageAI canImport isDemo={demo} onSetAIEnabled={async value => setEnabled(value)} triggerToast={() => {}} />
       </>;
     }
     createRoot(document.getElementById('root')).render(<Fixture />);

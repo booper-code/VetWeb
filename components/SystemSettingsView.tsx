@@ -1,13 +1,27 @@
 "use client";
 
-import React, { useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { Sparkles, FileSpreadsheet, Database } from 'lucide-react';
 import type { InventoryItem } from '@/types';
 import { AIProviderSettings } from '@/components/AIProviderSettings';
+import { inventoryValidationError } from '@/lib/record-validation';
+import { ClinicalConflictError } from '@/lib/clinical-mutations';
+
+export type InventoryImportStatus = { fileName: string; message: string | null };
+
+type ImportRow = { line: number; item: InventoryItem; validationError: string | null };
+type ImportPreview = {
+  rows: ImportRow[];
+  duplicates: number[];
+  skipped: number[];
+};
 
 export const SystemSettingsView = ({
   inventory, 
   onAddInventoryItem,
+  importStatus,
+  beginImport,
+  canImport,
   aiEnabled,
   canManageAI,
   isDemo,
@@ -15,7 +29,10 @@ export const SystemSettingsView = ({
   triggerToast 
 }: { 
   inventory: InventoryItem[]; 
-  onAddInventoryItem: (item: InventoryItem, csvBatchId?: string) => Promise<void>;
+  onAddInventoryItem: (item: InventoryItem, csv: { batchId?: string }) => Promise<void>;
+  importStatus?: InventoryImportStatus;
+  beginImport: (fileName: string) => ((message: string) => void) | null;
+  canImport: boolean;
   aiEnabled: boolean;
   canManageAI: boolean;
   isDemo: boolean;
@@ -24,8 +41,29 @@ export const SystemSettingsView = ({
 }) => {
   const [isSavingToggle, setIsSavingToggle] = useState(false);
   const [toggleError, setToggleError] = useState('');
-  const [isImporting, setIsImporting] = useState(false);
+  const [isReading, setIsReading] = useState(false);
+  const [preview, setPreview] = useState<ImportPreview | null>(null);
+  const [csvName, setCsvName] = useState('');
   const [importResult, setImportResult] = useState('');
+  const isWriting = importStatus?.message === null;
+  const importBusy = useRef(false);
+  const importAccess = useRef<symbol | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const reviewHeading = useRef<HTMLHeadingElement>(null);
+  const result = useRef<HTMLParagraphElement>(null);
+
+  useLayoutEffect(() => {
+    importAccess.current = canImport ? Symbol() : null;
+    return () => { importAccess.current = null; };
+  }, [canImport]);
+  useLayoutEffect(() => { if (preview) reviewHeading.current?.focus(); }, [preview]);
+  if (!canImport && preview) {
+    setPreview(null);
+    setCsvName('');
+  }
+  const invalidIndex = preview?.rows.findIndex(row => row.validationError) ?? -1;
+  const firstInvalid = invalidIndex === -1 ? undefined : preview?.rows[invalidIndex];
+  const readyCount = invalidIndex === -1 ? preview?.rows.length ?? 0 : invalidIndex;
 
   const parseCSVLine = (line: string) => {
     const result: string[] = [];
@@ -74,137 +112,167 @@ export const SystemSettingsView = ({
     return 'Medicine';
   };
 
-  const handleCSVFileImport = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleCSVFileImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const input = e.currentTarget;
     const file = input.files?.[0];
-    if (!file || isImporting) return;
+    input.value = '';
+    const access = importAccess.current;
+    if (!file || !access || isWriting || importBusy.current) return;
+    setPreview(null);
+    setCsvName(file.name);
     if (file.size > 2 * 1024 * 1024) {
       setImportResult('CSV files must be at most 2 MB. Nothing was imported.');
-      input.value = '';
       return;
     }
 
     setImportResult('');
-    setIsImporting(true);
-    const finishImport = () => {
-      input.value = '';
-      setIsImporting(false);
-    };
-    const reader = new FileReader();
-    reader.onerror = reader.onabort = () => {
-      setImportResult('CSV file could not be read. Nothing was imported.');
-      finishImport();
-    };
+    importBusy.current = true;
+    setIsReading(true);
+    try {
+      const text = await file.text();
+      if (importAccess.current !== access) return;
+      const rows = text
+        .split(/\r?\n/)
+        .map((row, index) => ({ text: row.trim(), line: index + 1 }))
+        .filter(row => row.text);
 
-    reader.onload = async () => {
-      let savedCount = 0;
-      try {
-        const text = String(reader.result || '');
-        const rows = text
-          .split(/\r?\n/)
-          .map((row, index) => ({ text: row.trim(), line: index + 1 }))
-          .filter(row => row.text);
-
-        if (rows.length < 2) {
-          setImportResult('CSV import failed. File has no data rows.');
-          return;
-        }
-
-        const headerValues = parseCSVLine(rows[0].text);
-        if (!headerValues) {
-          setImportResult(`CSV row ${rows[0].line}: invalid field quoting. Nothing was imported.`);
-          return;
-        }
-        const headers = headerValues.map(header =>
-          header.toLowerCase().replace(/\s+/g, '').trim()
-        );
-
-        const getValue = (values: string[], possibleHeaders: string[]) => {
-          for (const header of possibleHeaders) {
-            const index = headers.indexOf(header);
-            if (index !== -1) return values[index] || '';
-          }
-          return '';
-        };
-
-        const existingCodes = new Set(inventory.map(item => item.itemCode));
-        const importedItems: InventoryItem[] = [];
-
-        if (rows.length > 501) throw new Error('Import at most 500 inventory rows at a time.');
-        for (const row of rows.slice(1)) {
-          const values = parseCSVLine(row.text);
-          if (!values) {
-            setImportResult(`CSV row ${row.line}: invalid field quoting. Nothing was imported.`);
-            return;
-          }
-
-          const itemName = getValue(values, ['itemname', 'name', 'description']);
-          if (!itemName) continue;
-
-          const category = normalizeCategory(
-            getValue(values, ['category', 'type', 'classification'])
-          );
-
-          const isService = category === 'Service' || category === 'Grooming';
-          const rawStock = getValue(values, ['stock', 'quantity', 'qty']);
-          const stock = isService ? 999 : Number(rawStock);
-          if (!isService && (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(rawStock) || !Number.isFinite(stock))) {
-            setImportResult(`CSV row ${row.line}: stock must be a non-negative number. Nothing was imported.`);
-            return;
-          }
-
-          const rawCode = getValue(values, ['itemcode', 'code', 'sku']);
-          const prefix = isService ? 'SRV' : 'ITM';
-          const generatedCode = `${prefix}-CSV-${crypto.randomUUID()}`;
-          const itemCode = rawCode || generatedCode;
-
-          if (existingCodes.has(itemCode)) continue;
-
-          existingCodes.add(itemCode);
-
-          const buyingPrice = isService
-            ? 0
-            : Number(getValue(values, ['buyingprice', 'buying', 'cost'])) || 0;
-
-          const sellingPrice =
-            Number(getValue(values, ['sellingprice', 'selling', 'price', 'servicefee', 'fee'])) || 0;
-
-          const threshold = isService
-            ? 0
-            : Number(getValue(values, ['threshold', 'alertthreshold', 'lowstockalert'])) || 0;
-
-          importedItems.push({
-            itemCode,
-            itemName,
-            category,
-            stock,
-            buyingPrice,
-            sellingPrice,
-            threshold
-          });
-        }
-
-        if (importedItems.length === 0) {
-          setImportResult('No new valid inventory items found in CSV.');
-          return;
-        }
-
-        const batchId = process.env.NEXT_PUBLIC_CSV_IMPORT_RECEIPTS === '1' && !isDemo ? crypto.randomUUID() : undefined;
-        for (const item of importedItems) {
-          await onAddInventoryItem(item, batchId);
-          savedCount += 1;
-        }
-
-        setImportResult(`Imported ${savedCount} inventory item/s from CSV.`);
-      } catch (error) {
-        console.error("CSV import failed:", error);
-        setImportResult(`CSV import stopped after ${savedCount} saved item(s). ${error instanceof Error ? error.message : 'Check the file and retry.'}`);
-      } finally {
-        finishImport();
+      if (rows.length < 2) {
+        setImportResult('CSV import failed. File has no data rows.');
+        return;
       }
-    };
 
-    reader.readAsText(file);
+      const headerValues = parseCSVLine(rows[0].text);
+      if (!headerValues) {
+        setImportResult(`CSV row ${rows[0].line}: invalid field quoting. Nothing was imported.`);
+        return;
+      }
+      const headers = headerValues.map(header => header.toLowerCase().replace(/\s+/g, '').trim());
+
+      const getValue = (values: string[], possibleHeaders: string[]) => {
+        for (const header of possibleHeaders) {
+          const index = headers.indexOf(header);
+          if (index !== -1) return values[index] || '';
+        }
+        return '';
+      };
+
+      const existingCodes = new Set(inventory.map(item => item.itemCode));
+      const importedItems: ImportRow[] = [];
+      const duplicates: number[] = [];
+      const skipped: number[] = [];
+
+      if (rows.length > 501) {
+        setImportResult('Import at most 500 inventory rows at a time. Nothing was imported.');
+        return;
+      }
+      for (const row of rows.slice(1)) {
+        const values = parseCSVLine(row.text);
+        if (!values) {
+          setImportResult(`CSV row ${row.line}: invalid field quoting. Nothing was imported.`);
+          return;
+        }
+
+        const itemName = getValue(values, ['itemname', 'name', 'description']);
+        if (!itemName) {
+          skipped.push(row.line);
+          continue;
+        }
+
+        const category = normalizeCategory(getValue(values, ['category', 'type', 'classification']));
+        const isService = category === 'Service' || category === 'Grooming';
+        const rawStock = getValue(values, ['stock', 'quantity', 'qty']);
+        const stock = isService ? 999 : Number(rawStock);
+        if (!isService && (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(rawStock) || !Number.isFinite(stock))) {
+          setImportResult(`CSV row ${row.line}: stock must be a non-negative number. Nothing was imported.`);
+          return;
+        }
+
+        const rawCode = getValue(values, ['itemcode', 'code', 'sku']);
+        const prefix = isService ? 'SRV' : 'ITM';
+        const itemCode = rawCode || `${prefix}-CSV-${crypto.randomUUID()}`;
+
+        if (existingCodes.has(itemCode)) {
+          duplicates.push(row.line);
+          continue;
+        }
+        existingCodes.add(itemCode);
+
+        const buyingPrice = isService ? 0 : Number(getValue(values, ['buyingprice', 'buying', 'cost'])) || 0;
+        const sellingPrice = Number(getValue(values, ['sellingprice', 'selling', 'price', 'servicefee', 'fee'])) || 0;
+        const threshold = isService ? 0 : Number(getValue(values, ['threshold', 'alertthreshold', 'lowstockalert'])) || 0;
+        const item = { itemCode, itemName, category, stock, buyingPrice, sellingPrice, threshold };
+        importedItems.push({ line: row.line, item, validationError: inventoryValidationError(item) });
+      }
+
+      if (importedItems.length === 0) setImportResult('No new valid inventory items found in CSV.');
+      setPreview({ rows: importedItems, duplicates, skipped });
+    } catch {
+      if (importAccess.current === access) setImportResult('CSV file could not be read. Nothing was imported.');
+    } finally {
+      importBusy.current = false;
+      setIsReading(false);
+    }
+  };
+
+  const confirmImport = async () => {
+    const access = importAccess.current;
+    if (!preview || readyCount === 0 || !access || isWriting || importBusy.current) return;
+    const { rows } = preview;
+    const loadedCodes = new Set(inventory.map(item => item.itemCode));
+    if (rows.slice(0, readyCount).some(({ item }) => loadedCodes.has(item.itemCode))) {
+      setPreview(null);
+      setImportResult('The loaded catalog changed. Choose the CSV again to review duplicates. Nothing was imported.');
+      fileInput.current?.focus();
+      return;
+    }
+
+    const finishImport = beginImport(csvName);
+    if (!finishImport) return;
+    importBusy.current = true;
+    setPreview(null);
+    setCsvName('');
+    setImportResult('');
+    result.current?.focus();
+    let savedCount = 0;
+    let attempted: ImportRow | undefined;
+    let rejected: { row: ImportRow; reason: string } | undefined;
+    try {
+      const batchId = process.env.NEXT_PUBLIC_CSV_IMPORT_RECEIPTS === '1' && !isDemo ? crypto.randomUUID() : undefined;
+      for (const row of rows) {
+        if (importAccess.current !== access) break;
+        if (row.validationError) {
+          rejected = { row, reason: row.validationError };
+          break;
+        }
+        attempted = row;
+        await onAddInventoryItem(row.item, { batchId });
+        savedCount += 1;
+        attempted = undefined;
+      }
+    } catch (error) {
+      console.error('CSV import stopped:', error);
+      if (attempted && error instanceof ClinicalConflictError) {
+        rejected = { row: attempted, reason: 'The SKU already exists or is reserved by a deleted item. Use an unused SKU.' };
+        attempted = undefined;
+      } else if (attempted && error instanceof Error && 'code' in error && error.code === 'permission-denied') {
+        rejected = { row: attempted, reason: 'The clinic denied permission to save this item.' };
+        attempted = undefined;
+      }
+    } finally {
+      if (savedCount === rows.length) {
+        finishImport(`Imported ${savedCount} inventory item/s from CSV.`);
+      } else {
+        const describe = ({ line, item }: ImportRow) => `row ${line} (${item.itemCode})`;
+        const outcome = attempted
+          ? `Outcome unconfirmed for ${describe(attempted)}. Check that code in the catalog before importing this row again.`
+          : rejected
+            ? `Rejected before save: ${describe(rejected.row)}. ${rejected.reason}`
+            : 'Import could not continue. No further writes were started.';
+        const unattempted = rows.slice(savedCount + (attempted || rejected ? 1 : 0));
+        finishImport(`Import stopped. Confirmed saved: ${savedCount}. ${outcome} Not attempted: ${unattempted.length}${unattempted.length ? ` (CSV lines ${unattempted.map(({ line }) => line).join(', ')})` : ''}.`);
+      }
+      importBusy.current = false;
+    }
   };
 
   return (
@@ -273,10 +341,11 @@ export const SystemSettingsView = ({
             </p>
           </div>
           <input
+            ref={fileInput}
             type="file"
             id="inventoryCsvUpload"
             accept=".csv,text/csv"
-            disabled={isImporting}
+            disabled={!canImport || isReading || isWriting}
             aria-describedby="inventory-csv-result"
             className="peer sr-only"
             onChange={handleCSVFileImport}
@@ -284,14 +353,48 @@ export const SystemSettingsView = ({
 
           <label
             htmlFor="inventoryCsvUpload"
-            className="w-full bg-slate-950 text-white font-bold py-3 rounded-xl hover:bg-slate-800 text-sm transition-all flex items-center justify-center gap-2 shadow-sm mt-4 cursor-pointer peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-brand-text"
+            className="w-full bg-slate-950 text-white font-bold py-3 rounded-xl hover:bg-slate-800 text-sm transition-all flex items-center justify-center gap-2 shadow-sm mt-4 cursor-pointer peer-disabled:cursor-not-allowed peer-disabled:opacity-60 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-brand-text"
           >
             <Database className="w-4 h-4 text-teal-400" />
-            {isImporting ? 'Importing inventory…' : 'Import Inventory CSV'}
+            Choose inventory CSV
           </label>
-          <p id="inventory-csv-result" role="status" aria-label="Inventory CSV import result" className="text-sm font-medium text-content-secondary">
-            {isImporting ? 'Importing CSV…' : importResult}
+          {!canImport && <p className="vc-note">Inventory import requires an online clinic session. Reconnect and choose the file again to review it.</p>}
+          {!preview && csvName && <p className="break-words text-sm font-semibold">{csvName}</p>}
+          <p ref={result} tabIndex={-1} id="inventory-csv-result" role="status" aria-label="Inventory CSV import result" className="text-sm font-medium text-content-secondary break-words">
+            {isReading ? 'Reading CSV…' : importResult}
+            {importStatus && <span className="block">
+              <strong>{importStatus.fileName}: </strong>
+              <span>{importStatus.message ?? 'Importing CSV…'}</span>
+            </span>}
           </p>
+          {preview && <section aria-labelledby="inventory-csv-review" className="min-w-0 space-y-3 rounded-xl border border-outline-soft p-3">
+            <h4 ref={reviewHeading} tabIndex={-1} id="inventory-csv-review" className="font-bold text-content-heading">Review inventory CSV</h4>
+            <p className="break-words font-semibold">{csvName}</p>
+            <p>{readyCount} new ready to import · {preview.duplicates.length} duplicate · {preview.skipped.length} skipped</p>
+            <p className="vc-note">Duplicate codes were checked against this file and loaded catalog items only. Items save one at a time.</p>
+            {firstInvalid && <p className="break-words text-sm text-danger-text">
+              CSV row {firstInvalid.line}: {firstInvalid.validationError} Import stops before this row. Correct the CSV to include this and later rows.
+            </p>}
+            {preview.duplicates.length > 0 && <p className="vc-note break-words">Duplicate codes on CSV lines: {preview.duplicates.join(', ')}.</p>}
+            {preview.skipped.length > 0 && <p className="vc-note break-words">Missing item names on CSV lines: {preview.skipped.join(', ')}.</p>}
+            {readyCount > 0 && <details>
+              <summary className="cursor-pointer font-medium">See new items</summary>
+              <ul className="mt-1 max-h-48 overflow-auto text-sm">
+                {preview.rows.slice(0, readyCount).map(({ line, item }) => <li key={line} className="break-words border-b border-hairline py-1">
+                  Row {line}: {item.itemName} ({item.itemCode}) · {item.category}
+                  {item.category === 'Medicine' || item.category === 'Supplies' ? ` · ${item.stock} in stock` : ''}
+                </li>)}
+              </ul>
+            </details>}
+            <div className="flex flex-wrap gap-2">
+              {readyCount > 0 && <button type="button" className="vc-btn vc-btn-primary" onClick={confirmImport}>Import {readyCount} {readyCount === 1 ? 'item' : 'items'}</button>}
+              <button type="button" className="vc-btn" onClick={() => {
+                setPreview(null);
+                setImportResult('Import cancelled. Nothing was imported.');
+                fileInput.current?.focus();
+              }}>Cancel</button>
+            </div>
+          </section>}
         </div>
 
       </div>

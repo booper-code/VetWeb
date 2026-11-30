@@ -1,4 +1,4 @@
-import type { DocumentData, Firestore, Transaction } from 'firebase/firestore';
+import type { DocumentData, Firestore, Transaction, TransactionOptions } from 'firebase/firestore';
 import { initializeFirebase } from '@/lib/firebase';
 
 const payrollCollections = ['staff', 'payProfiles', 'payrollPeriods'] as const;
@@ -32,12 +32,12 @@ export type ClinicalMutation = {
   inventoryImportBatchId?: string;
 };
 
-export async function mutateClinicalRecord(input: ClinicalMutation): Promise<{ id: string; revision: number }> {
-  return (await mutateClinicalRecords([input]))[0];
+export async function mutateClinicalRecord(input: ClinicalMutation, options?: TransactionOptions): Promise<{ id: string; revision: number }> {
+  return (await mutateClinicalRecords([input], options))[0];
 }
 
 /** Bounded multi-record commit: stock and patient billing cannot partially save. */
-export async function mutateClinicalRecords(inputs: ClinicalMutation[]): Promise<{ id: string; revision: number }[]> {
+export async function mutateClinicalRecords(inputs: ClinicalMutation[], options?: TransactionOptions): Promise<{ id: string; revision: number }[]> {
   const { db: initializedDb, firestore: initializedModule, auth } = await initializeFirebase();
   const db = initializedDb as Firestore | null;
   const fs = initializedModule as typeof import('firebase/firestore') | null;
@@ -57,7 +57,7 @@ export async function mutateClinicalRecords(inputs: ClinicalMutation[]): Promise
       throw new Error('The signed-in account changed. Reopen the record before saving.');
     }
     return stage(uid);
-  });
+  }, options);
 }
 
 /** Read and validate before staging writes in the caller's transaction. */

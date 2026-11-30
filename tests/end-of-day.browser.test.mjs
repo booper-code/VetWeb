@@ -41,7 +41,7 @@ test('exported demo close separates paid-in-full settlements, visit links, and l
     await page.getByPlaceholder('Enter your password').fill('admin123');
     await page.getByRole('button', { name: 'Sign In', exact: true }).click();
     const nav = page.getByRole('navigation', { name: 'Everyday work' });
-    const close = page.getByRole('button', { name: 'End-of-Day Close', exact: true });
+    const close = page.getByRole('button', { name: 'End-of-day report', exact: true });
     const reportDate = page.getByLabel('Business day (Asia/Manila)');
     const region = name => page.getByRole('region', { name, exact: true });
     const collections = region('Recorded collections');

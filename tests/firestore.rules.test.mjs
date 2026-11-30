@@ -686,13 +686,17 @@ try {
   await denied('an old app cannot post a payout without updating a confirmed limit', () =>
     pay(payoutEntry('old-client-payment'), 1000, 2));
   await assert.rejects(confirmPayrollPayoutLimit(clinicId, payoutPeriod.id, staff.id, {
-    approvedMinor: 333333, paidMinor: 0, unassignedPaidMinor: 0
+    approvedMinor: 333333, paidMinor: 0, unassignedPaidMinor: 0, availableMinor: 0
   }, payrollActor), /payroll changed/i);
   await assert.rejects(confirmPayrollPayoutLimit(clinicId, payoutPeriod.id, staff.id, {
-    approvedMinor: 283333, paidMinor: 100, unassignedPaidMinor: 100
+    approvedMinor: 283333, paidMinor: 100, unassignedPaidMinor: 100, availableMinor: 0
   }, payrollActor), /older unassigned payouts/i);
+  await assert.rejects(confirmPayrollPayoutLimit(clinicId, payoutPeriod.id, staff.id, {
+    approvedMinor: 283333, paidMinor: 0, unassignedPaidMinor: 0, availableMinor: 100
+  }, payrollActor), /payroll changed/i);
+  assert.equal((await getDoc(payoutLimit)).exists(), false);
   await confirmPayrollPayoutLimit(clinicId, payoutPeriod.id, staff.id, {
-    approvedMinor: 283333, paidMinor: 0, unassignedPaidMinor: 0
+    approvedMinor: 283333, paidMinor: 0, unassignedPaidMinor: 0, availableMinor: 0
   }, payrollActor);
   assert.equal((await getDoc(payoutLimit)).data().confirmedBy, editor.uid);
   await denied('an old app cannot bypass an existing payout limit', () =>
@@ -701,6 +705,12 @@ try {
   await denied('a limit cannot be changed outside its ledger write', () => updateDoc(payoutLimit, { paidMinor: 100 }));
   await pay(payoutEntry('first-split-payment'), 600.29, 2, 60029);
   assert.equal((await getDoc(payoutLimit)).data().paidMinor, 60029);
+  await assert.rejects(appendPayrollEntry({
+    clinicId, actor: payrollActor, type: 'payout', direction: 'out', staff, amount: 100, periodId: payoutPeriod.id,
+    reviewedLimit: { approvedMinor: 283333, paidMinor: 0 }
+  }), /payroll changed.*review/is, 'a still-affordable payout must reject a stale review');
+  assert.equal((await getDoc(payoutLimit)).data().paidMinor, 60029);
+  assert.equal((await getDoc(ledgerHead)).data().seq, 2);
   await denied('an over-limit split payout and its balance change are rejected atomically', () =>
     pay(payoutEntry('over-limit-payment'), 2233.05, 3, 283334));
   await denied('a payout cannot use an understated balance change', () =>
@@ -713,11 +723,13 @@ try {
     expectedUid: editor.uid, action: 'save', data: { status: 'closed', closedAt: serverTimestamp() }
   }));
   await appendPayrollEntry({
-    clinicId, actor: payrollActor, type: 'payout', direction: 'out', staff, amount: 2233.04, periodId: payoutPeriod.id
+    clinicId, actor: payrollActor, type: 'payout', direction: 'out', staff, amount: 2233.04, periodId: payoutPeriod.id,
+    reviewedLimit: { approvedMinor: 283333, paidMinor: 60029 }
   });
   await closePayrollPeriod(clinicId, payoutPeriod.id, payoutPeriod.revision, payrollActor);
   await assert.rejects(appendPayrollEntry({
-    clinicId, actor: payrollActor, type: 'payout', direction: 'out', staff, amount: 1, periodId: payoutPeriod.id
+    clinicId, actor: payrollActor, type: 'payout', direction: 'out', staff, amount: 1, periodId: payoutPeriod.id,
+    reviewedLimit: { approvedMinor: 283333, paidMinor: 283333 }
   }), /period is closed/i);
   assert.equal((await getDoc(payoutLimit)).data().paidMinor, 283333);
 

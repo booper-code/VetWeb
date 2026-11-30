@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BadgeCheck,
@@ -111,6 +111,16 @@ type StaffDraft = {
   rate: string;
 };
 
+type PayrollReview = {
+  member: StaffMember;
+  period: PayrollPeriod;
+  approvedMinor: number;
+  paidMinor: number;
+} & (
+  | { kind: 'limit'; availableMinor: number }
+  | { kind: 'payout'; requestedMinor: number; source: 'calculated' | 'manual'; note: string }
+);
+
 const emptyStaffDraft = (): StaffDraft => ({
   name: '',
   kind: 'employee',
@@ -174,6 +184,30 @@ export const StaffPayrollView = ({
   const [ledgerDirection, setLedgerDirection] = useState<'in' | 'out'>('out');
   const [ledgerAmount, setLedgerAmount] = useState('');
   const [ledgerNote, setLedgerNote] = useState('');
+  const [review, setReview] = useState<PayrollReview | null>(null);
+  const [reconciledAmount, setReconciledAmount] = useState('0');
+  const [reviewError, setReviewError] = useState('');
+  const reviewDialog = useRef<HTMLDialogElement>(null);
+  const reviewCancel = useRef<HTMLButtonElement>(null);
+  const reviewOrigin = useRef<HTMLElement | null>(null);
+  const reviewBusy = useRef(false);
+  const payrollHeading = useRef<HTMLHeadingElement>(null);
+
+  useLayoutEffect(() => {
+    const dialog = reviewDialog.current;
+    if (review && dialog && !dialog.open) {
+      dialog.showModal();
+      reviewCancel.current?.focus();
+    }
+  }, [review]);
+
+  const closeReview = () => {
+    reviewDialog.current?.close();
+    setReview(null);
+    const origin = reviewOrigin.current;
+    if (origin?.isConnected && !origin.matches(':disabled')) origin.focus();
+    else payrollHeading.current?.focus();
+  };
 
   useEffect(() => {
     let active = true;
@@ -233,6 +267,19 @@ export const StaffPayrollView = ({
     ? limitSnapshot.limits
     : null;
   const hasUnpaidLimit = limits !== null && Object.values(limits).some(limit => limit.paidMinor < limit.approvedMinor);
+  const currentReviewLimit = review ? limits?.[review.member.id] : undefined;
+  const staleReview = review && (!canManagePayroll || !selectedPeriodIsOpen || selectedPeriod?.id !== review.period.id
+    || !staff.some(member => member.id === review.member.id && member.active)
+    || !limits || (review.kind === 'limit' ? !!currentReviewLimit
+      : currentReviewLimit?.approvedMinor !== review.approvedMinor || currentReviewLimit?.paidMinor !== review.paidMinor));
+  const reviewRemaining = review ? review.approvedMinor - review.paidMinor : 0;
+  let reconciledMinor: number | null = 0;
+  if (review?.kind === 'limit' && review.availableMinor > 0) {
+    try { reconciledMinor = parsePhpMinor(reconciledAmount); }
+    catch { reconciledMinor = null; }
+  }
+  const invalidReconciliation = review?.kind === 'limit'
+    && (reconciledMinor === null || reconciledMinor > Math.min(review.availableMinor, reviewRemaining));
 
   useEffect(() => {
     if (!clinicId || !selectedPeriodId || !canManagePayroll) return;
@@ -424,15 +471,25 @@ export const StaffPayrollView = ({
 
   const handleAddLedgerEntry = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!clinicId || !user || !isCurrent()) return;
+    if (!clinicId || !user || !canManagePayroll || !isCurrent() || isWorking || reviewBusy.current) return;
 
     const member = staff.find(item => item.id === ledgerStaffId);
     if (!member) {
       setError('Choose a staff member.');
       return;
     }
-    if (ledgerType === 'payout' && !selectedPeriodIsOpen) {
-      setError('Choose an open payroll period before recording a salary payout.');
+    if (ledgerType === 'payout') {
+      if (!selectedPeriodIsOpen || !selectedPeriod) {
+        setError('Choose an open payroll period before recording a salary payout.');
+        return;
+      }
+      let requestedMinor: number;
+      try { requestedMinor = parsePhpMinor(String(Number(ledgerAmount))); }
+      catch (amountError) {
+        setError((amountError as Error).message);
+        return;
+      }
+      openPayoutReview(member, selectedPeriod, requestedMinor, 'manual', ledgerNote);
       return;
     }
 
@@ -465,87 +522,98 @@ export const StaffPayrollView = ({
     }
   };
 
-  const handleConfirmPayoutLimit = async (member: StaffMember) => {
-    if (!clinicId || !user || !selectedPeriodIsOpen || !selectedPeriod || !limits || !isCurrent()) return;
+  const openLimitReview = async (member: StaffMember) => {
+    if (!clinicId || !user || !canManagePayroll || !selectedPeriodIsOpen || !selectedPeriod || !limits
+      || limits[member.id] || !isCurrent() || isWorking || reviewBusy.current) return;
     const { approvedMinor, paidMinor, unassignedMinor, remaining } = payrollBalanceForPeriod(
       profiles[member.id], selectedPeriod, entries, member.id
     );
     if (remaining <= 0) return;
 
+    reviewOrigin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    reviewBusy.current = true;
     setError('');
     setIsWorking(true);
     try {
-      let unassignedPaidMinor = 0;
       const appliedMinor = unassignedMinor > 0 ? await loadReconciledPayrollAmount(clinicId, member.id, payrollActor) : 0;
-      const availableMinor = Math.max(unassignedMinor - appliedMinor, 0);
-      if (availableMinor > 0) {
-        const amount = window.prompt(
-          `${member.name} has ${currency(availableMinor / 100)} left to assign from older payouts without a period. `
-          + `Enter how much of those payouts belongs to ${selectedPeriod.startDate} to ${selectedPeriod.endDate}. Enter 0 if none.`
-        );
-        if (amount === null) return;
-        unassignedPaidMinor = parsePhpMinor(amount);
-        if (unassignedPaidMinor > availableMinor || paidMinor + unassignedPaidMinor > approvedMinor) {
-          setError('The reconciled amount cannot exceed the older unassigned payouts or the total pay for this period.');
-          return;
-        }
-      }
-      const reconciledPaidMinor = paidMinor + unassignedPaidMinor;
-      if (!window.confirm(
-        `Confirm ${currency(approvedMinor / 100)} total pay for ${member.name} (${selectedPeriod.startDate} to ${selectedPeriod.endDate})?\n`
-        + `Already paid: ${currency(reconciledPaidMinor / 100)}. Remaining: ${currency((approvedMinor - reconciledPaidMinor) / 100)}.\n`
-        + 'This locks the payout limit. It does not record a payment.'
-      )) return;
-
-      await confirmPayrollPayoutLimit(clinicId, selectedPeriod.id, member.id, {
-        approvedMinor, paidMinor: reconciledPaidMinor, unassignedPaidMinor
-      }, payrollActor);
-      if (isCurrent()) triggerToast(`Payout limit confirmed for ${member.name}.`);
+      if (!isCurrent()) return;
+      setReconciledAmount('0');
+      setReviewError('');
+      setReview({ kind: 'limit', member, period: selectedPeriod, approvedMinor, paidMinor, availableMinor: Math.max(unassignedMinor - appliedMinor, 0) });
     } catch (confirmationError) {
       if (!isCurrent()) return;
       console.error('[Staff & payroll] Failed to confirm payout limit:', confirmationError);
       await refreshLedger();
-      if (isCurrent()) setError(confirmationError instanceof Error ? confirmationError.message : 'Could not confirm the payout limit.');
+      if (isCurrent()) setError('Could not prepare the payout limit. Reopen Staff & Payroll and review the current amounts.');
     } finally {
+      reviewBusy.current = false;
       setIsWorking(false);
     }
   };
 
-  const handleRecordPayout = async (member: StaffMember) => {
-    if (!clinicId || !user || !selectedPeriodIsOpen || !selectedPeriod || !isCurrent()) return;
-
-    const limit = limits?.[member.id];
-    if (!limit) return;
-    const remaining = (limit.approvedMinor - limit.paidMinor) / 100;
-
-    if (remaining <= 0) {
-      triggerToast('Nothing to release for this staff member in this period.');
+  const openPayoutReview = (member: StaffMember, period: PayrollPeriod, requestedMinor: number, source: 'calculated' | 'manual', note: string) => {
+    if (!clinicId || !user || !canManagePayroll || !isCurrent() || isWorking || reviewBusy.current) return;
+    setError('');
+    if (!limits) {
+      setError('Waiting for confirmed payout limits. Reopen Staff & Payroll if they do not load.');
       return;
     }
-    if (!window.confirm(`Record a payout of ${currency(remaining)} to ${member.name}?`)) return;
+    const limit = limits?.[member.id];
+    if (!limit) {
+      setError('Confirm the payout limit for this staff member first.');
+      return;
+    }
+    const remainingMinor = limit.approvedMinor - limit.paidMinor;
+    if (remainingMinor <= 0 || requestedMinor <= 0 || requestedMinor > remainingMinor) {
+      setError(remainingMinor <= 0 ? 'No pay remains for this staff member in this period.'
+        : requestedMinor <= 0 ? 'Enter an amount greater than zero.'
+          : `Only ${currency(remainingMinor / 100)} remains payable for this staff member in this period.`);
+      return;
+    }
+    reviewOrigin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setReviewError('');
+    setReview({ kind: 'payout', member, period, ...limit, requestedMinor, source, note });
+  };
 
+  const confirmReview = async () => {
+    if (!review || !clinicId || !user || !isCurrent() || staleReview || invalidReconciliation || reviewError
+      || reviewBusy.current || isWorking) return;
+    reviewBusy.current = true;
     setIsWorking(true);
-    setError('');
+    const { member, period, approvedMinor, paidMinor } = review;
     try {
-      const entry = await appendPayrollEntry({
-        clinicId,
-        actor: payrollActor,
-        type: 'payout',
-        direction: 'out',
-        staff: member,
-        amount: remaining,
-        periodId: selectedPeriod.id,
-        note: `Payroll ${selectedPeriod.startDate} to ${selectedPeriod.endDate}`
-      });
-      await showSavedEntry(entry);
+      if (review.kind === 'limit') {
+        const unassignedPaidMinor = reconciledMinor ?? 0;
+        await confirmPayrollPayoutLimit(clinicId, period.id, member.id, {
+          approvedMinor, paidMinor: paidMinor + unassignedPaidMinor, unassignedPaidMinor, availableMinor: review.availableMinor
+        }, payrollActor);
+        if (isCurrent()) triggerToast(`Payout limit confirmed for ${member.name}.`);
+      } else {
+        const entry = await appendPayrollEntry({
+          clinicId, actor: payrollActor, type: 'payout', direction: 'out', staff: member,
+          amount: review.requestedMinor / 100, periodId: period.id, note: review.note,
+          reviewedLimit: { approvedMinor, paidMinor }
+        });
+        await showSavedEntry(entry);
+        if (!isCurrent()) return;
+        if (review.source === 'manual') {
+          setLedgerAmount('');
+          setLedgerNote('');
+          triggerToast('Ledger entry recorded.');
+        } else {
+          triggerToast(`Payout recorded for ${member.name}.`);
+        }
+      }
+      if (isCurrent()) closeReview();
+    } catch (saveError) {
       if (!isCurrent()) return;
-      triggerToast(`Payout recorded for ${member.name}.`);
-    } catch (payoutError) {
+      console.error('[Staff & payroll] Review was not confirmed:', saveError);
+      await refreshLedger();
       if (!isCurrent()) return;
-      console.error('[Staff & payroll] Failed to record payout:', payoutError);
-      if (payoutError instanceof PayrollPayoutLimitError) await refreshLedger();
-      setError(payoutError instanceof Error ? payoutError.message : 'Could not record the payout.');
+      const message = saveError instanceof PayrollPayoutLimitError ? saveError.message : 'The result could not be confirmed.';
+      setReviewError(`${message} Close this review and check the latest payroll amounts and ledger before trying again. Reopen Staff & Payroll to refresh the period if needed.`);
     } finally {
+      reviewBusy.current = false;
       setIsWorking(false);
     }
   };
@@ -567,7 +635,7 @@ export const StaffPayrollView = ({
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="text-2xl font-bold text-content-heading">Staff &amp; Payroll</h2>
+          <h2 ref={payrollHeading} tabIndex={-1} className="text-2xl font-bold text-content-heading">Staff &amp; Payroll</h2>
           <p className="text-content-hint font-medium">
             {clinicName || 'Clinic'} roster, pay rates, advances, and an append-only payroll ledger.
           </p>
@@ -588,6 +656,69 @@ export const StaffPayrollView = ({
           {error}
         </div>
       )}
+
+      {review && <dialog
+        ref={reviewDialog}
+        aria-labelledby="payroll-review-title"
+        className="fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-auto rounded-2xl border border-outline-soft bg-panel p-5 text-content-copy shadow-xl backdrop:bg-black/50"
+        onCancel={event => {
+          event.preventDefault();
+          if (!reviewBusy.current) closeReview();
+        }}
+      >
+        <div className="space-y-4">
+          <h3 id="payroll-review-title" className="text-lg font-bold text-content-heading">
+            {review.kind === 'limit' ? 'Review payout limit' : 'Review salary payout'}
+          </h3>
+          <p className="break-words"><strong>{review.member.name}</strong>{review.member.position && ` · ${review.member.position}`}</p>
+          <p className="text-sm">Payroll period: <strong>{review.period.startDate} to {review.period.endDate}</strong></p>
+          <p className="vc-note">{review.kind === 'limit'
+            ? 'Confirming locks the payout limit for this period. It does not record a payment.'
+            : 'Confirming records this payout in the payroll ledger. It does not send money.'}</p>
+          {review.kind === 'limit' && review.availableMinor > 0 && <div className="space-y-1">
+            <label htmlFor="payroll-reconcile-amount" className="vc-label">Older payouts assigned to this period (PHP)</label>
+            <input id="payroll-reconcile-amount" type="text" inputMode="decimal" className="vc-input" value={reconciledAmount}
+              disabled={isWorking} aria-invalid={!!invalidReconciliation} aria-describedby="payroll-reconcile-hint"
+              onChange={event => setReconciledAmount(event.target.value)} />
+            <span id="payroll-reconcile-hint" className="vc-note">
+              {invalidReconciliation
+                ? `Enter a non-negative amount up to ${currency(Math.min(review.availableMinor, reviewRemaining) / 100)} with at most two decimal places.`
+                : `${currency(review.availableMinor / 100)} in older payouts is unassigned. Enter 0 if none belongs to this period.`}
+            </span>
+          </div>}
+          <dl className="space-y-1 rounded-xl bg-panel-subtle p-3 text-sm">
+            <div className="flex flex-wrap justify-between gap-x-3">
+              <dt>{review.kind === 'limit' ? 'Proposed limit' : 'Approved limit'}</dt><dd>{currency(review.approvedMinor / 100)}</dd>
+            </div>
+            <div className="flex flex-wrap justify-between gap-x-3">
+              <dt>Already paid</dt><dd>{invalidReconciliation ? '—' : currency((review.paidMinor + (reconciledMinor ?? 0)) / 100)}</dd>
+            </div>
+            {review.kind === 'payout' && <>
+              <div className="flex flex-wrap justify-between gap-x-3">
+                <dt>Remaining before payout</dt><dd>{currency(reviewRemaining / 100)}</dd>
+              </div>
+              <div className="flex flex-wrap justify-between gap-x-3">
+                <dt>Requested payout</dt><dd>{currency(review.requestedMinor / 100)}</dd>
+              </div>
+            </>}
+            <div className="flex flex-wrap justify-between gap-x-3 font-semibold">
+              <dt>{review.kind === 'payout' ? 'Remaining after payout' : 'Remaining after approval'}</dt>
+              <dd>{invalidReconciliation ? '—' : currency((reviewRemaining - (review.kind === 'payout' ? review.requestedMinor : reconciledMinor ?? 0)) / 100)}</dd>
+            </div>
+          </dl>
+          {!isWorking && (reviewError || staleReview) && <p role="alert" className="text-sm text-danger-text">
+            {reviewError || 'Payroll amounts or access changed. Cancel and review the latest figures before confirming. Reopen Staff & Payroll to refresh if needed.'}
+          </p>}
+          {isWorking && <p role="status" className="vc-note">Saving payroll review…</p>}
+          <div className="flex flex-wrap gap-2">
+            <button ref={reviewCancel} type="button" className="vc-btn" disabled={isWorking} onClick={closeReview}>Cancel</button>
+            <button type="button" className="vc-btn vc-btn-primary"
+              disabled={isWorking || !!staleReview || !!invalidReconciliation || !!reviewError} onClick={confirmReview}>
+              {review.kind === 'limit' ? 'Approve payout limit' : 'Confirm payout'}
+            </button>
+          </div>
+        </div>
+      </dialog>}
 
       {isDemo && (
         <div className="rounded-xl border border-warning-stroke bg-warning-wash px-4 py-3 text-sm text-warning-text-deep">
@@ -611,6 +742,7 @@ export const StaffPayrollView = ({
             <label className="text-xs font-bold text-content-secondary">
               Full name
               <input
+                autoFocus
                 required
                 maxLength={100}
                 value={staffDraft.name}
@@ -732,8 +864,8 @@ export const StaffPayrollView = ({
 
         {staff.length ? (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="bg-panel-subtle text-[10px] uppercase tracking-wider text-content-faint">
+            <table role="table" className="block w-full text-sm md:table">
+              <thead className="hidden bg-panel-subtle text-[10px] uppercase tracking-wider text-content-faint md:table-header-group">
                 <tr>
                   <th className="px-6 py-3 text-left">Name</th>
                   <th className="px-6 py-3 text-left">Type</th>
@@ -744,35 +876,36 @@ export const StaffPayrollView = ({
                   {canEditRoster && <th className="px-6 py-3 text-right">Actions</th>}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-hairline">
+              <tbody role="rowgroup" className="block divide-y divide-hairline md:table-row-group">
                 {staff.map(member => {
                   const profile = profiles[member.id];
                   return (
-                    <tr key={member.id} className={member.active ? '' : 'opacity-50'}>
-                      <td className="px-6 py-3 font-bold text-content-heading">{member.name}</td>
-                      <td className="px-6 py-3 text-content-secondary capitalize">{member.kind}</td>
-                      <td className="px-6 py-3 text-content-secondary">{member.position || '-'}</td>
-                      <td className="px-6 py-3 text-content-hint text-xs">
+                    <tr role="row" key={member.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-3 md:table-row md:p-0">
+                      <td role="cell" className="col-start-1 row-start-1 break-words font-bold text-content-heading md:px-6 md:py-3">{member.name}</td>
+                      <td role="cell" className="col-start-1 text-content-secondary capitalize md:px-6 md:py-3">{member.kind}</td>
+                      <td role="cell" className="col-span-2 break-words text-content-secondary md:px-6 md:py-3">{member.position || '-'}</td>
+                      <td role="cell" className="col-span-2 break-words text-content-hint text-xs md:px-6 md:py-3">
                         {member.email && <div>{member.email}</div>}
                         {member.phone && <div>{member.phone}</div>}
                         {!member.email && !member.phone && '-'}
                       </td>
                       {canManagePayroll && (
-                        <td className="px-6 py-3 text-content-secondary">
+                        <td role="cell" className="col-span-2 text-content-secondary md:px-6 md:py-3">
                           {profile ? `${currency(profile.rate)} / ${profile.payBasis === 'monthly' ? 'month' : 'day'}` : '-'}
                         </td>
                       )}
-                      <td className="px-6 py-3">
+                      <td role="cell" className="col-start-2 row-start-2 text-right md:px-6 md:py-3 md:text-left">
                         <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-black uppercase tracking-wider ${member.active ? 'bg-success-wash text-success-text' : 'bg-panel-raised text-content-hint'}`}>
                           {member.active ? 'Active' : 'Inactive'}
                         </span>
                       </td>
                       {canEditRoster && (
-                        <td className="px-6 py-3 text-right">
+                        <td role="cell" className="col-start-2 row-start-1 text-right md:px-6 md:py-3">
                           <button
                             type="button"
+                            aria-label={`Edit ${member.name}`}
                             onClick={() => openStaffForm(member)}
-                            className="text-xs font-bold text-brand-text-strong hover:text-brand-text-max"
+                            className="min-h-10 rounded-lg border border-outline-soft px-3 text-xs font-bold text-brand-text-strong hover:bg-panel-subtle focus-visible:outline-2 focus-visible:outline-brand-text md:border-0"
                           >
                             Edit
                           </button>
@@ -803,6 +936,7 @@ export const StaffPayrollView = ({
                   <select
                     id="payroll-period"
                     value={selectedPeriodId}
+                    disabled={isWorking}
                     onChange={event => setSelectedPeriodId(event.target.value)}
                     className="appearance-none rounded-xl border border-field-outline bg-field-panel px-3 py-2 pr-8 text-xs font-bold text-content-copy outline-none"
                   >
@@ -872,19 +1006,19 @@ export const StaffPayrollView = ({
 
             {selectedPeriod ? (
               <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead className="bg-panel-subtle text-[10px] uppercase tracking-wider text-content-faint">
+                <table role="table" className="block w-full text-sm lg:table">
+                  <thead className="hidden bg-panel-subtle text-[10px] uppercase tracking-wider text-content-faint lg:table-header-group">
                     <tr>
                       <th className="px-6 py-3 text-left">Staff</th>
                       <th className="px-6 py-3 text-left">Basis</th>
                       <th className="px-6 py-3 text-right">Base pay</th>
                       <th className="px-6 py-3 text-right">Advances</th>
                       <th className="px-6 py-3 text-right">Paid</th>
-                      <th className="px-6 py-3 text-right">Remaining payable</th>
+                      <th className="px-6 py-3 text-right">{selectedPeriodIsOpen ? 'Remaining payable' : 'Remaining (period closed)'}</th>
                       <th className="px-6 py-3 text-right">Action</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-hairline">
+                  <tbody role="rowgroup" className="block divide-y divide-hairline lg:table-row-group">
                     {activeStaff.map(member => {
                       const profile = profiles[member.id];
                       const calculated = payrollBalanceForPeriod(profile, selectedPeriod, entries, member.id);
@@ -892,23 +1026,29 @@ export const StaffPayrollView = ({
                       const paid = (limit ? limit.paidMinor : calculated.paidMinor) / 100;
                       const remaining = limit ? (limit.approvedMinor - limit.paidMinor) / 100 : calculated.remaining;
                       return (
-                        <tr key={member.id}>
-                          <td className="px-6 py-3 font-bold text-content-heading">{member.name}</td>
-                          <td className="px-6 py-3 text-content-hint text-xs">
+                        <tr role="row" key={member.id} className="grid grid-cols-2 gap-2 px-4 py-3 lg:table-row lg:p-0">
+                          <td role="cell" className="col-span-2 break-words font-bold text-content-heading lg:px-6 lg:py-3">{member.name}</td>
+                          <td role="cell" className="col-span-2 text-content-hint text-xs lg:px-6 lg:py-3">
                             {profile ? `${profile.payBasis === 'monthly' ? 'Monthly' : 'Daily'} · ${currency(profile.rate)}` : 'No rate set'}
                           </td>
-                          <td className="px-6 py-3 text-right text-content-copy">{currency(calculated.base)}</td>
-                          <td className="px-6 py-3 text-right text-content-copy">{currency(calculated.advance)}</td>
-                          <td className="px-6 py-3 text-right text-content-copy">{currency(paid)}</td>
-                          <td className="px-6 py-3 text-right font-bold text-content-title">{currency(remaining)}</td>
-                          <td className="px-6 py-3 text-right">
+                          <td role="cell" className="text-content-copy lg:px-6 lg:py-3 lg:text-right"><span className="block text-xs lg:hidden">Base pay</span>{currency(calculated.base)}</td>
+                          <td role="cell" className="text-content-copy lg:px-6 lg:py-3 lg:text-right"><span className="block text-xs lg:hidden">Advances</span>{currency(calculated.advance)}</td>
+                          <td role="cell" className="text-content-copy lg:px-6 lg:py-3 lg:text-right"><span className="block text-xs lg:hidden">Paid</span>{currency(paid)}</td>
+                          <td role="cell" className="font-bold text-content-title lg:px-6 lg:py-3 lg:text-right">
+                            <span className="block text-xs lg:hidden">Remaining {selectedPeriodIsOpen ? 'payable' : '(period closed)'}</span>
+                            <span>{currency(remaining)}</span>
+                          </td>
+                          <td role="cell" className="col-span-2 lg:px-6 lg:py-3 lg:text-right">
                             <button
                               type="button"
-                              onClick={() => limit ? handleRecordPayout(member) : handleConfirmPayoutLimit(member)}
+                              onClick={() => limit
+                                ? openPayoutReview(member, selectedPeriod, limit.approvedMinor - limit.paidMinor, 'calculated',
+                                  `Payroll ${selectedPeriod.startDate} to ${selectedPeriod.endDate}`)
+                                : void openLimitReview(member)}
                               disabled={isWorking || !limits || remaining <= 0 || !selectedPeriodIsOpen}
-                              className="text-xs font-bold text-brand-text-strong hover:text-brand-text-max disabled:opacity-40 disabled:cursor-not-allowed"
+                              className="vc-btn vc-btn-sm"
                             >
-                              {limit ? 'Record payout' : 'Confirm payout limit'}
+                              {limit ? 'Review payout' : 'Review payout limit'}
                             </button>
                           </td>
                         </tr>
@@ -1004,7 +1144,7 @@ export const StaffPayrollView = ({
                 className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-teal-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-teal-700 disabled:opacity-50"
               >
                 {isWorking && <Loader2 className="w-4 h-4 animate-spin" />}
-                Record entry
+                {ledgerType === 'payout' ? 'Review payout' : 'Record entry'}
               </button>
             </form>
 

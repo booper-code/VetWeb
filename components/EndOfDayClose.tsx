@@ -64,12 +64,11 @@ export function EndOfDayClose({ report, onOpenPatient, onBack, clerkPreview }: V
     <div className="vc-page-heading">
       <div>
         <p className="vc-kicker">Read-only report</p>
-        <h1>End-of-Day Close</h1>
-        <p>Refreshing reads the latest records. This report does not lock the day or save a snapshot.</p>
+        <h1>End-of-day report</h1>
+        <p>Refresh reads the latest records. It does not lock the day, post transactions, or save a snapshot.</p>
       </div>
       <button type="button" className="vc-btn" onClick={() => { cancelPatientOpen(); onBack(); }}>Back to overview</button>
     </div>
-    {clerkPreview}
     <div className="flex flex-wrap items-end gap-3">
       <label className="vc-label min-w-0">Business day (Asia/Manila)
         <input className="vc-input min-w-0 max-w-full" type="date" value={day} max={report.latestDay}
@@ -132,5 +131,9 @@ export function EndOfDayClose({ report, onOpenPatient, onBack, clerkPreview }: V
         </ul> : <p className="vc-note">{sections.visits.rows.length ? 'All completed visits have linked treatment.' : 'No completed visits this day.'}</p>}
       </ClosePanel>
     </div>}
+    {clerkPreview && <details className="rounded-xl border border-outline-soft bg-panel p-4">
+      <summary className="cursor-pointer font-semibold text-content-heading">Fictional AI Clerk preview</summary>
+      <div className="mt-3">{clerkPreview}</div>
+    </details>}
   </div>;
 }

@@ -7,7 +7,7 @@ const { outputFiles } = await build({
   entryPoints: [fileURLToPath(new URL('../lib/workspace-assistant.ts', import.meta.url))],
   bundle: true, write: false, format: 'esm', logLevel: 'silent',
 });
-const { askWorkspaceAssistant, createAssistantReschedule, matchAssistantReschedule, assistantEditorTime } =
+const { askWorkspaceAssistant, evaluateWorkspaceQuestion, createAssistantReschedule, matchAssistantReschedule, assistantEditorTime } =
   await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString('base64')}`);
 
 const milo = { id: 'appointment-milo', revision: 3, patientName: 'Milo', type: 'Checkup', dueAt: '2026-11-24T02:30:00.000Z' };
@@ -21,6 +21,15 @@ test('local app help does not depend on schedule access', () => {
   assert.equal(result.kind, 'help');
   assert.equal(result.destination, 'appointments');
   assert.match(result.message, /Overview → All appointments/);
+});
+
+test('report navigation uses the Overview label for both the current and former report names', () => {
+  for (const name of ['End-of-day report', 'End-of-Day Close']) {
+    const result = evaluateWorkspaceQuestion(`Where do I find the ${name}?`, schedule);
+    assert.equal(result.kind, 'help');
+    assert.equal(result.destination, 'dashboard');
+    assert.match(result.message, /Overview → End-of-day report/);
+  }
 });
 
 test('appointment questions match exact names and visit types in the loaded date window', () => {

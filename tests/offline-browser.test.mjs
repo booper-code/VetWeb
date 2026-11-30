@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
-import { resolve } from 'node:path';
+import { readdir, readFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 import { build } from 'esbuild';
 import { chromium } from 'playwright';
 
@@ -67,6 +68,10 @@ const inventoryFixture = `
     ready: true,
     losePaymentResponse() { window.losePaymentResponse = true; },
     loseAcknowledgementResponse() { window.loseAckResponse = true; window.checkoutTransactions = 0; },
+    loseInventoryImportResponse(id) {
+      window.loseInventoryImportResponse = id;
+      window.importResponseGate = new Promise(resolve => { window.releaseImportResponse = resolve; });
+    },
     holdPayrollSave() { window.payrollSaveGate = new Promise(resolve => { window.releasePayrollSave = resolve; }); },
     async verifyEmail(code) {
       const { auth } = await firebase.initializeFirebase();
@@ -131,6 +136,13 @@ async function startFixture(contents = fixture, handleTools) {
                   window.loseAckResponse = false;
                   Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false });
                   throw new Error('Connection lost after acknowledgement');
+                }
+                if (window.loseInventoryImportResponse && result?.[0]?.id === window.loseInventoryImportResponse) {
+                  window.loseInventoryImportResponse = null;
+                  window.inventoryImportMaxAttempts = options?.maxAttempts;
+                  window.importResponseHeld = true;
+                  await window.importResponseGate;
+                  throw new Error('Connection lost after the inventory item committed');
                 }
                 return result;
               }
@@ -309,7 +321,7 @@ async function financeFixture() {
     await page.getByRole('button', { name: 'Sign In', exact: true }).click();
     await choose(page, clinic);
   };
-  return { ...app, rows, choose, signIn, staffId, pastStaffId, accounts, clinics };
+  return { ...app, rows, choose, signIn, staffId, pastStaffId, periodId, accounts, clinics };
 }
 
 test('an open dossier confirms upcoming bookings only in the selected clinic', { timeout: 90000 }, async () => {
@@ -419,66 +431,118 @@ test('payroll enforces the same remaining balance for calculated and manual payo
     const payrollRow = (page, name) => page.getByRole('table')
       .filter({ has: page.getByRole('columnheader', { name: 'Remaining payable' }) })
       .getByRole('row', { name: new RegExp(name) });
-    const payout = (page, name) => payrollRow(page, name).getByRole('button', { name: 'Record payout' });
-    const confirmLimit = (page, name) => payrollRow(page, name).getByRole('button', { name: 'Confirm payout limit' });
+    const payout = (page, name) => payrollRow(page, name).getByRole('button', { name: 'Review payout', exact: true });
+    const limitAction = (page, name) => payrollRow(page, name).getByRole('button', { name: 'Review payout limit' });
+    const payoutReview = page => page.getByRole('dialog', { name: 'Review salary payout' });
+    const limitReview = page => page.getByRole('dialog', { name: 'Review payout limit' });
+    const confirmPayout = page => payoutReview(page).getByRole('button', { name: 'Confirm payout', exact: true }).click();
+    const waitForSavedPayout = async page => {
+      const dialog = payoutReview(page);
+      await dialog.waitFor({ state: 'hidden' }).catch(async error => {
+        throw new Error(`Payout review did not close: ${(await dialog.getByRole('alert').allTextContents()).join(' ')}`, { cause: error });
+      });
+    };
     const prepareManual = async (page, staffId, amount) => {
       const form = page.locator('form').filter({ has: page.getByRole('heading', { name: 'Cash in / out' }) });
       await form.getByLabel('Staff').selectOption(staffId);
       await form.getByLabel('Entry type').selectOption('payout');
       await form.getByLabel('Amount (PHP)').fill(String(amount));
-      return form.getByRole('button', { name: 'Record entry' });
+      return form.getByRole('button', { name: 'Review payout', exact: true });
     };
     const memberPayout = payout(member, 'Fictional Staff');
     const ownerPayout = payout(owner, 'Fictional Staff');
-    const dialogs = [];
-    member.on('dialog', dialog => {
-      dialogs.push(dialog.message());
-      return dialog.type() === 'prompt' ? dialog.accept('100') : dialog.accept();
-    });
+    member.on('dialog', dialog => dialog.accept()); // Close-period guard.
+    await owner.waitForFunction(() => [...document.querySelectorAll('button')]
+      .some(button => button.textContent === 'Review payout limit' && !button.disabled));
     await (await prepareManual(owner, app.staffId, 2100)).click();
     await owner.getByText(/confirm the payout limit for this staff member first/i).waitFor();
-    await confirmLimit(member, 'Fictional Staff').click();
+    await limitAction(member, 'Fictional Staff').click();
+    const review = limitReview(member);
+    await review.getByText(/does not record a payment/).waitFor();
+    assert.match(await review.innerText(), /Fictional Staff.*Payroll period:.*Proposed limit.*PHP 2,100\.00.*Already paid.*PHP 0\.00/s);
+    assert.equal((await app.rows(`payrollPeriods/${app.periodId}/payoutLimits`)).length, 0);
+    await review.getByRole('button', { name: 'Cancel' }).click();
+    assert.equal((await app.rows(`payrollPeriods/${app.periodId}/payoutLimits`)).length, 0);
+    await limitAction(member, 'Fictional Staff').click();
+    await review.getByRole('button', { name: 'Approve payout limit' }).click();
     await Promise.all([memberPayout.waitFor(), ownerPayout.waitFor()]);
-    assert.match(dialogs.at(-1), /PHP 2,100\.00 total pay.*Already paid: PHP 0\.00/s);
     assert.equal((await app.rows('payrollLedger')).length, 3);
+    const ownerManual = await prepareManual(owner, app.staffId, 2100);
+    await ownerManual.click();
+    const ownerReview = payoutReview(owner);
+    assert.match(await ownerReview.innerText(), /Requested payout.*PHP 2,100\.00.*Remaining after payout.*PHP 0\.00/s);
+    const cancelManual = ownerReview.getByRole('button', { name: 'Cancel' });
+    assert.equal(await cancelManual.evaluate(button => button === document.activeElement), true);
+    if (process.env.BATCH_C_SCREENSHOTS) {
+      const chunks = 'out/_next/static/chunks';
+      const styles = (await readdir(chunks)).filter(file => file.endsWith('.css'));
+      assert.ok(styles.length);
+      for (const file of styles) {
+        await owner.addStyleTag({ content: await readFile(join(chunks, file), 'utf8') });
+      }
+      const desktop = owner.viewportSize();
+      await owner.setViewportSize({ width: 390, height: 844 });
+      const panel = await ownerReview.boundingBox();
+      const confirm = await ownerReview.getByRole('button', { name: 'Confirm payout' }).boundingBox();
+      assert.ok(panel.x >= 0 && panel.x + panel.width <= 390);
+      assert.ok(confirm.y >= 0 && confirm.y + confirm.height <= 844);
+      await owner.screenshot({ path: join(process.env.BATCH_C_SCREENSHOTS, 'payroll-review-after.png'), animations: 'disabled' });
+      await owner.setViewportSize(desktop);
+    }
+    await owner.keyboard.press('Escape');
+    await ownerReview.waitFor({ state: 'hidden' });
+    assert.equal((await app.rows('payrollLedger')).length, 3);
+    assert.equal(await ownerManual.evaluate(button => button === document.activeElement), true);
+    await ownerManual.click();
     await memberPayout.click();
-    await member.getByText('Payout recorded for Fictional Staff.').waitFor();
-    await (await prepareManual(owner, app.staffId, 2100)).click();
-    await owner.getByText(/no pay remains/i).waitFor({ timeout: 5000 });
+    await confirmPayout(member);
+    await waitForSavedPayout(member);
+    await ownerReview.getByRole('alert').getByText(/payroll amounts or access changed/i).waitFor();
+    assert.equal(await ownerReview.getByRole('button', { name: 'Confirm payout' }).isDisabled(), true);
+    await ownerReview.getByRole('button', { name: 'Cancel' }).click();
+    await payrollRow(member, 'Fictional Staff').getByRole('cell').nth(5).getByText('PHP 0.00', { exact: true }).waitFor();
     assert.equal(await memberPayout.isDisabled(), true);
-    assert.equal(await payrollRow(member, 'Fictional Staff').getByRole('cell').nth(5).innerText(), 'PHP 0.00');
     assert.equal((await app.rows('payrollLedger')).filter(row =>
       row.fields.staffId.stringValue === app.staffId && row.fields.type.stringValue === 'payout').length, 1);
 
-    await confirmLimit(member, 'Fictional Earlier Staff').click();
+    await limitAction(member, 'Fictional Earlier Staff').click();
+    await review.getByLabel('Older payouts assigned to this period (PHP)').fill('101');
+    assert.equal(await review.getByRole('button', { name: 'Approve payout limit' }).isDisabled(), true);
+    await review.getByLabel('Older payouts assigned to this period (PHP)').fill('100');
+    assert.match(await review.innerText(), /Proposed limit.*PHP 2,500\.00.*Already paid.*PHP 400\.00.*Remaining after approval.*PHP 2,100\.00/s);
+    await review.getByRole('button', { name: 'Approve payout limit' }).click();
     await Promise.all([member, owner].map(page => payout(page, 'Fictional Earlier Staff').waitFor()));
-    assert.match(dialogs.at(-1), /PHP 2,500\.00 total pay.*Already paid: PHP 400\.00.*Remaining: PHP 2,100\.00/s);
     const closePeriod = member.getByRole('button', { name: 'Close period', exact: true });
     assert.equal(await closePeriod.isDisabled(), true, 'do not close a period with a confirmed amount still payable');
     await (await prepareManual(owner, app.pastStaffId, 2101)).click();
     await owner.getByText(/only.*2,100\.00.*remains/i).waitFor();
     await (await prepareManual(member, app.pastStaffId, 1000)).click();
-    await member.getByText('Ledger entry recorded.').waitFor();
-    await payrollRow(member, 'Fictional Earlier Staff').getByRole('cell', { name: 'PHP 1,100.00', exact: true }).waitFor();
+    await confirmPayout(member);
+    await waitForSavedPayout(member);
+    await payrollRow(member, 'Fictional Earlier Staff').getByRole('cell').nth(5).getByText('PHP 1,100.00', { exact: true }).waitFor();
     const ownerSave = await prepareManual(owner, app.pastStaffId, 1100);
-    await Promise.all([member, owner].map(page => page.evaluate(() => window.fixture.holdPayrollSave())));
     await Promise.all([
       payout(member, 'Fictional Earlier Staff').click(),
       ownerSave.click(),
     ]);
+    await Promise.all([member, owner].map(page => page.evaluate(() => window.fixture.holdPayrollSave())));
+    await Promise.all([confirmPayout(member), confirmPayout(owner)]);
     await Promise.all([member, owner].map(page => page.waitForFunction(() => window.payrollSaveReady)));
     await Promise.all([member, owner].map(page => page.evaluate(() => window.releasePayrollSave())));
-    await member.getByText(/payout recorded for Fictional Earlier Staff|no pay remains/i).waitFor();
-    await owner.getByText(/ledger entry recorded|no pay remains/i).waitFor({ timeout: 5000 }).catch(async error => {
-      const alert = await owner.getByRole('alert').allTextContents();
-      throw new Error(`Concurrent manual payout did not report a result: ${alert.join(' ')}`, { cause: error });
-    });
+    await Promise.all([member, owner].map(page => page.waitForFunction(() => {
+      const dialog = document.getElementById('payroll-review-title')?.closest('dialog');
+      return !dialog?.open || /no pay remains/i.test(dialog.querySelector('[role="alert"]')?.textContent ?? '');
+    })));
     const paid = (await app.rows('payrollLedger')).filter(row =>
       row.fields.staffId.stringValue === app.pastStaffId && row.fields.type.stringValue === 'payout');
     assert.deepEqual(paid.map(row => Number(row.fields.amount.integerValue ?? row.fields.amount.doubleValue)).sort((a, b) => a - b),
       [100, 300, 1000, 1100]);
+    for (const page of [member, owner]) {
+      const cancel = payoutReview(page).getByRole('button', { name: 'Cancel' });
+      if (await cancel.isVisible()) await cancel.click();
+    }
     await closePeriod.click();
-    await member.getByText('Payroll period closed.').waitFor({ timeout: 5000 }).catch(async error => {
+    await member.getByRole('columnheader', { name: 'Remaining (period closed)', exact: true }).waitFor({ timeout: 5000 }).catch(async error => {
       const alert = await member.getByRole('alert').allTextContents();
       throw new Error(`Payroll period did not close: ${alert.join(' ')}`, { cause: error });
     });
@@ -488,11 +552,13 @@ test('payroll enforces the same remaining balance for calculated and manual payo
     await member.getByLabel('Start', { exact: true }).fill('2026-11-30');
     await member.getByLabel('End', { exact: true }).fill('2026-12-04');
     await member.getByRole('button', { name: 'Create period', exact: true }).click();
-    const dialogCount = dialogs.length;
-    await confirmLimit(member, 'Fictional Earlier Staff').click();
+    await limitAction(member, 'Fictional Earlier Staff').click();
+    await review.waitFor();
+    assert.equal(await review.getByLabel('Older payouts assigned to this period (PHP)').count(), 0,
+      'the legacy payout must not be offered again');
+    assert.match(await review.innerText(), /Already paid.*PHP 0\.00/s);
+    await review.getByRole('button', { name: 'Approve payout limit' }).click();
     await payout(member, 'Fictional Earlier Staff').waitFor();
-    assert.equal(dialogs.length, dialogCount + 1, 'the legacy payout must not be offered again');
-    assert.match(dialogs.at(-1), /Already paid: PHP 0\.00/);
   } finally { await app.close(); }
 });
 
@@ -632,7 +698,7 @@ test('real browser device cleanup uses only emulators', { timeout: 120000 }, asy
   } finally { await fixture.close(); }
 });
 
-test('clinic work is audited, scoped, and fresh across open Owner and Member views', { timeout: 180000 }, async () => {
+test('clinic work is audited, scoped, and fresh across open Owner and Member views', { timeout: 180000 }, async t => {
   const clinicId = `csv-release-${Date.now()}`;
   const clinicName = 'Fictional CSV release clinic';
   const password = 'SyntheticCsvFixture123!';
@@ -728,10 +794,19 @@ test('clinic work is audited, scoped, and fresh across open Owner and Member vie
       assert.deepEqual(errors, []);
     } finally { await context.close(); }
   };
-  const upload = async (page, report) => {
+  const upload = async (page, report, count) => {
     await page.locator('#inventoryCsvUpload').setInputFiles(file);
-    const status = page.getByRole('status', { name: 'Inventory CSV import result' }).filter({ hasText: report });
-    await status.waitFor();
+    if (count) {
+      const preview = page.getByRole('region', { name: 'Review inventory CSV' });
+      await preview.getByRole('button', { name: 'Cancel' }).click();
+      for (const collection of ['inventory', 'auditHeads', 'auditEvents', 'inventoryImportReceipts']) assert.deepEqual(await list(collection), []);
+      await page.locator('#inventoryCsvUpload').setInputFiles(file);
+      await preview.getByRole('button', { name: `Import ${count} items` }).click();
+    }
+    const status = page.getByRole('status', { name: 'Inventory CSV import result' });
+    await status.filter({ hasText: report }).waitFor().catch(async error => {
+      throw new Error(`Unexpected import result: ${await status.innerText()}`, { cause: error });
+    });
     assert.match(await status.innerText(), report);
   };
   const ask = async (page, text) => {
@@ -761,7 +836,7 @@ test('clinic work is audited, scoped, and fresh across open Owner and Member vie
     await other.page.getByText('All available records loaded.').waitFor();
     assert.deepEqual(other.errors, []);
 
-    await inSettings('owner', page => upload(page, /Imported 24 inventory item\/s from CSV/));
+    await inSettings('owner', page => upload(page, /Imported 24 inventory item\/s from CSV/, 24));
     const rows = await list('inventory');
     const heads = await list('auditHeads');
     const events = await list('auditEvents');
@@ -824,7 +899,8 @@ test('clinic work is audited, scoped, and fresh across open Owner and Member vie
         name: 'fictional-partial.csv', mimeType: 'text/csv',
         buffer: Buffer.from(`Item Code,Item Name,Category,Stock\nCSV-PARTIAL,Tracked supply,Supplies,9\nCSV-REJECT,${'X'.repeat(201)},Supplies,1\nCSV-NEVER,Never committed,Supplies,3`),
       });
-      await page.getByRole('status').filter({ hasText: /CSV import stopped after 1 saved item/ }).waitFor();
+      await page.getByRole('button', { name: 'Import 1 item', exact: true }).click();
+      await page.getByRole('status').filter({ hasText: /Confirmed saved: 1.*Rejected before save: row 3.*Not attempted: 1.*lines 4/ }).waitFor();
       const popup = await ask(page, 'How many CSV items were imported?');
       await popup.getByText(/25 catalog items were imported/).waitFor();
     });
@@ -1065,12 +1141,13 @@ test('clinic work is audited, scoped, and fresh across open Owner and Member vie
       name: 'fictional-denied.csv', mimeType: 'text/csv',
       buffer: Buffer.from('Item Code,Item Name,Category,Stock\nCSV-DENIED,Denied by rules,Supplies,1\n'),
     });
+    await remote.page.getByRole('button', { name: 'Import 1 item' }).click();
     const denied = remote.page.getByRole('status', { name: 'Inventory CSV import result' });
-    await denied.filter({ hasText: /CSV import stopped after 0 saved item/ }).waitFor();
+    await denied.filter({ hasText: /Confirmed saved: 0/ }).waitFor();
     const deniedText = await denied.innerText();
     // The emulator reports a real rules denial (non-members cannot point-read the
     // audited head inside the transaction), not the client-side role guard.
-    assert.match(deniedText, /permission-denied|insufficient permissions|evaluation error|false for '(get|create|update)'/i, deniedText);
+    assert.match(deniedText, /Rejected before save: row 2.*denied permission/i, deniedText);
     assert.doesNotMatch(deniedText, /online clinic session/i);
     assert.doesNotMatch(deniedText, /Imported \d+ inventory item/i);
     assert.equal(await remote.page.evaluate(() => navigator.onLine), true);
@@ -1083,17 +1160,23 @@ test('clinic work is audited, scoped, and fresh across open Owner and Member vie
     // browser context is offline, the signed-in gate must refuse to start a
     // clinical write, and no document may appear in Firestore on reconnect.
     await other.page.getByRole('navigation', { name: 'Administration' }).getByRole('button', { name: 'Clinic setup' }).click();
-    await other.context.setOffline(true);
-    await offlineBanner(other.page).waitFor();
-    assert.equal(await other.page.evaluate(() => navigator.onLine), false);
-    await other.page.locator('#inventoryCsvUpload').setInputFiles({
+    const offlineFile = other.page.locator('#inventoryCsvUpload');
+    await offlineFile.setInputFiles({
       name: 'fictional-offline.csv', mimeType: 'text/csv',
       buffer: Buffer.from('Item Code,Item Name,Category,Stock\nCSV-OFFLINE,Offline attempt,Supplies,1\n'),
     });
-    const offlineResult = other.page.getByRole('status', { name: 'Inventory CSV import result' });
-    await offlineResult.filter({ hasText: /CSV import stopped after 0 saved item/ }).waitFor();
-    assert.match(await offlineResult.innerText(), /online clinic session/i);
-    assert.doesNotMatch(await offlineResult.innerText(), /Imported \d+ inventory item/i);
+    const offlinePreview = other.page.getByRole('region', { name: 'Review inventory CSV' });
+    await offlinePreview.waitFor();
+    await other.context.setOffline(true);
+    await offlineBanner(other.page).waitFor();
+    assert.equal(await other.page.evaluate(() => navigator.onLine), false);
+    await offlinePreview.waitFor({ state: 'hidden' });
+    assert.equal(await offlineFile.isDisabled(), true);
+    await other.context.setOffline(false);
+    await offlineBanner(other.page).waitFor({ state: 'detached' });
+    assert.equal(await offlinePreview.count(), 0);
+    await other.context.setOffline(true);
+    await offlineBanner(other.page).waitFor();
     assert.equal(await other.page.getByText(/saved to cloud database/i).count(), 0);
     const offlineRows = await fetch(`http://${host}/v1/${otherClinic}/inventory?pageSize=100`, { headers: admin });
     assert.deepEqual((await offlineRows.json()).documents ?? [], []);
@@ -1109,6 +1192,46 @@ test('clinic work is audited, scoped, and fresh across open Owner and Member vie
     const reconnectedRows = await fetch(`http://${host}/v1/${otherClinic}/inventory?pageSize=100`, { headers: admin });
     assert.deepEqual((await reconnectedRows.json()).documents ?? [], []);
     assert.deepEqual(other.errors, []);
+
+    await t.test('CSV keeps the unconfirmed outcome and import lock across workspace navigation', () => inSettings('viewer', async page => {
+      await page.locator('#inventoryCsvUpload').setInputFiles({
+        name: 'fictional-lost-response.csv', mimeType: 'text/csv',
+        buffer: Buffer.from('Item Code,Item Name,Category,Stock\nCSV-FIRST-SAVED,First supply,Supplies,9\nCSV-ACK-LOST,Unconfirmed supply,Supplies,1\nCSV-NOT-ATTEMPTED,Another supply,Supplies,3'),
+      });
+      await page.evaluate(() => window.fixture.loseInventoryImportResponse('CSV-ACK-LOST'));
+      await page.getByRole('button', { name: 'Import 3 items' }).click();
+      await page.waitForFunction(() => window.importResponseHeld);
+      await page.getByRole('navigation', { name: 'Everyday work' }).getByRole('button', { name: 'Overview', exact: true }).click();
+      await page.getByRole('navigation', { name: 'Administration' }).getByRole('button', { name: 'Clinic setup' }).click();
+      const locked = await page.locator('#inventoryCsvUpload').isDisabled();
+      await page.evaluate(() => window.releaseImportResponse());
+      assert.equal(locked, true, 'a remount must not allow a second import while a row is in flight');
+      assert.equal(await page.evaluate(() => window.inventoryImportMaxAttempts), 1, 'the SDK must not replay an ambiguous CSV write');
+      const status = page.getByRole('status', { name: 'Inventory CSV import result' });
+      await status.getByText(/Confirmed saved: 1.*Outcome unconfirmed for row 3 \(CSV-ACK-LOST\).*Not attempted: 1.*lines 4/).waitFor();
+      await page.getByRole('navigation', { name: 'Everyday work' }).getByRole('button', { name: 'Overview', exact: true }).click();
+      await page.getByRole('navigation', { name: 'Administration' }).getByRole('button', { name: 'Clinic setup' }).click();
+      await status.getByText(/Outcome unconfirmed for row 3 \(CSV-ACK-LOST\)/).waitFor();
+      assert.equal(await page.getByRole('button', { name: 'Import 3 items' }).count(), 0);
+    }));
+    for (const collection of ['inventory', 'inventoryImportReceipts']) {
+      const imported = (await list(collection)).map(doc => doc.name.split('/').at(-1));
+      assert.ok(imported.includes('CSV-FIRST-SAVED'));
+      assert.ok(imported.includes('CSV-ACK-LOST'));
+      assert.ok(!imported.includes('CSV-NOT-ATTEMPTED'));
+    }
+    await t.test('CSV reports a reserved SKU as rejected without adding audit events or receipts', () => inSettings('viewer', async page => {
+      const before = await Promise.all(['inventory', 'auditEvents', 'inventoryImportReceipts'].map(list));
+      await page.locator('#inventoryCsvUpload').setInputFiles({
+        name: 'fictional-sku-conflict.csv', mimeType: 'text/csv',
+        // MED-ENR50 was deleted above; its audit head still reserves the code.
+        buffer: Buffer.from('Item Code,Item Name,Category,Stock\nMED-ENR50,Conflicting supply,Supplies,1\nCSV-AFTER-CONFLICT,Later supply,Supplies,3'),
+      });
+      await page.getByRole('button', { name: 'Import 2 items' }).click();
+      const status = page.getByRole('status', { name: 'Inventory CSV import result' }).filter({ hasText: 'Import stopped' });
+      assert.match(await status.innerText(), /Confirmed saved: 0.*Rejected before save: row 2 \(MED-ENR50\).*SKU.*Not attempted: 1/);
+      assert.deepEqual(await Promise.all(['inventory', 'auditEvents', 'inventoryImportReceipts'].map(list)), before);
+    }));
   } finally {
     await other?.context.close();
     await remote?.context.close();

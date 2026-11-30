@@ -10,8 +10,8 @@ test('the offline demo reviews fictional appointment notes only while AI is enab
     const note = preview.getByRole('textbox', { name: 'Fictional appointment note' });
     const proposal = preview.getByRole('region', { name: 'Appointment proposal' });
     const openClose = async () => {
-      await button(main, 'End-of-Day Close').click();
-      await main.getByRole('heading', { name: 'End-of-Day Close', exact: true }).waitFor();
+      await button(main, 'End-of-day report').click();
+      await main.getByRole('heading', { name: 'End-of-day report', exact: true }).waitFor();
     };
     const setAI = async enabled => {
       const toggle = button(page, 'Toggle navigation');
@@ -32,6 +32,7 @@ test('the offline demo reviews fictional appointment notes only while AI is enab
     assert.equal(await heading.count(), 0);
     await setAI(true);
     await openClose();
+    await main.getByText('Fictional AI Clerk preview', { exact: true }).click();
     await heading.waitFor();
 
     await button(preview, 'Create example').click();
@@ -73,6 +74,7 @@ test('the offline demo reviews fictional appointment notes only while AI is enab
 
     await go('Overview');
     await openClose();
+    await main.getByText('Fictional AI Clerk preview', { exact: true }).click();
     assert.equal(await note.inputValue(), '');
     assert.equal(await proposal.count(), 0);
     await setAI(false);

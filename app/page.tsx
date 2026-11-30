@@ -61,7 +61,7 @@ import { PatientRecordsView } from '@/components/PatientRecordsView';
 import { InventoryControlView } from '@/components/InventoryControlView';
 import { StockAlerts } from '@/components/StockAlerts';
 import { AILaboratoryView } from '@/components/AILaboratoryView';
-import { SystemSettingsView } from '@/components/SystemSettingsView';
+import { SystemSettingsView, type InventoryImportStatus } from '@/components/SystemSettingsView';
 import { AccountSettingsView } from '@/components/AccountSettingsView';
 import { StaffPayrollView } from '@/components/StaffPayrollView';
 import { ClinicWorkspaceScreen } from '@/components/ClinicWorkspaceScreen';
@@ -160,6 +160,8 @@ export default function App() {
   const pendingBilling = useRef(new Map<string, BillingOperation>());
   const [online, setOnline] = useState(true);
   const [deviceNotice, setDeviceNotice] = useState('');
+  const [inventoryImport, setInventoryImport] = useState<(InventoryImportStatus & { scope: string }) | null>(null);
+  const importInFlight = useRef<string | null>(null);
   const canChangeRecords = currentClinicId === 'demo-clinic' ||
     (online && currentClinicRole !== null);
   const canOpenClose = !!currentClinicId && !!sessionUser && (currentClinicId === 'demo-clinic'
@@ -481,7 +483,21 @@ export default function App() {
   };
 
   // --- ADDITIONAL DATABASE WRITE OPERATIONS ---
-  const createInventoryItem = async (newItem: InventoryItem, csvBatchId?: string) => {
+  const beginInventoryImport = (fileName: string) => {
+    if (!canReadClinic || !canChangeRecords || leaving.current || !mutationScope.isCurrent(workspaceGeneration)
+      || importInFlight.current === workspaceKey) return null;
+    importInFlight.current = workspaceKey;
+    setInventoryImport({ scope: workspaceKey, fileName, message: null });
+    return (message: string) => {
+      if (importInFlight.current !== workspaceKey) return;
+      importInFlight.current = null;
+      if (mutationScope.isCurrent(workspaceGeneration)) {
+        setInventoryImport({ scope: workspaceKey, fileName, message });
+      }
+    };
+  };
+
+  const createInventoryItem = async (newItem: InventoryItem, csv?: { batchId?: string }) => {
     if (leaving.current || !mutationScope.isCurrent(workspaceGeneration)) throw new Error('Workspace is closing. No changes were started.');
     const captured = mutationScope.capture();
     if (!canChangeRecords) throw new Error('Inventory changes require an online clinic session.');
@@ -508,11 +524,13 @@ export default function App() {
         throw new Error('No clinic is selected.');
       }
 
+      // A failed commit response may still save a CSV row. An SDK retry could
+      // turn that uncertainty into a same-SKU conflict.
       const saved = await mutateClinicalRecord({
         clinicId: currentClinicId, collection: 'inventory', id: newItem.itemCode,
         expectedRevision: null, data: newItem, action: 'save',
-        ...(csvBatchId && { inventoryImportBatchId: csvBatchId, expectedUid: sessionUser?.uid }),
-      });
+        ...(csv && { inventoryImportBatchId: csv.batchId, expectedUid: sessionUser?.uid }),
+      }, csv ? { maxAttempts: 1 } : undefined);
       console.log('[Inventory] create success', newItem.itemCode);
       if (!mutationScope.isCurrent(captured)) throw new Error('Workspace changed. The prior clinic’s save may have completed.');
       // The confirmed prefix owns the list. Only refresh a row already on
@@ -1344,6 +1362,9 @@ export default function App() {
             key={JSON.stringify([currentClinicId, sessionUser?.uid, workspaceGeneration])}
             inventory={inventory}
             onAddInventoryItem={createInventoryItem}
+            importStatus={canReadClinic && inventoryImport?.scope === workspaceKey ? inventoryImport : undefined}
+            beginImport={beginInventoryImport}
+            canImport={canChangeRecords}
             aiEnabled={aiEnabled}
             canManageAI={canChangeRecords}
             isDemo={sessionUser?.isDemo ?? false}
