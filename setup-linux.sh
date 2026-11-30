@@ -23,22 +23,7 @@ fi
 
 echo "Using Node.js $(node --version) and npm $(npm --version)."
 
-install_dependencies=yes
-if [[ -e node_modules ]]; then
-  echo "An existing node_modules directory was found."
-  echo "npm ci replaces it. Reinstall dependencies? [y/N]"
-  read -r answer
-  case "$answer" in
-    y|Y|yes|YES) ;;
-    *) install_dependencies=no ;;
-  esac
-fi
-
-if [[ "$install_dependencies" == yes ]]; then
-  npm ci
-else
-  echo "Kept existing node_modules; dependency installation skipped."
-fi
+bash scripts/switch-os.sh "$@"
 
 if [[ -e .env.local || -L .env.local ]]; then
   echo "Kept your existing .env.local unchanged."

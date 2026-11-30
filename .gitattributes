@@ -1,0 +1,2 @@
+/setup-linux.sh text eol=lf
+/scripts/switch-os.sh text eol=lf

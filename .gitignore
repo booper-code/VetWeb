@@ -2,6 +2,11 @@
 
 # dependencies
 /node_modules
+/node_modules.windows/
+/node_modules.linux/
+/node_modules.switch-backup/
+/.os-switch-lock/
+/.os-switch-platform
 /.pnp
 .pnp.*
 .yarn/*
