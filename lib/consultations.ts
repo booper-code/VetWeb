@@ -4,7 +4,7 @@ import { initializeFirebase } from '@/lib/firebase';
 import { ClinicalConflictError, prepareClinicalWrites, type ClinicalMutation } from '@/lib/clinical-mutations';
 import { consultationFromDocument, inventoryFromDocument } from '@/lib/clinic-pages';
 import { operationFingerprint } from '@/lib/billing';
-import { consultationChangeError, consultationValidationError, isStockTreatment } from '@/lib/consultation-values';
+import { ClinicVisitTimeError, consultationChangeError, consultationValidationError, isStockTreatment } from '@/lib/consultation-values';
 import { canAutoPostVisitCharge, prepareVisitCharge, quoteVisitBilling } from '@/lib/visit-billing-values';
 
 type VisitActor = { clinicId: string; uid: string; assertWorkspace: () => void };
@@ -25,16 +25,51 @@ async function connectVisit(actor: VisitActor) {
   return { ...connection, assertCurrent };
 }
 
+async function readClinicTime(connection: Awaited<ReturnType<typeof connectVisit>>, patientPath: string) {
+  const { db, auth, assertCurrent } = connection;
+  assertCurrent();
+  // SDK snapshots don't expose Firestore's read time. Use an authenticated,
+  // field-masked REST read against the same project (or local rules emulator).
+  const { settings } = db.toJSON() as { settings: { host: string; ssl: boolean } };
+  const { host, ssl } = settings;
+  let readTime: string | undefined;
+  try {
+    const origin = ssl && host === 'firestore.googleapis.com' ? `https://${host}`
+      : !ssl && /^(127\.0\.0\.1|localhost):\d+$/.test(host) ? `http://${host}` : null;
+    if (!origin) throw new Error('Unsupported Firestore endpoint');
+    const token = await auth.currentUser!.getIdToken();
+    assertCurrent();
+    const database = `projects/${db.app.options.projectId}/databases/(default)/documents`;
+    const response = await fetch(`${origin}/v1/${database}:batchGet`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ documents: [`${database}/${patientPath}`], mask: { fieldPaths: ['__name__'] } }),
+      redirect: 'error',
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (response.ok) {
+      const [result] = await response.json() as { readTime?: string }[];
+      readTime = result?.readTime;
+    }
+  } catch {
+    // A failed clock read is not evidence that the entered visit time is wrong.
+  }
+  assertCurrent();
+  const now = Date.parse(readTime ?? '');
+  return Number.isFinite(now) ? now : null;
+}
+
 /** One idempotent transaction for the visit, any dispense, and a ready ledger charge. */
 export async function saveConsultation(input: VisitActor & { draft: ConsultationDraft }): Promise<VisitCommit> {
   const { clinicId, draft, uid } = input;
   const id = draft.operationId;
   if (!id || !operationIdPattern.test(id) || draft.staffUid !== uid) throw new Error('Open a new treatment form before saving.');
-  const { db, firestore: fs, assertCurrent } = await connectVisit(input);
+  const connection = await connectVisit(input);
+  const { db, firestore: fs, assertCurrent } = connection;
   const requestFingerprint = await operationFingerprint(draft);
   const visitRef = fs.doc(db, 'clinics', clinicId, 'consultations', id);
   const patientRef = fs.doc(db, 'clinics', clinicId, 'patients', draft.patientId);
-  const invalid = consultationValidationError(draft, [], false);
+  const invalid = consultationValidationError(draft, [], false, null);
   if (invalid) throw new Error(invalid);
   // Large visits keep their reviewed service prices while their stock and any
   // ledger mutation commit together. Reading each service in the same commit's
@@ -90,8 +125,17 @@ export async function saveConsultation(input: VisitActor & { draft: Consultation
       }
     }
 
-    const now = Date.now();
-    const occurredAt = fs.Timestamp.fromDate(new Date(draft.occurredAt));
+    const clinicTime = await readClinicTime(connection, patientRef.path);
+    const useClinicTime = draft.useClinicTime && !draft.appointmentId;
+    if (useClinicTime && clinicTime === null) {
+      throw new Error('Could not confirm the clinic clock. Try saving again, or enter the Actual visit time. Your draft is still here.');
+    }
+    // Explicit times can still be saved if the probe is unavailable; Firestore
+    // enforces the same upper bound during the commit.
+    const occurredAtMs = useClinicTime && clinicTime !== null ? clinicTime : Date.parse(draft.occurredAt);
+    if (clinicTime !== null && occurredAtMs > clinicTime) throw new ClinicVisitTimeError();
+    const now = clinicTime ?? Date.now();
+    const occurredAt = fs.Timestamp.fromMillis(occurredAtMs);
     const quote = quoteVisitBilling(treatments);
     const autoPost = quote && !draft.deferBilling && canAutoPostVisitCharge(patient.billing, patient.balance, occurredAt.toMillis(), quote.amountMinor, stockWrites.length);
     const recovery = autoPost && (await tx.get(fs.doc(db, 'clinics', clinicId, 'billingPaymentRecovery', uid, 'patients', draft.patientId))).exists();

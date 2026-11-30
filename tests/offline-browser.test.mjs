@@ -324,6 +324,51 @@ async function financeFixture() {
   return { ...app, rows, choose, signIn, staffId, pastStaffId, periodId, accounts, clinics };
 }
 
+test('an ahead-of-clinic device can save a default visit and correct an explicit future time', { timeout: 90000 }, async () => {
+  const app = await financeFixture();
+  try {
+    const page = await app.open(await app.newContext());
+    await app.signIn(page, 'owner');
+    await page.getByRole('button', { name: 'Patients', exact: true }).click();
+    await page.getByRole('row').filter({ hasText: 'Fictional Patient' }).click();
+    await openDossierView(page, 'History');
+    const button = name => page.getByRole('button', { name, exact: true });
+    const notes = page.getByLabel('Clinical notes');
+    const time = page.getByLabel('Actual visit time');
+    const localTime = offset => page.evaluate(ms => {
+      const date = new Date(ms);
+      return new Date(ms - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+    }, Date.now() + offset);
+    await page.clock.setFixedTime(new Date(Date.now() + 180_000));
+    await button('Record visit for this patient').click();
+    await notes.fill('Default clinic timestamp');
+    await button('Save visit').click();
+    await page.locator('article').filter({ hasText: 'Default clinic timestamp' }).waitFor();
+    const [saved] = await app.rows('consultations');
+    assert.ok(Date.parse(saved.fields.occurredAt.timestampValue) <= Date.now());
+
+    await button('Record visit for this patient').click();
+    await button('Edit visit details').click();
+    await time.fill(await localTime(120_000));
+    await notes.fill('Preserved historical notes');
+    await button('Hide visit details').click();
+    await button('Save visit').click();
+    await page.getByRole('alert').filter({ hasText: /clinic clock.*Actual visit time/i }).waitFor();
+    assert.equal(await notes.inputValue(), 'Preserved historical notes');
+    assert.equal((await app.rows('consultations')).length, 1);
+    // Only the field-masked clock probe fails; the regular transaction still works.
+    await page.route('**/*:batchGet*', route => route.request().postDataJSON()?.mask
+      ? route.fulfill({ status: 503, body: 'Clock read unavailable' })
+      : route.fallback());
+    await time.fill(await localTime(-86_400_000));
+    await button('Save visit').click();
+    await page.locator('article').filter({ hasText: 'Preserved historical notes' }).waitFor();
+    assert.equal((await app.rows('consultations')).length, 2);
+  } finally {
+    await app.close();
+  }
+});
+
 test('an open dossier confirms upcoming bookings only in the selected clinic', { timeout: 90000 }, async () => {
   const app = await financeFixture();
   const seedBooking = async (clinic, notes) => {

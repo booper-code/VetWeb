@@ -1017,6 +1017,7 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                   staffUid={staffUid} staffName={staffName}
                   appointmentId={linkedVisit?.patientId === currentDossierPatient.id ? linkedVisit.appointmentId : null}
                   initialOccurredAt={linkedVisit?.patientId === currentDossierPatient.id ? linkedVisit.occurredAt : undefined}
+                  useClinicClock={!!clinicId && clinicId !== 'demo-clinic'}
                   onSave={draft => onSaveConsultation(currentDossierPatient, draft)}
                   onClose={saved => {
                     if (!saved && visitPicker && pickerResult.current) {

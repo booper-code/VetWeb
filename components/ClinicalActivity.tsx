@@ -7,6 +7,7 @@ import {
   CONSULTATION_TYPES,
   MAX_STOCK_LINES,
   consultationOccurredAt,
+  ClinicVisitTimeError,
   consultationValidationError,
   isStockTreatment,
   toLocalDateTimeValue
@@ -28,6 +29,7 @@ export const VisitRecorder = ({
   staffName,
   appointmentId = null,
   initialOccurredAt,
+  useClinicClock = false,
   onSave,
   onClose,
   triggerToast
@@ -39,11 +41,13 @@ export const VisitRecorder = ({
   staffName: string;
   appointmentId?: string | null;
   initialOccurredAt?: string;
+  useClinicClock?: boolean;
   onSave: (draft: ConsultationDraft) => Promise<boolean>;
   onClose: (saved?: boolean) => void;
   triggerToast: (msg: string) => void;
 }) => {
-  const [occurredAt, setOccurredAt] = useState(() => toLocalDateTimeValue(initialOccurredAt));
+  const [useClinicTime, setUseClinicTime] = useState(useClinicClock && !appointmentId && initialOccurredAt === undefined);
+  const [occurredAt, setOccurredAt] = useState(() => useClinicTime ? '' : toLocalDateTimeValue(initialOccurredAt));
   const [type, setType] = useState<string>('Consultation');
   const [notes, setNotes] = useState('');
   const [lines, setLines] = useState<TreatmentLine[]>([]);
@@ -65,7 +69,8 @@ export const VisitRecorder = ({
     catch (error) { return { error: (error as Error).message }; }
   }, [lines]);
   const legacyBalance = patient.legacyBillingBalance === undefined ? patient.balance : patient.legacyBillingBalance;
-  const postsOnSave = canAutoPostVisitCharge(patient.billing, legacyBalance, Date.parse(occurredAt), billingPreview.quote?.amountMinor, stockLineCount);
+  const postsOnSave = canAutoPostVisitCharge(patient.billing, legacyBalance,
+    useClinicTime ? Infinity : Date.parse(occurredAt), billingPreview.quote?.amountMinor, stockLineCount);
   const billingPending = deferBilling || !postsOnSave;
   const quantitiesValid = lines.every(line => {
     if (!Number.isSafeInteger(line.quantity) || line.quantity < 1 || line.quantity > MAX_LINE_QUANTITY) return false;
@@ -73,7 +78,7 @@ export const VisitRecorder = ({
     const item = inventory.find(entry => entry.itemCode === line.itemCode);
     return !item || line.quantity <= item.stock;
   });
-  const visitTimeLabel = Number.isFinite(Date.parse(occurredAt))
+  const visitTimeLabel = useClinicTime ? 'Clinic time when saved' : Number.isFinite(Date.parse(occurredAt))
     ? new Date(occurredAt).toLocaleString()
     : 'Visit time not set';
   const chargeEffect = !quantitiesValid
@@ -163,6 +168,7 @@ export const VisitRecorder = ({
     const intent: ConsultationDraft = {
       operationId: operationId.current ??= crypto.randomUUID(),
       deferBilling,
+      ...(useClinicTime ? { useClinicTime } : {}),
       patientId: patient.id,
       occurredAt: Number.isFinite(visitTime.getTime()) ? visitTime.toISOString() : '',
       type,
@@ -174,7 +180,7 @@ export const VisitRecorder = ({
     };
     const key = JSON.stringify(intent);
     const draft = submitted.current?.key === key ? submitted.current.draft : { ...intent, deferBilling: billingPending };
-    const invalid = consultationValidationError(draft, inventory) || billingPreview.error;
+    const invalid = consultationValidationError(draft, inventory, true, useClinicClock ? null : undefined) || billingPreview.error;
     if (invalid) {
       setError(invalid);
       if (/visit date and time|visit time|visit type|future|supported range/i.test(invalid)) {
@@ -195,6 +201,7 @@ export const VisitRecorder = ({
         : 'Treatment record saved. No stock changed.');
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : 'The treatment record was not saved.');
+      if (saveError instanceof ClinicVisitTimeError) setDetailsOpen(true);
     } finally {
       saving.current = false;
       setIsSaving(false);
@@ -237,10 +244,14 @@ export const VisitRecorder = ({
                   <input
                     type="datetime-local"
                     value={occurredAt}
-                    max={toLocalDateTimeValue()}
-                    onChange={event => setOccurredAt(event.target.value)}
+                    max={useClinicClock ? undefined : toLocalDateTimeValue()}
+                    onChange={event => {
+                      setOccurredAt(event.target.value);
+                      setUseClinicTime(false);
+                    }}
                     className="vc-input"
                   />
+                  {useClinicTime && <span className="text-xs text-content-hint">Leave unchanged to use clinic time when saved.</span>}
                 </label>
                 <label className="vc-label">
                   Visit type

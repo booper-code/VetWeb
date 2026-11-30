@@ -135,6 +135,7 @@ export type Consultation = {
 export type ConsultationDraft = {
   operationId?: string;
   deferBilling?: boolean;
+  useClinicTime?: boolean;
   patientId: string;
   occurredAt: string;
   type: string;

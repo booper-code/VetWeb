@@ -15,6 +15,12 @@ export const MAX_STOCK_LINES = 2;
 
 const STOCK_CATEGORIES: InventoryItem['category'][] = ['Medicine', 'Supplies'];
 
+export class ClinicVisitTimeError extends Error {
+  constructor() {
+    super('The visit time is ahead of the clinic clock. Check this device’s date and time, or enter an earlier Actual visit time and save again.');
+  }
+}
+
 export const isStockTreatment = (line: Pick<TreatmentLine, 'category'>) =>
   STOCK_CATEGORIES.includes(line.category);
 
@@ -95,15 +101,18 @@ export function consultationValidationError(
   draft: ConsultationDraft,
   inventory: InventoryItem[],
   checkStock = true,
+  latestVisitTime: number | null = Date.now() + 5_000,
 ): string {
   if (!draft.patientId) return 'Choose a patient before recording a treatment.';
   if (!draft.staffUid || !draft.staffName.trim()) return 'Sign in before recording a treatment.';
 
-  const when = Date.parse(draft.occurredAt);
-  if (!Number.isFinite(when)) return 'Enter a valid visit date and time.';
-  if (when > Date.now() + 5_000) return 'The visit time cannot be in the future.';
-  const year = new Date(when).getUTCFullYear();
-  if (year < 2000 || year > 2100) return 'The visit time is outside the supported range.';
+  if (!draft.useClinicTime || draft.appointmentId) {
+    const when = Date.parse(draft.occurredAt);
+    if (!Number.isFinite(when)) return 'Enter a valid visit date and time.';
+    if (latestVisitTime !== null && when > latestVisitTime) return 'The visit time cannot be in the future.';
+    const year = new Date(when).getUTCFullYear();
+    if (year < 2000 || year > 2100) return 'The visit time is outside the supported range.';
+  }
 
   if (!CONSULTATION_TYPES.includes(draft.type as typeof CONSULTATION_TYPES[number])) {
     return 'Choose a valid visit type.';

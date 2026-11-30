@@ -141,6 +141,39 @@ test('billing commits and rules protect money, stock, receipt and clinic boundar
       return { clinicId, draft, inventory, ...actor() };
     };
 
+    for (const [label, skew] of [['ahead', 180_000], ['behind', -180_000], ['in sync', 0]]) {
+      await t.test(`a default mixed visit uses clinic time with the device clock ${label}`, async () => {
+        const input = await visitFixture(`clock-${label.replaceAll(' ', '-')}`, 0, 2, 1);
+        const before = Date.now();
+        const result = await visits.saveConsultation({ ...input, draft: {
+          ...input.draft, occurredAt: new Date(before + skew).toISOString(), useClinicTime: true,
+        } });
+        const record = await get('consultations', result.consultation.id);
+        const savedTime = record.occurredAt.toMillis();
+        assert.ok(savedTime >= before && savedTime <= record.recordedAt.toMillis());
+        assert.equal(record.historySortAt.toMillis(), savedTime);
+        assert.equal(record.visitBilling.status, 'posted');
+        assert.equal((await get('inventory', `${record.patientId}-0`)).stock, 6);
+        assert.equal((await get('billingEntries', `VISIT-${record.id}`)).amountMinor, 2450);
+      });
+    }
+
+    await t.test('an explicit future visit can be corrected without losing its draft or writing partial records', async () => {
+      const input = await visitFixture('clock-correction', 0, 2, 1);
+      const future = { ...input.draft, occurredAt: new Date(Date.now() + 180_000).toISOString() };
+      await assert.rejects(() => visits.saveConsultation({ ...input, draft: future }), /clinic clock.*actual visit time/i);
+      assert.equal(await get('consultations', future.operationId), undefined);
+      assert.equal(await get('billingEntries', `VISIT-${future.operationId}`), undefined);
+      assert.equal((await get('patients', future.patientId)).billing, undefined);
+      assert.equal((await get('inventory', `${future.patientId}-0`)).stock, 8);
+      const historical = { ...future, occurredAt: input.draft.occurredAt };
+      const result = await visits.saveConsultation({ ...input, draft: historical });
+      assert.equal(result.consultation.occurredAt, historical.occurredAt);
+      assert.equal(result.consultation.notes, future.notes);
+      assert.equal(result.consultation.treatments.length, 2);
+      assert.equal((await get('inventory', `${future.patientId}-0`)).stock, 6);
+    });
+
     await t.test('a full mixed visit dispenses both stock items once and posts its saved quote on review', async () => {
       const input = await visitFixture('visit-ready', 0, 12);
       await visits.saveConsultation(input);
