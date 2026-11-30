@@ -384,8 +384,9 @@ test('staff can receive, dispense, bill and physically return persistent lots', 
     await batches.getByText('Does not expire', { exact: true }).waitFor();
     await batches.getByText('Unknown (legacy warning: 2000-01-01)', { exact: true }).waitFor();
     assert.equal((await app.rows('inventory/fixture-stock/lots')).length, 3);
-    await drawer.getByText('Adjust or reconcile stock', { exact: true }).click();
-    await drawer.getByRole('button', { name: /Review existing stock/ }).click();
+    assert.equal(await drawer.getByText('Adjust or reconcile stock', { exact: true }).count(), 0);
+    await drawer.getByRole('button', { name: /^Edit Existing stock/ }).click();
+    assert.equal(await drawer.getByRole('form', { name: 'Edit stock batch' }).count(), 1);
     await drawer.getByLabel('Counted quantity').fill('2');
     await drawer.getByLabel('Reason').fill('Review before concurrent receipt');
     await page.route('**/inventory-lots', async route => {
@@ -463,6 +464,30 @@ test('staff can receive, dispense, bill and physically return persistent lots', 
     assert.equal(await stock(), 8);
     assert.equal((await app.rows('billingEntries')).length, 2);
     assert.equal((await app.rows('billingStockReturns')).length, 1);
+
+    await page.keyboard.press('Escape');
+    await button('Inventory').click();
+    await button('Fictional stock').click();
+    const editorDrawer = page.getByRole('dialog').getByRole('region', { name: 'Stock batches' });
+    await receive(editorDrawer, 2, '2091-01-01');
+    const newBatch = editorDrawer.getByRole('listitem').filter({ has: page.locator('time[datetime="2091-01-01"]') });
+    await newBatch.getByRole('button', { name: /^Edit / }).click();
+    const editor = newBatch.getByRole('form', { name: 'Edit stock batch' });
+    await editor.getByLabel('Batch name').fill('Correction test delivery');
+    await editor.getByLabel('Purchase date').fill('2026-11-25');
+    await editor.getByLabel('Reason').fill('Add delivery details');
+    await editor.getByRole('button', { name: 'Save adjustment' }).click();
+    await editor.waitFor({ state: 'hidden' });
+    await newBatch.getByRole('button', { name: 'Edit Correction test delivery' }).click();
+    await editor.getByLabel('Reason').fill('Entered in error');
+    const remove = editor.getByRole('button', { name: 'Delete batch' });
+    page.once('dialog', dialog => dialog.dismiss());
+    await remove.click();
+    assert.equal(await stock(), 10);
+    page.once('dialog', dialog => dialog.accept());
+    await remove.click();
+    await newBatch.waitFor({ state: 'hidden' });
+    assert.equal(await stock(), 8);
     assert.deepEqual(errors, []);
   } finally {
     await app.close();

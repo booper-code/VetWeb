@@ -5,6 +5,8 @@ export type InventoryLot = {
   received: number;
   remaining: number;
   receivedAtMs: number;
+  name?: string;
+  deletable?: true;
   purchasedOn?: string;
   expiry: LotExpiry;
   legacyExpiry?: string;

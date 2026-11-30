@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Layers, Plus, Trash2 } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Layers, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { InventoryItem } from '@/types';
 import type { InventoryLot, LotExpiry } from '@/lib/inventory-lots';
 import type { InventoryLotChange, LotCommit } from '@/lib/inventory-lot-contract';
@@ -38,7 +38,7 @@ function BatchDate({ value }: { value?: string }) {
     : 'Not recorded';
 }
 
-function BatchRow({ label, quantity, purchasedOn, expiresOn, onRemove, expiryLabel, held }: {
+function BatchRow({ label, quantity, purchasedOn, expiresOn, onRemove, expiryLabel, held, edit, children }: {
   label: string;
   quantity: number;
   purchasedOn?: string;
@@ -46,11 +46,16 @@ function BatchRow({ label, quantity, purchasedOn, expiresOn, onRemove, expiryLab
   onRemove?: () => void;
   expiryLabel?: string;
   held?: boolean;
+  edit?: ReactNode;
+  children?: ReactNode;
 }) {
   return (
     <li className="rounded-xl border border-outline-soft bg-panel-subtle p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm font-bold text-content-heading">{label}</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="break-words text-sm font-bold text-content-heading">{label}</p>
+          {edit}
+        </div>
         <div className="flex flex-wrap items-center gap-2">
           <span className="rounded-full bg-panel-raised px-2.5 py-1 text-xs font-bold text-content-heading">
             {quantity} {quantity === 1 ? 'unit' : 'units'}
@@ -74,6 +79,7 @@ function BatchRow({ label, quantity, purchasedOn, expiresOn, onRemove, expiryLab
           <dd className="mt-0.5 font-medium text-content-copy">{expiryLabel ?? <BatchDate value={expiresOn} />}</dd>
         </div>
       </dl>
+      {children}
     </li>
   );
 }
@@ -113,7 +119,7 @@ export function InventoryBatchPreview({ item, live }: { item: InventoryItem; liv
       if (!current) return;
       try {
         const saved = pendingStockReceipt(receiptScope);
-        setPending(previous => previous?.kind === 'reconcile' ? previous : saved);
+        setPending(previous => previous && previous.kind !== 'receive' ? previous : saved);
       } catch {
         setError('This device cannot check for an unfinished stock receipt.');
       }
@@ -206,7 +212,20 @@ export function InventoryBatchPreview({ item, live }: { item: InventoryItem; liv
     const fields = new FormData(event.currentTarget);
     void persist({ kind: 'reconcile', itemCode, expectedRevision: adjustment.revision, operationId: crypto.randomUUID(),
       lotId: adjustment.lot.id, quantity: Number(fields.get('quantity')), expiry: formExpiry(fields), held: fields.has('held'),
+      name: String(fields.get('name') ?? ''), purchasedOn: String(fields.get('purchasedOn') ?? '') || null,
       reason: String(fields.get('reason') ?? '') });
+  }
+
+  function deleteBatch(form: HTMLFormElement | null, label: string) {
+    if (!form || !adjustment || adjustment.revision !== revision || adjustment.lot.deletable !== true) return;
+    const reason = form.elements.namedItem('reason') as HTMLInputElement;
+    if (!reason.reportValidity()) {
+      reason.focus();
+      return;
+    }
+    if (!window.confirm(`Delete ${label}? This permanently removes its remaining units from stock.`)) return;
+    void persist({ kind: 'delete', itemCode, expectedRevision: revision, operationId: crypto.randomUUID(),
+      lotId: adjustment.lot.id, reason: reason.value });
   }
 
   const existing: InventoryLot = { id: 'opening', received: item.stock, remaining: item.stock, receivedAtMs: 0,
@@ -214,8 +233,8 @@ export function InventoryBatchPreview({ item, live }: { item: InventoryItem; liv
   const liveRows = item.inventoryLotVersion === 1
     ? (lots ?? []).toSorted((a, b) => a.receivedAtMs - b.receivedAtMs || a.id.localeCompare(b.id))
     : [existing];
-  const adjustmentLot = adjustment?.lot;
   const adjustmentStale = adjustment !== null && adjustment.revision !== revision;
+  let deliveryNumber = 0;
 
   return (
     <section aria-label="Stock batches" className="space-y-4 rounded-2xl border border-outline-soft bg-panel p-5 shadow-sm">
@@ -234,14 +253,63 @@ export function InventoryBatchPreview({ item, live }: { item: InventoryItem; liv
       {error && <p role="alert">{error}</p>}
       {pending && !saving && <button type="button" className="vc-btn" onClick={() => void persist(pending)}>Retry the same stock change</button>}
       <ul className="space-y-2">
-        {live ? liveRows.map((lot, index) => <BatchRow key={lot.id}
-          label={lot.id === 'opening' ? 'Existing stock — lot details unknown'
-            : lot.id.startsWith('return-') ? 'Legacy return' : `Delivery ${index + 1}`}
-          quantity={lot.remaining} purchasedOn={lot.purchasedOn}
-          expiresOn={lot.expiry.kind === 'dated' ? lot.expiry.date : undefined}
-          expiryLabel={lot.expiry.kind === 'none' ? 'Does not expire' : lot.expiry.kind === 'unknown'
-            ? `Unknown${lot.legacyExpiry ? ` (legacy warning: ${lot.legacyExpiry})` : ''}` : undefined}
-          held={lot.held} />) : <>
+        {live ? liveRows.map(lot => {
+          const defaultName = lot.id === 'opening' ? 'Existing stock — lot details unknown'
+            : lot.id.startsWith('return-') ? 'Legacy return' : `Delivery ${++deliveryNumber}`;
+          const label = lot.name ?? defaultName;
+          const editor = adjustment?.lot.id === lot.id ? adjustment : null;
+          const reviewed = editor?.lot;
+          const canDelete = reviewed?.deletable === true && !item.inventoryRetired;
+          return <BatchRow key={lot.id} label={label} quantity={lot.remaining} purchasedOn={lot.purchasedOn}
+            expiresOn={lot.expiry.kind === 'dated' ? lot.expiry.date : undefined}
+            expiryLabel={lot.expiry.kind === 'none' ? 'Does not expire' : lot.expiry.kind === 'unknown'
+              ? `Unknown${lot.legacyExpiry ? ` (legacy warning: ${lot.legacyExpiry})` : ''}` : undefined}
+            held={lot.held}
+            edit={live.canEdit && <button type="button" aria-label={`Edit ${label}`} aria-expanded={!!reviewed}
+              disabled={!!pending || lotsRevision !== revision}
+              className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-xs font-medium text-content-copy hover:bg-panel-raised disabled:opacity-50"
+              onClick={() => {
+                setAdding(false);
+                setNoExpiry(lot.expiry.kind === 'none');
+                setAdjustment(reviewed && !adjustmentStale ? null : { lot, revision });
+              }}>
+              <Pencil className="h-3 w-3" aria-hidden="true" /> Edit
+            </button>}>
+            {editor && reviewed && live.canEdit && <form key={`${lot.id}:${editor.revision}`} onSubmit={reconcile}
+              aria-label="Edit stock batch" className="mt-3 space-y-2 border-t border-outline-soft pt-3 text-sm">
+              {adjustmentStale && <p role="alert">The stock changed. Review the current lot and count again before saving.</p>}
+              <fieldset disabled={!!pending || saving || adjustmentStale} className="space-y-2">
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <label className="min-w-0">Batch name <input className="vc-input w-full" name="name" maxLength={100}
+                    placeholder={defaultName} defaultValue={reviewed.name} /></label>
+                  <label className="min-w-0">Counted quantity <input className="vc-input w-full" name="quantity" type="number" min="0" step="1"
+                    defaultValue={Number.isInteger(reviewed.remaining) ? reviewed.remaining : undefined} required /></label>
+                  <label className="min-w-0">Purchase date <input className="vc-input w-full" name="purchasedOn" type="date"
+                    min="0001-01-01" max="9999-12-31" defaultValue={reviewed.purchasedOn} /></label>
+                  <label className="min-w-0">Expiry date <input className="vc-input w-full" name="expiresOn" type="date"
+                    min="0001-01-01" max="9999-12-31" disabled={noExpiry}
+                    defaultValue={reviewed.expiry.kind === 'dated' ? reviewed.expiry.date : ''} /></label>
+                </div>
+                <div className="flex flex-wrap gap-x-4 gap-y-2">
+                  <label><input type="checkbox" name="noExpiry" checked={noExpiry}
+                    onChange={event => setNoExpiry(event.target.checked)} /> Does not expire</label>
+                  {item.inventoryRetired ? <><input type="hidden" name="held" value="true" /><p>Retired stock stays on hold.</p></>
+                    : <label><input type="checkbox" name="held" defaultChecked={reviewed.held ?? !!reviewed.legacyExpiry} /> Keep on hold</label>}
+                </div>
+                <label className="block">Reason <input className="vc-input w-full" name="reason" maxLength={500} pattern={'.*\\S.*'} required /></label>
+                {!canDelete && <p className="text-xs text-content-hint">This batch must stay on record. Use an adjustment to correct its count.</p>}
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  {canDelete && <button type="button" className="vc-btn mr-auto text-danger-text-deep"
+                    onClick={event => deleteBatch(event.currentTarget.form, label)}>
+                    <Trash2 className="h-4 w-4" aria-hidden="true" /> Delete batch
+                  </button>}
+                  <button type="submit" className="vc-btn vc-btn-primary">Save adjustment</button>
+                </div>
+              </fieldset>
+              <button type="button" className="vc-btn" disabled={!!pending} onClick={() => setAdjustment(null)}>Cancel</button>
+            </form>}
+          </BatchRow>;
+        }) : <>
           <BatchRow label="Existing stock" quantity={item.stock} expiresOn={item.expiryDate} />
           {batches.map(batch => (
           <BatchRow key={batch.label} {...batch}
@@ -251,7 +319,8 @@ export function InventoryBatchPreview({ item, live }: { item: InventoryItem; liv
       </ul>
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-outline-soft pt-4">
         <p role="status" className="text-sm font-bold text-content-heading">{live ? `On hand: ${item.stock}` : `Preview total: ${previewTotal}`} {(live ? item.stock : previewTotal) === 1 ? 'unit' : 'units'}</p>
-        {!item.inventoryRetired && !adding && (!live || live.canEdit) && <button type="button" disabled={!!pending} onClick={() => setAdding(true)} className="vc-btn">
+        {!item.inventoryRetired && !adding && (!live || live.canEdit) && <button type="button" disabled={!!pending}
+          onClick={() => { setAdjustment(null); setNoExpiry(false); setAdding(true); }} className="vc-btn">
           <Plus className="h-4 w-4" aria-hidden="true" /> {live ? 'Receive stock' : 'Receive stock (preview)'}
         </button>}
       </div>
@@ -283,30 +352,6 @@ export function InventoryBatchPreview({ item, live }: { item: InventoryItem; liv
           </fieldset>
         </form>
       )}
-      {live?.canEdit && <details className="text-sm">
-        <summary className="cursor-pointer font-semibold">Adjust or reconcile stock</summary>
-        <p className="my-2 text-content-hint">Count the units and verify the expiry before lifting a hold or adjusting a balance.</p>
-        <ul>{liveRows.map((lot, index) => <li key={lot.id} className="border-t border-outline-soft py-2">
-          <button type="button" className="vc-btn" disabled={!!pending || lotsRevision !== revision}
-            onClick={() => setAdjustment({ lot, revision })}>
-            Review {lot.id === 'opening' ? 'existing stock' : `lot ${index + 1}`} · {lot.remaining} units
-          </button>
-        </li>)}</ul>
-        {adjustmentStale && <p role="alert">The stock changed. Review the current lot and count again before saving.</p>}
-        {adjustmentLot && <form key={`${adjustmentLot.id}:${adjustment.revision}`} onSubmit={reconcile} aria-label="Reconcile stock lot">
-            <fieldset disabled={!!pending || saving || adjustmentStale} className="grid gap-2 py-2">
-              <label>Counted quantity <input className="vc-input" name="quantity" type="number" min="0" step="1"
-                defaultValue={Number.isInteger(adjustmentLot.remaining) ? adjustmentLot.remaining : undefined} required /></label>
-              <label>Verified expiry <input className="vc-input" name="expiresOn" type="date"
-                defaultValue={adjustmentLot.expiry.kind === 'dated' ? adjustmentLot.expiry.date : ''} /></label>
-              <label><input type="checkbox" name="noExpiry" defaultChecked={adjustmentLot.expiry.kind === 'none'} /> Does not expire</label>
-              {item.inventoryRetired ? <><input type="hidden" name="held" value="true" /><p>Retired stock stays on hold.</p></>
-                : <label><input type="checkbox" name="held" defaultChecked={!!adjustmentLot.legacyExpiry || adjustmentLot.held} /> Keep on hold</label>}
-              <label>Reason <input className="vc-input" name="reason" maxLength={500} required /></label>
-              <button type="submit" className="vc-btn">Save adjustment</button>
-            </fieldset>
-          </form>}
-      </details>}
     </section>
   );
 }

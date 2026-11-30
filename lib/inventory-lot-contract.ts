@@ -9,7 +9,9 @@ export type InventoryLotChange = {
   expectedRevision: number;
 } & (
   | { kind: 'receive'; quantity: number; purchasedOn?: string; expiry: LotExpiry }
-  | { kind: 'reconcile'; lotId: string; quantity: number; expiry: LotExpiry; held: boolean; reason: string }
+  | { kind: 'reconcile'; lotId: string; quantity: number; expiry: LotExpiry; held: boolean; reason: string;
+      name?: string; purchasedOn?: string | null }
+  | { kind: 'delete'; lotId: string; reason: string }
 );
 
 export type LotCommit = { item: DocumentData; lots: InventoryLot[] };

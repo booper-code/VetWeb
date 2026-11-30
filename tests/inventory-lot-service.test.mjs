@@ -338,6 +338,40 @@ test('trusted receiving, billing and visits use atomic, retry-safe lot mutations
     assert.equal((await read(entry('reverse_return-race'))).kind, 'reversal');
   });
 
+  await t.test('batch edits reuse reconciliation and only unused, verified receipts can be deleted', async () => {
+    await item('EDIT').set(sku('EDIT', 0));
+    await patient('edit').set({ id: 'edit', name: 'Fixture patient', balance: 0 });
+    await ok(receive('EDIT', 0, 'edit-first', 2, '2090-03-01'));
+    await ok(receive('EDIT', 1, 'edit-second', 2, '2090-02-01'));
+    const edit = { action: 'stock', change: { kind: 'reconcile', itemCode: 'EDIT', expectedRevision: 2,
+      operationId: 'edit-fields', lotId: 'receipt-edit-first', name: 'Corrected delivery', purchasedOn: '2026-11-25',
+      quantity: 3, expiry: { kind: 'dated', date: '2090-01-01' }, held: false, reason: 'Correct receipt details' } };
+    const edited = await ok(edit);
+    const lot = edited.lots.find(row => row.id === 'receipt-edit-first');
+    assert.equal(lot.name, 'Corrected delivery');
+    assert.equal(lot.purchasedOn, '2026-11-25');
+    assert.equal(lot.received, 2);
+    assert.equal(edited.item.stock, 5);
+    await ok(charge('edit', 'edit-sale', 'EDIT', 3, 1));
+    assert.deepEqual((await read(entry('edit-sale'))).lotMovements[0].allocations, [{ lotId: lot.id, quantity: 1 }]);
+    await ok({ action: 'billing-return', patientId: 'edit', originalEntryId: 'edit-sale', reason: 'Returned unit' });
+
+    const remove = (id, expectedRevision, operationId) => ({ action: 'stock', change: {
+      kind: 'delete', itemCode: 'EDIT', expectedRevision, operationId, lotId: id, reason: 'Entered in error',
+    } });
+    assert.equal((await request(remove(lot.id, 5, 'delete-used'))).status, 409);
+    assert.equal((await request(remove('opening', 5, 'delete-opening'))).status, 409);
+    const deletion = remove('receipt-edit-second', 5, 'delete-unused');
+    assert.equal((await request(deletion, outsiderToken)).status, 409);
+    assert.equal((await request(remove('receipt-edit-second', 4, 'delete-stale'))).status, 409);
+    const deleted = await ok(deletion);
+    assert.equal(deleted.item.stock, 3);
+    assert.equal(deleted.lots.some(row => row.id === 'receipt-edit-second'), false);
+    assert.equal((await ok(deletion)).item.revision, 6);
+    assert.equal((await read(clinic.collection('inventoryLotOperations').doc('delete-unused'))).previousLot.remaining, 2);
+    assert.equal((await read(clinic.collection('auditHeads').doc('inventory_EDIT'))).seq, 6);
+  });
+
   await t.test('measure concurrent dispensing as depleted lot history grows', { skip: process.env.INVENTORY_LOT_MEASURE !== '1' }, async t => {
     for (const depleted of [0, 2500]) {
       const code = `MEASURE-${depleted}`;

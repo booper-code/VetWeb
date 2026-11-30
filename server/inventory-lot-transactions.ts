@@ -98,6 +98,7 @@ export function lotTransactions(db: Firestore, clinicId: string, uid: string, no
       const lot = lots.find(row => row.id === allocation.lotId);
       if (!lot || !whole(allocation.quantity) || allocation.quantity === 0) throw new ClinicalConflictError();
       lot.remaining += Math.sign(delta) * allocation.quantity;
+      delete lot.deletable;
       if (delta > 0 && ((lot.expiry.kind === 'dated' && lot.expiry.date < day) || (lot.legacyExpiry && lot.legacyExpiry < day))) {
         lot.held = true;
       }
@@ -114,8 +115,12 @@ export function lotTransactions(db: Firestore, clinicId: string, uid: string, no
 
   async function change(input: InventoryLotChange): Promise<LotCommit> {
     if (!validSegment(input.itemCode) || !operationPattern.test(input.operationId)
-      || !whole(input.expectedRevision) || !whole(input.quantity)) throw new Error('Review the stock change and try again.');
-    const expiry = readExpiry(input.expiry);
+      || !whole(input.expectedRevision)) throw new Error('Review the stock change and try again.');
+    if (input.kind !== 'receive' && input.kind !== 'reconcile' && input.kind !== 'delete') throw new Error('Unknown inventory operation.');
+    if (input.kind !== 'delete' && !whole(input.quantity)) throw new Error('Review the stock change and try again.');
+    if (input.kind !== 'receive' && (typeof input.reason !== 'string' || !input.reason.trim() || input.reason.trim().length > 500)) {
+      throw new Error('Enter a reason of up to 500 characters.');
+    }
     const fingerprint = await operationFingerprint(input);
     return db.runTransaction(async tx => {
       await authorize(tx);
@@ -139,24 +144,44 @@ export function lotTransactions(db: Firestore, clinicId: string, uid: string, no
         if (item.inventoryRetired === true) throw new Error('Retired items cannot receive ordinary stock.');
         if (!input.quantity || (input.purchasedOn !== undefined && !lotDate(input.purchasedOn))) throw new Error('Enter a positive quantity and a valid purchase date.');
         const lot: InventoryLot = { id: `receipt-${input.operationId}`, received: input.quantity, remaining: input.quantity,
-          receivedAtMs: transactionTime(tx), expiry, ...(input.purchasedOn ? { purchasedOn: input.purchasedOn } : {}) };
+          receivedAtMs: transactionTime(tx), expiry: readExpiry(input.expiry), deletable: true,
+          ...(input.purchasedOn ? { purchasedOn: input.purchasedOn } : {}) };
         changed.push(lot);
         lots.push(lot);
-      } else if (input.kind === 'reconcile') {
-        if (typeof input.reason !== 'string' || !input.reason.trim() || input.reason.trim().length > 500 || typeof input.held !== 'boolean') {
-          throw new Error('Enter a reason of up to 500 characters.');
-        }
-        if (item.inventoryRetired === true && !input.held) throw new Error('Retired stock must remain on hold.');
-        const lot = lots.find(row => row.id === input.lotId);
+      } else {
+        const index = lots.findIndex(row => row.id === input.lotId);
+        const lot = lots[index];
         if (!lot) throw new ClinicalConflictError();
         if (!fractionalCorrection) previousLot = { ...lot };
-        lot.remaining = input.quantity;
-        lot.expiry = expiry;
-        lot.held = input.held;
-        delete lot.legacyExpiry;
-        changed.push(lot);
-      } else {
-        throw new Error('Unknown inventory operation.');
+        if (input.kind === 'delete') {
+          if (!migrated || item.inventoryRetired === true || !lot.id.startsWith('receipt-') || lot.deletable !== true) {
+            throw new Error('This batch cannot be deleted. Record a counted adjustment to preserve its history.');
+          }
+          lots.splice(index, 1);
+        } else {
+          if (typeof input.held !== 'boolean') throw new Error('Review the batch hold status.');
+          if (item.inventoryRetired === true && !input.held) throw new Error('Retired stock must remain on hold.');
+          if (input.name !== undefined && (typeof input.name !== 'string' || input.name.trim().length > 100)) {
+            throw new Error('Enter a batch name of up to 100 characters.');
+          }
+          if (input.purchasedOn !== undefined && input.purchasedOn !== null && !lotDate(input.purchasedOn)) {
+            throw new Error('Enter a valid purchase date.');
+          }
+          if (input.name !== undefined) {
+            const name = input.name.trim();
+            if (name) lot.name = name;
+            else delete lot.name;
+          }
+          if (input.purchasedOn === null) delete lot.purchasedOn;
+          else if (input.purchasedOn !== undefined) lot.purchasedOn = input.purchasedOn;
+          lot.remaining = input.quantity;
+          lot.expiry = readExpiry(input.expiry);
+          lot.held = input.held;
+          // Keep an unresolved legacy warning during metadata edits; older reconciliation
+          // requests retain their original semantics.
+          if (lot.expiry.kind !== 'unknown' || (input.name === undefined && input.purchasedOn === undefined)) delete lot.legacyExpiry;
+          changed.push(lot);
+        }
       }
       const updated = prepare(tx, input.itemCode, item, lots, changed);
       const adapter = adminFirestore(db);
@@ -165,6 +190,7 @@ export function lotTransactions(db: Firestore, clinicId: string, uid: string, no
       ]);
       stage(uid);
       updated.stage();
+      if (input.kind === 'delete') tx.delete(itemRef(input.itemCode).collection('lots').doc(input.lotId));
       tx.create(operation, { uid, fingerprint, input, previousStock: item.stock ?? null,
         ...(previousLot ? { previousLot } : {}), recordedAt: FieldValue.serverTimestamp() });
       return { item: { ...updated.item, revision: revision + 1 }, lots };
