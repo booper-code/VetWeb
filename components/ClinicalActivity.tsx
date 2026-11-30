@@ -97,7 +97,7 @@ export const VisitRecorder = ({
       : `${stockLineCount} stock item${stockLineCount === 1 ? '' : 's'} will be dispensed exactly once when saved`;
   const itemOption = (item: InventoryItem) => (
     <option key={item.itemCode} value={item.itemCode}>
-      {item.itemName} · {item.category}{isStockTreatment(item) ? ` · ${item.stock} left` : ''}
+      {item.itemName} · {item.category}{isStockTreatment(item) ? ` · ${item.stock} ${item.inventoryLotVersion === 1 ? 'on hand' : 'left'}` : ''}
     </option>
   );
 
@@ -322,10 +322,12 @@ export const VisitRecorder = ({
                             {line.itemName}
                             <span className="ml-2 font-medium text-content-hint">{line.category}</span>
                           </p>
-                          <p className="mt-0.5 text-[11px] text-content-hint">
-                            {!stockLine
-                              ? 'No stock change'
-                              : quantityValid
+                           <p className="mt-0.5 text-[11px] text-content-hint">
+                             {!stockLine
+                               ? 'No stock change'
+                               : quantityValid && item?.inventoryLotVersion === 1
+                                 ? `${item.stock} on hand · eligible lots checked on save`
+                                 : quantityValid
                                 ? `${item?.stock ?? 'Unknown'} left · ${line.quantity} dispensed when saved`
                                 : `${item?.stock ?? 'Unknown'} left · adjust the quantity to dispense`}
                           </p>
@@ -478,12 +480,13 @@ export function visitDateLabel(entry: Consultation) {
   return occurredAt ? new Date(occurredAt).toLocaleString() : entry.date?.trim() || 'Date not recorded';
 }
 
-export function VisitHistoryCard({ entry, patient, id, onChangeVisit, onReviewBilling }: {
+export function VisitHistoryCard({ entry, patient, id, onChangeVisit, onReviewBilling, onReturnStock }: {
   entry: Consultation;
   patient: PatientRecord;
   id: string;
   onChangeVisit?: (visit: Consultation, change: ConsultationChange) => Promise<boolean>;
   onReviewBilling: () => void;
+  onReturnStock?: (visit: Consultation) => Promise<boolean>;
 }) {
   return (
           <article id={id} tabIndex={-1} aria-labelledby={`${id}-title`} className="rounded-xl border border-outline-soft bg-panel p-4">
@@ -527,7 +530,7 @@ export function VisitHistoryCard({ entry, patient, id, onChangeVisit, onReviewBi
                 : 'Entry time is available in the audit trail.'}
             </p>
             {entry.correctionReason && <p className="mt-1 text-xs text-content-hint">Correction: {entry.correctionReason}</p>}
-             <ConsultationActions visit={entry} patient={patient} onChangeVisit={onChangeVisit} onReviewBilling={onReviewBilling} />
+              <ConsultationActions visit={entry} patient={patient} onChangeVisit={onChangeVisit} onReviewBilling={onReviewBilling} onReturnStock={onReturnStock} />
           </article>
   );
 }

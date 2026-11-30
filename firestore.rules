@@ -586,12 +586,34 @@ service cloud.firestore {
       match /inventory/{itemId} {
         allow read: if isClinicMember(clinicId);
         allow create: if auditedMutation('inventory', itemId) && validInventoryExpiry(request.resource.data)
-          && !request.resource.data.keys().hasAny(['billingStockEntryId']);
+          && !request.resource.data.keys().hasAny(['billingStockEntryId', 'inventoryLotVersion'])
+          && (request.resource.data.get('stock', 0) == 0
+            || request.resource.data.get('category', '') in ['Service', 'Grooming']
+            || get(clinicPath(clinicId)).data.get('inventoryLotsEnabled', false) != true);
         allow update: if auditedMutation('inventory', itemId)
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['inventoryLotVersion'])
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['stock', 'expiryDate', 'category'])
+            || (resource.data.get('inventoryLotVersion', 0) == 0
+              && (resource.data.get('category', '') in ['Service', 'Grooming']
+                && request.resource.data.get('category', '') in ['Service', 'Grooming']
+                || get(clinicPath(clinicId)).data.get('inventoryLotsEnabled', false) != true)))
           && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['expiryDate', 'category'])
             || validInventoryExpiry(request.resource.data))
           && (request.resource.data.get('billingStockEntryId', null) == resource.data.get('billingStockEntryId', null) || billingInventoryReference(itemId));
-        allow delete: if auditedMutation('inventory', itemId) && resource.data.get('billingStockEntryId', null) == null;
+        allow delete: if auditedMutation('inventory', itemId) && resource.data.get('billingStockEntryId', null) == null
+          && resource.data.get('inventoryLotVersion', 0) == 0
+          && (resource.data.get('stock', 0) == 0 || resource.data.get('category', '') in ['Service', 'Grooming']
+            || get(clinicPath(clinicId)).data.get('inventoryLotsEnabled', false) != true);
+
+        match /lots/{lotId} {
+          allow read: if isClinicMember(clinicId);
+          allow write: if false;
+        }
+      }
+
+      match /inventoryLotOperations/{operationId} {
+        allow read: if isClinicMember(clinicId);
+        allow write: if false;
       }
 
       function validInventoryImportReceipt(itemId) {

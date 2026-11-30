@@ -6,6 +6,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { build } from 'esbuild';
 import { chromium } from 'playwright';
+import { openInventoryLotService } from './helpers/inventory-lot-service.mjs';
 
 const openDossierView = (page, name) => page.getByRole('navigation', { name: 'Patient dossier views' })
   .getByRole('button', { name, exact: true }).click();
@@ -85,7 +86,7 @@ const inventoryFixture = `
 `;
 const gatewayOrigin = 'http://127.0.0.1:8787';
 
-async function startFixture(contents = fixture, handleTools) {
+async function startFixture(contents = fixture, handleTools, inventoryLots = false) {
   const output = await build({
     stdin: { contents, resolveDir: process.cwd(), loader: 'tsx' },
     bundle: true, write: false, platform: 'browser', format: 'esm',
@@ -95,12 +96,13 @@ async function startFixture(contents = fixture, handleTools) {
       'process.env.NEXT_PUBLIC_IMAGE_WORKER_URL': 'undefined',
       'process.env.NEXT_PUBLIC_ASSISTANT_TOOLS_URL': handleTools ? JSON.stringify(gatewayOrigin) : 'undefined',
       'process.env.NEXT_PUBLIC_CSV_IMPORT_RECEIPTS': contents === inventoryFixture ? '"1"' : 'undefined',
+      'process.env.NEXT_PUBLIC_INVENTORY_LOT_ENDPOINT': inventoryLots ? '"/inventory-lots"' : 'undefined',
     },
     plugins: [{
       name: 'emulator-only-sdk',
       setup(build) {
-        build.onResolve({ filter: /^firebase\/(app|auth|firestore)$/ }, args => ({
-          path: args.path.split('/')[1], namespace: 'emulator-sdk',
+        build.onResolve({ filter: /^firebase\/(app|auth|firestore|firestore\/lite)$/ }, args => ({
+          path: args.path.slice('firebase/'.length), namespace: 'emulator-sdk',
         }));
         build.onLoad({ filter: /.*/, namespace: 'emulator-sdk' }, args => {
           const original = sdk(args.path);
@@ -117,7 +119,16 @@ async function startFixture(contents = fixture, handleTools) {
                 }
                 return auth;
               }`,
-            firestore: `const connected = new WeakSet();
+             'firestore/lite': `const connected = new WeakSet();
+               export function getFirestore(app) {
+                 const db = real.getFirestore(app);
+                 if (!connected.has(db)) {
+                   real.connectFirestoreEmulator(db, '${host.split(':')[0]}', ${Number(host.split(':')[1])});
+                   connected.add(db);
+                 }
+                 return db;
+               }`,
+             firestore: `const connected = new WeakSet();
               export async function runTransaction(db, update, options) {
                 window.checkoutTransactions = (window.checkoutTransactions ?? 0) + 1;
                 const number = window.checkoutTransactions;
@@ -170,8 +181,11 @@ async function startFixture(contents = fixture, handleTools) {
     }],
   });
   const script = output.outputFiles[0].text;
+  let lotService;
   const server = createServer((request, response) => {
-    if (request.url === '/fixture.js') {
+    if (request.url === '/inventory-lots' && lotService) {
+      lotService.server.emit('request', request, response);
+    } else if (request.url === '/fixture.js') {
       response.writeHead(200, { 'Content-Type': 'text/javascript' }); response.end(script);
     } else {
       response.writeHead(200, { 'Content-Type': 'text/html' });
@@ -179,11 +193,12 @@ async function startFixture(contents = fixture, handleTools) {
     }
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  if (inventoryLots) lotService = await openInventoryLotService(projectId, origin);
   const browser = await chromium.launch({
     headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined,
     args: ['--no-sandbox'],
   });
-  const origin = `http://127.0.0.1:${server.address().port}`;
   const newContext = async () => {
     const context = await browser.newContext();
     // Fail closed: this fixture cannot send requests to a live Firebase backend.
@@ -237,10 +252,11 @@ async function startFixture(contents = fixture, handleTools) {
   };
   return { newContext, open, seedAndRead, async close() {
     await browser.close(); await new Promise(resolve => server.close(resolve));
+    await lotService?.close();
   } };
 }
 
-async function financeFixture() {
+async function financeFixture(inventoryLots = false) {
   const id = `finance-${Date.now()}`;
   const password = 'FinanceFixture123!';
   const accounts = {};
@@ -269,6 +285,11 @@ async function financeFixture() {
   const periodId = 'fictional-period';
   const pastStaffId = 'existing-payout-staff';
   const firstClinic = `clinics/${id}`;
+  const clinicDoc = ([clinicId, clinicName]) => {
+    const doc = write(`clinics/${clinicId}`, { name: clinicName, ownerId: accounts.owner.uid });
+    if (inventoryLots && clinicId === id) doc.update.fields.inventoryLotsEnabled = { booleanValue: true };
+    return doc;
+  };
   const periodWrite = write(`${firstClinic}/payrollPeriods/${periodId}`, {
     status: 'open', startDate: '2026-11-23', endDate: '2026-11-27'
   });
@@ -289,8 +310,8 @@ async function financeFixture() {
     method: 'POST', headers: admin,
     body: JSON.stringify({ writes: [
       ...Object.values(clinics).flatMap(([clinicId, clinicName]) => [
-        write(`clinics/${clinicId}`, { name: clinicName, ownerId: accounts.owner.uid }),
-        write(`clinics/${clinicId}/patients/fictional-patient`, { name: 'Fictional Patient', balance: 1500, status: 'Waiting' }),
+        clinicDoc([clinicId, clinicName]),
+        write(`clinics/${clinicId}/patients/fictional-patient`, { name: 'Fictional Patient', balance: inventoryLots ? 0 : 1500, status: 'Waiting' }),
         ...Object.entries(accounts).flatMap(([role, { uid, email }]) => [
           write(`clinics/${clinicId}/members/${uid}`, { uid, email, role }),
           write(`users/${uid}/clinics/${clinicId}`, { clinicId, clinicName, role }),
@@ -305,6 +326,10 @@ async function financeFixture() {
       write(`${firstClinic}/payrollLedger/old-payout`, priorPayout),
       write(`${firstClinic}/payrollLedger/unassigned-payout`, unassignedPayout),
       write(`${firstClinic}/payrollMeta/ledger`, { seq: unassignedPayout.seq, hash: unassignedPayout.hash }),
+      ...(inventoryLots ? [write(`${firstClinic}/inventory/fixture-stock`, {
+        id: 'fixture-stock', itemCode: 'fixture-stock', itemName: 'Fictional stock', category: 'Medicine',
+        stock: 1, buyingPrice: 5, sellingPrice: 10, threshold: 0, expiryDate: '2000-01-01',
+      })] : []),
     ] }),
   });
   assert.equal(seed.status, 200, await seed.text());
@@ -313,7 +338,7 @@ async function financeFixture() {
     assert.equal(result.status, 200);
     return (await result.json()).documents ?? [];
   };
-  const app = await startFixture(inventoryFixture);
+  const app = await startFixture(inventoryFixture, undefined, inventoryLots);
   const choose = (page, clinic) => page.getByRole('button', { name: new RegExp(clinics[clinic][1]) }).click();
   const signIn = async (page, role, clinic = 'first') => {
     await page.getByPlaceholder('you@example.com').fill(accounts[role].email);
@@ -323,6 +348,94 @@ async function financeFixture() {
   };
   return { ...app, rows, choose, signIn, staffId, pastStaffId, periodId, accounts, clinics };
 }
+
+test('staff can receive, dispense, bill and physically return persistent lots', { timeout: 90_000 }, async () => {
+  const app = await financeFixture(true);
+  const errors = [];
+  try {
+    const openStock = async () => {
+      const page = await app.open(await app.newContext(), errors);
+      await app.signIn(page, 'member');
+      await page.getByRole('button', { name: 'Inventory', exact: true }).click();
+      await page.getByRole('button', { name: 'Fictional stock', exact: true }).click();
+      const drawer = page.getByRole('dialog').getByRole('region', { name: 'Stock batches' });
+      await drawer.getByRole('button', { name: 'Receive stock', exact: true }).waitFor();
+      return { page, drawer };
+    };
+    const { drawer } = await openStock();
+    assert.equal(await drawer.getByLabel('Counted quantity').isVisible(), false);
+    const receive = async (panel, quantity, expiryDate, retry = false) => {
+      await panel.getByRole('button', { name: 'Receive stock', exact: true }).click();
+      const form = panel.getByRole('form', { name: 'Receive stock' });
+      await form.getByLabel('Quantity').fill(String(quantity));
+      if (expiryDate) await form.getByLabel('Expiry date', { exact: true }).fill(expiryDate);
+      else await form.getByLabel('This stock does not expire').check();
+      await form.getByRole('button', { name: 'Save receipt', exact: true }).click();
+      if (retry) await panel.getByRole('button', { name: 'Retry the same stock change' }).click();
+      await form.waitFor({ state: 'hidden' });
+    };
+    await receive(drawer, 2, '2090-01-01');
+    await drawer.getByText('On hand: 3 units', { exact: true }).waitFor();
+    await receive(drawer, 4);
+    await drawer.getByText('On hand: 7 units', { exact: true }).waitFor();
+    const { page, drawer: reloaded } = await openStock();
+    await reloaded.getByText('On hand: 7 units', { exact: true }).waitFor();
+    await reloaded.locator('time[datetime="2090-01-01"]').waitFor();
+    const batches = reloaded.getByRole('list');
+    await batches.getByText('Does not expire', { exact: true }).waitFor();
+    await batches.getByText('Unknown (legacy warning: 2000-01-01)', { exact: true }).waitFor();
+    assert.equal((await app.rows('inventory/fixture-stock/lots')).length, 3);
+    await drawer.getByText('Adjust or reconcile stock', { exact: true }).click();
+    await drawer.getByRole('button', { name: /Review existing stock/ }).click();
+    await drawer.getByLabel('Counted quantity').fill('2');
+    await drawer.getByLabel('Reason').fill('Review before concurrent receipt');
+    await page.route('**/inventory-lots', async route => {
+      await route.fetch();
+      await route.abort();
+    }, { times: 1 });
+    await receive(reloaded, 1, undefined, true);
+    assert.equal((await app.rows('inventory/fixture-stock/lots')).length, 4);
+    await drawer.getByRole('alert').getByText('The stock changed.', { exact: false }).waitFor();
+    assert.equal(await drawer.getByRole('button', { name: 'Save adjustment' }).isDisabled(), true);
+
+    await page.keyboard.press('Escape');
+    const button = name => page.getByRole('button', { name, exact: true });
+    await button('Stock alerts').click();
+    await button('Check stock alerts').click();
+    await button('Show affected lots').click();
+    await page.getByText('1 unit · Existing stock warning 2000-01-01', { exact: true }).waitFor();
+    await button('Patients').click();
+    await page.getByRole('row').filter({ hasText: 'Fictional Patient' }).click();
+    await openDossierView(page, 'History');
+    await button('Record visit for this patient').click();
+    await page.getByLabel('Clinical notes').fill('Lot-backed dispense');
+    await page.getByRole('combobox', { name: 'Add item or service' }).selectOption('fixture-stock');
+    await page.getByRole('checkbox', { name: 'Review billing later' }).check();
+    await button('Save visit').click();
+    const recorded = page.locator('article').filter({ hasText: 'Lot-backed dispense' });
+    await recorded.getByRole('button', { name: 'Review billing' }).waitFor();
+    const stock = async () => Number((await app.rows('inventory'))[0].fields.stock.integerValue);
+    assert.equal(await stock(), 7);
+    await recorded.getByRole('button', { name: 'Review billing' }).click();
+    const pending = page.getByRole('region', { name: 'Pending visit charges' });
+    await pending.getByRole('button', { name: 'Review billing' }).click();
+    await pending.getByRole('button', { name: /^Post .* charge$/ }).click();
+    await pending.getByText('No pending visit charges', { exact: false }).waitFor();
+    assert.equal(await stock(), 7);
+    const [charge] = await app.rows('billingEntries');
+    assert.deepEqual(charge.fields.stockMoves.arrayValue.values ?? [], []);
+
+    await openDossierView(page, 'History');
+    await recorded.getByRole('button', { name: 'Return visit stock' }).click();
+    await recorded.getByRole('button', { name: 'Confirm physical return' }).click();
+    await recorded.getByText('Physical stock return recorded.').waitFor();
+    assert.equal(await stock(), 8);
+    assert.equal((await app.rows('billingEntries')).length, 1);
+    assert.deepEqual(errors, []);
+  } finally {
+    await app.close();
+  }
+});
 
 test('an ahead-of-clinic device can save a default visit and correct an explicit future time', { timeout: 90000 }, async () => {
   const app = await financeFixture();

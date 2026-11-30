@@ -6,6 +6,7 @@ import { consultationFromDocument, inventoryFromDocument } from '@/lib/clinic-pa
 import { operationFingerprint } from '@/lib/billing';
 import { ClinicVisitTimeError, consultationChangeError, consultationValidationError, isStockTreatment } from '@/lib/consultation-values';
 import { canAutoPostVisitCharge, prepareVisitCharge, quoteVisitBilling } from '@/lib/visit-billing-values';
+import type { LotMovement, PreparedLotMove, TrustedStock } from '@/lib/inventory-lot-contract';
 
 type VisitActor = { clinicId: string; uid: string; assertWorkspace: () => void };
 type VisitCommit = { consultation: Consultation; patient?: DocumentData; inventory: InventoryItem[] };
@@ -61,10 +62,19 @@ async function readClinicTime(connection: Awaited<ReturnType<typeof connectVisit
 
 /** One idempotent transaction for the visit, any dispense, and a ready ledger charge. */
 export async function saveConsultation(input: VisitActor & { draft: ConsultationDraft }): Promise<VisitCommit> {
+  const connection = await connectVisit(input);
+  return saveConsultationWithConnection(input, connection, patientPath => readClinicTime(connection, patientPath));
+}
+
+type VisitConnection = Pick<Awaited<ReturnType<typeof connectVisit>>, 'db' | 'firestore' | 'assertCurrent'>;
+
+export async function saveConsultationWithConnection(
+  input: Pick<VisitActor, 'clinicId' | 'uid'> & { draft: ConsultationDraft },
+  connection: VisitConnection, clock: (patientPath: string) => Promise<number | null>, trusted?: TrustedStock,
+): Promise<VisitCommit> {
   const { clinicId, draft, uid } = input;
   const id = draft.operationId;
   if (!id || !operationIdPattern.test(id) || draft.staffUid !== uid) throw new Error('Open a new treatment form before saving.');
-  const connection = await connectVisit(input);
   const { db, firestore: fs, assertCurrent } = connection;
   const requestFingerprint = await operationFingerprint(draft);
   const visitRef = fs.doc(db, 'clinics', clinicId, 'consultations', id);
@@ -74,7 +84,7 @@ export async function saveConsultation(input: VisitActor & { draft: Consultation
   // Large visits keep their reviewed service prices while their stock and any
   // ledger mutation commit together. Reading each service in the same commit's
   // verification set would exceed Firestore's rules expression budget.
-  const reviewedServices = draft.treatments.length > 4
+  const reviewedServices = !trusted && draft.treatments.length > 4
     ? new Map(await Promise.all(draft.treatments.filter(line => !isStockTreatment(line)).map(async line => [
       line.itemCode, (await fs.getDocFromServer(fs.doc(db, 'clinics', clinicId, 'inventory', line.itemCode))).data(),
     ] as const)))
@@ -82,6 +92,7 @@ export async function saveConsultation(input: VisitActor & { draft: Consultation
 
   return fs.runTransaction(db, async tx => {
     assertCurrent();
+    await trusted?.authorize(tx);
     const previous = (await tx.get(visitRef)).data();
     if (previous) {
       if (previous.staffUid !== uid || previous.requestFingerprint !== requestFingerprint) {
@@ -91,6 +102,10 @@ export async function saveConsultation(input: VisitActor & { draft: Consultation
     }
     const patient = (await tx.get(patientRef)).data();
     if (!patient) throw new Error('Patient not found in this clinic. Reload the dossier.');
+    if (trusted && (typeof patient.name !== 'string' || !patient.name.length || patient.name.length > 150
+      || (patient.ownerName !== undefined && (typeof patient.ownerName !== 'string' || patient.ownerName.length > 200)))) {
+      throw new Error('Review the patient and client names before recording a visit.');
+    }
     if (draft.appointmentId) {
       const appointment = (await tx.get(fs.doc(db, 'clinics', clinicId, 'appointments', draft.appointmentId))).data();
       if (appointment?.patientId !== draft.patientId || appointment?.status !== 'completed') {
@@ -101,6 +116,8 @@ export async function saveConsultation(input: VisitActor & { draft: Consultation
     const treatments: TreatmentLine[] = [];
     const inventory: InventoryItem[] = [];
     const stockWrites: ClinicalMutation[] = [];
+    const preparedLots: PreparedLotMove[] = [];
+    const lotMovements: LotMovement[] = [];
     for (const line of draft.treatments) {
       const item = reviewedServices && !isStockTreatment(line) ? reviewedServices.get(line.itemCode)
         : (await tx.get(fs.doc(db, 'clinics', clinicId, 'inventory', line.itemCode))).data();
@@ -115,17 +132,24 @@ export async function saveConsultation(input: VisitActor & { draft: Consultation
         ...(line.noCharge ? { noCharge: true } : {}),
       });
       if (isStockTreatment(current)) {
+        trusted?.validateBalance(item);
         if (!Number.isSafeInteger(item.stock) || item.stock < line.quantity) {
           throw new Error(`Only ${current.stock} ${current.itemName} left in stock.`);
         }
         const stock = item.stock - line.quantity;
         const revision = item.revision ?? 0;
-        stockWrites.push({ clinicId, collection: 'inventory', id: line.itemCode, expectedRevision: revision, action: 'save', data: { ...item, stock } });
-        inventory.push({ ...current, stock, revision: revision + 1 });
+        const prepared = await trusted?.move(tx, line.itemCode, item, -line.quantity);
+        if (prepared) {
+          preparedLots.push(prepared);
+          if (prepared.allocations.length) lotMovements.push({ itemCode: line.itemCode, allocations: prepared.allocations });
+        }
+        const data = prepared?.item ?? { ...item, stock };
+        stockWrites.push({ clinicId, collection: 'inventory', id: line.itemCode, expectedRevision: revision, action: 'save', data });
+        inventory.push(inventoryFromDocument(line.itemCode, { ...data, revision: revision + 1 }));
       }
     }
 
-    const clinicTime = await readClinicTime(connection, patientRef.path);
+    const clinicTime = trusted ? trusted.now(tx) : await clock(patientRef.path);
     const useClinicTime = draft.useClinicTime && !draft.appointmentId;
     if (useClinicTime && clinicTime === null) {
       throw new Error('Could not confirm the clinic clock. Try saving again, or enter the Actual visit time. Your draft is still here.');
@@ -142,6 +166,9 @@ export async function saveConsultation(input: VisitActor & { draft: Consultation
     const charge = quote && autoPost && !recovery
       ? prepareVisitCharge(clinicId, draft.patientId, id, uid, quote, patient.billing, patient.balance, now)
       : null;
+    if (charge && trusted && (await tx.get(fs.doc(db, 'clinics', clinicId, 'billingEntries', charge.id))).exists()) {
+      throw new ClinicalConflictError();
+    }
     const billingStatus = quote ? charge ? 'posted' : 'pending' : null;
     const billablePrices = new Map(quote?.lines.map(line => [line.itemCode, line.unitPriceMinor]));
     const savedLines = [...treatments.filter(isStockTreatment), ...treatments.filter(line => !isStockTreatment(line))]
@@ -168,6 +195,7 @@ export async function saveConsultation(input: VisitActor & { draft: Consultation
       treatmentDetails: treatments.map(({ itemCode, id, unitPrice, dose, notes, noCharge = false }) =>
         ({ itemCode, id, unitPrice, dose, notes, noCharge })),
       stockMoves: treatments.filter(isStockTreatment).map(({ itemCode, quantity }) => ({ itemCode, quantity })),
+      ...(lotMovements.length ? { lotMovements } : {}),
       requestFingerprint,
       ...(billingStatus ? { visitBilling: { status: billingStatus } } : {}),
     };
@@ -177,11 +205,14 @@ export async function saveConsultation(input: VisitActor & { draft: Consultation
     const stage = await prepareClinicalWrites(db, fs, tx, [...writes, ...stockWrites]);
     assertCurrent();
     stage(uid);
+    for (const prepared of preparedLots) prepared.stage();
     if (addGuard) tx.set(guardRef, { consultationId: id });
     if (charge) {
-      tx.set(fs.doc(db, 'clinics', clinicId, 'billingEntries', charge.id), {
+      const billingEntry = {
         ...charge.entry, lines: savedLines, requestFingerprint, recordedAt: fs.serverTimestamp(),
-      });
+      };
+      if (trusted) trusted.createVisitCharge(tx, charge.id, billingEntry);
+      else tx.set(fs.doc(db, 'clinics', clinicId, 'billingEntries', charge.id), billingEntry);
     }
     return {
       consultation: consultationFromDocument(id, { ...data, revision: 1, recordedAt: new Date(now).toISOString() }),

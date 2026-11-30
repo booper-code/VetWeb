@@ -1,7 +1,7 @@
 import type { InventoryItem } from '@/types';
 
 type StockAlertReason = 'reorder' | 'expired' | 'expires-today' | 'expiring-soon';
-export type StockAlert = Pick<InventoryItem, 'itemCode' | 'itemName' | 'stock' | 'threshold' | 'expiryDate'> & {
+export type StockAlert = Pick<InventoryItem, 'itemCode' | 'itemName' | 'stock' | 'threshold' | 'expiryDate' | 'inventoryLotVersion'> & {
   reasons: StockAlertReason[];
 };
 
@@ -43,5 +43,8 @@ export function stockAlertFor(item: InventoryItem, today: string): StockAlert | 
     else if (days === 0) reasons.push('expires-today');
     else if (days <= EXPIRY_WARNING_DAYS) reasons.push('expiring-soon');
   }
-  return reasons.length ? { itemCode, itemName, stock, threshold, ...(date ? { expiryDate: date } : {}), reasons } : null;
+  return reasons.length ? {
+    itemCode, itemName, stock, threshold, ...(date ? { expiryDate: date } : {}),
+    ...(item.inventoryLotVersion === 1 ? { inventoryLotVersion: 1 } : {}), reasons,
+  } : null;
 }

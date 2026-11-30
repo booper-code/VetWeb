@@ -29,6 +29,7 @@ import { inventoryFromDocument, loadClinicScanPage, loadDemoClinicScanPage, load
 import { changeConsultation, saveConsultation } from '@/lib/consultations';
 import {
   buildConsultationRecord,
+  isStockTreatment,
   compareConsultationHistory,
   consultationChangeError,
   consultationValidationError,
@@ -67,6 +68,8 @@ import { StaffPayrollView } from '@/components/StaffPayrollView';
 import { ClinicWorkspaceScreen } from '@/components/ClinicWorkspaceScreen';
 import { ClinicTeamView } from '@/components/ClinicTeamView';
 import { renameClinic, setClinicAIEnabled, subscribeClinicAI } from '@/lib/clinics';
+import { commitStockBilling, createStockCatalogItem, readInventoryLots, returnVisitStock, saveStockVisit, usesTrustedInventory } from '@/lib/inventory-lot-client';
+import { isStockedCategory } from '@/lib/stock-alert-values';
 import type { ClinicMembership, ClinicRole, ClinicSessionUser } from '@/types';
 
 const assistantWorker = process.env.NEXT_PUBLIC_ASSISTANT_TOOLS_URL;
@@ -155,6 +158,7 @@ export default function App() {
   const [inviteClinicId, setInviteClinicId] = useState('');
   const [inviteId, setInviteId] = useState('');
   const [clinicAI, setClinicAI] = useState<{ clinicId: string; enabled: boolean } | null>(null);
+  const [lotWorkspace, setLotWorkspace] = useState<string | null>(null);
   const [demoAIEnabled, setDemoAIEnabled] = useState(false);
   const demoBilling = useRef<ReturnType<typeof createDemoBilling> | null>(null);
   const pendingBilling = useRef(new Map<string, BillingOperation>());
@@ -169,6 +173,16 @@ export default function App() {
   const canReadClinic = !!currentClinicId && !!sessionUser && (currentClinicId === 'demo-clinic' || currentClinicRole !== null);
   const clinicScanOnline = currentClinicId === 'demo-clinic' || online;
   const clinicScanKey = `${currentClinicId}:${sessionUser?.uid ?? ''}:${workspaceGeneration}:${clinicScanOnline}`;
+  const lotsEnabled = lotWorkspace === clinicScanKey;
+  useEffect(() => {
+    if (!currentClinicId || !sessionUser?.uid || !canReadClinic || !online) return;
+    let active = true;
+    usesTrustedInventory(currentClinicId, { uid: sessionUser.uid, assertWorkspace() {
+      if (!active) throw new Error('Inventory access changed.');
+    } }).then(enabled => { if (active) setLotWorkspace(enabled ? clinicScanKey : null); })
+      .catch(() => { if (active) setLotWorkspace(null); });
+    return () => { active = false; };
+  }, [currentClinicId, sessionUser?.uid, canReadClinic, online, clinicScanKey]);
   const workspaceKey = JSON.stringify([currentClinicId, sessionUser?.uid, workspaceGeneration]);
   const activeShortcut = shortcut?.scope === workspaceKey ? shortcut.action : undefined;
   useEffect(() => {
@@ -526,11 +540,13 @@ export default function App() {
 
       // A failed commit response may still save a CSV row. An SDK retry could
       // turn that uncertainty into a same-SKU conflict.
-      const saved = await mutateClinicalRecord({
-        clinicId: currentClinicId, collection: 'inventory', id: newItem.itemCode,
-        expectedRevision: null, data: newItem, action: 'save',
-        ...(csv && { inventoryImportBatchId: csv.batchId, expectedUid: sessionUser?.uid }),
-      }, csv ? { maxAttempts: 1 } : undefined);
+      const trusted = isStockedCategory(newItem.category) && newItem.stock > 0 && await usesTrustedInventory(currentClinicId, billingActor);
+      const saved = trusted ? await createStockCatalogItem(currentClinicId, billingActor, newItem, csv?.batchId)
+        : await mutateClinicalRecord({
+          clinicId: currentClinicId, collection: 'inventory', id: newItem.itemCode,
+          expectedRevision: null, data: newItem, action: 'save',
+          ...(csv && { inventoryImportBatchId: csv.batchId, expectedUid: sessionUser?.uid }),
+        }, csv ? { maxAttempts: 1 } : undefined);
       console.log('[Inventory] create success', newItem.itemCode);
       if (!mutationScope.isCurrent(captured)) throw new Error('Workspace changed. The prior clinic’s save may have completed.');
       // The confirmed prefix owns the list. Only refresh a row already on
@@ -539,7 +555,7 @@ export default function App() {
         const current = prev.find(item => item.itemCode === newItem.itemCode);
         if (!current || (current.revision ?? 0) > (saved.revision ?? 0)) return prev;
         return prev.map(item => item.itemCode === newItem.itemCode
-          ? { ...newItem, revision: saved.revision } : item);
+          ? { ...item, ...newItem, revision: saved.revision } : item);
       });
 
       triggerToast(`Product ${newItem.itemName} saved to cloud database.`);
@@ -808,14 +824,17 @@ export default function App() {
       if (unresolved && JSON.stringify(unresolved) !== JSON.stringify(operation)) {
         throw new Error('Resolve the unconfirmed billing save before starting a new one.');
       }
+      const trusted = (draft.kind === 'charge' || (draft.kind === 'reversal' && draft.returnStock))
+        && await usesTrustedInventory(clinicId, billingActor);
+      activeBillingClinic();
       if (clinicId !== 'demo-clinic') pendingBilling.current.set(key, operation);
       let result;
       try {
         result = clinicId === 'demo-clinic'
           ? (demoBilling.current ??= createDemoBilling()).commit(operation, patient, inventory, currentClinicName, sessionUser?.uid ?? 'demo')
-          : await commitBilling(operation, billingActor);
+          : trusted ? await commitStockBilling(operation, billingActor) : await commitBilling(operation, billingActor);
       } catch (error) {
-        if (error instanceof Error && (error.name === 'ClinicalConflictError' || error.name === 'UnconfirmedPaymentError')
+        if (error instanceof Error && ['ClinicalConflictError', 'UnconfirmedPaymentError', 'StockAvailabilityError'].includes(error.name)
           && pendingBilling.current.get(key) === operation) {
           pendingBilling.current.delete(key);
         }
@@ -924,7 +943,9 @@ export default function App() {
       publishConsultation(record);
       setInventory(previous => previous.map(item => changes.find(change => change.itemCode === item.itemCode) ?? item));
     } else {
-      const result = await saveConsultation({ clinicId, draft, ...billingActor });
+      const result = draft.treatments.some(isStockTreatment) && await usesTrustedInventory(clinicId, billingActor)
+        ? await saveStockVisit(clinicId, billingActor, draft)
+        : await saveConsultation({ clinicId, draft, ...billingActor });
       if (!mutationScope.isCurrent(workspaceGeneration)) return false;
       publishConsultation(result.consultation);
       if (result.patient) applyBillingRecords(patient.id, { patient: result.patient, inventory: [] });
@@ -1291,6 +1312,12 @@ export default function App() {
             billingGateway={billingGateway}
             onSaveConsultation={saveConsultationRecord}
             onChangeConsultation={changeConsultationRecord}
+            onReturnVisitStock={lotsEnabled ? async (patient, visit) => {
+              const result = await returnVisitStock(activeBillingClinic(), billingActor, patient.id, visit);
+              if (!mutationScope.isCurrent(workspaceGeneration)) return false;
+              publishConsultation(result);
+              return true;
+            } : undefined}
             onDeletePatient={deletePatientRecord}
             onToggleStatus={toggleConsultationStatus}
             triggerToast={notifyCurrentWorkspace}
@@ -1339,12 +1366,25 @@ export default function App() {
             stockAlerts={currentClinicId && canReadClinic ? <StockAlerts
               key={clinicScanKey} online={clinicScanOnline} isCurrent={clinicScanIsCurrent}
               openOnEntry={activeShortcut?.kind === 'stock-alerts'}
+              loadLots={currentClinicId === 'demo-clinic' ? undefined : itemCode => readInventoryLots(currentClinicId, itemCode, {
+                uid: sessionUser?.uid ?? '', assertWorkspace() {
+                  if (!clinicScanIsCurrent()) throw new Error('Inventory access changed.');
+                },
+              })}
               load={async after => currentClinicId === 'demo-clinic'
                 ? loadDemoClinicScanPage(inventory, item => item.itemCode, after)
                 : loadClinicScanPage(currentClinicId, 'inventory', after)}
             /> : undefined}
             partialData={currentClinicId !== 'demo-clinic'}
             showBatchPreview={isDemoWorkspace}
+            liveLots={lotsEnabled && currentClinicId && sessionUser ? {
+              clinicId: currentClinicId, uid: sessionUser.uid, canEdit: canChangeRecords,
+              onCommitted: item => {
+                if (!mutationScope.isCurrent(workspaceGeneration)) return;
+                setInventory(rows => rows.map(row => row.itemCode === item.itemCode && (row.revision ?? 0) <= item.revision
+                  ? inventoryFromDocument(row.itemCode, item) : row));
+              },
+            } : undefined}
             offline={!online}
             canEdit={canChangeRecords}
           />

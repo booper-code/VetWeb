@@ -228,6 +228,10 @@ export function PatientBilling({ patient, inventory, canEdit, billing }: {
         inFlight.current = false;
         dismiss();
         setError(e.message);
+      } else if (e instanceof Error && e.name === 'StockAvailabilityError') {
+        setReview(null);
+        setRetrying(false);
+        setError(e.message);
       } else {
         setRetrying(true);
         setError(`${e instanceof Error ? e.message : 'The save was not confirmed.'} Retry the same review to avoid a duplicate.`);
@@ -258,6 +262,7 @@ export function PatientBilling({ patient, inventory, canEdit, billing }: {
       await billing.submit(operation);
     } catch (e) {
       if (e instanceof Error && e.name === 'ClinicalConflictError') await reloadReviewed(reviewedStock(operation.draft));
+      else if (mounted.current && e instanceof Error && e.name === 'StockAvailabilityError') setError(e.message);
       else if (mounted.current) setError(billing.pendingPaymentPosted
         ? 'The payment is saved. Reconnect and finish confirmation before entering another.'
         : 'The outcome is still unconfirmed. Retry this same save before entering another.');

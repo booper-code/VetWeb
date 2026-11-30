@@ -3,6 +3,7 @@ import { initializeFirebase } from '@/lib/firebase';
 import { ClinicalConflictError, prepareClinicalWrites, type ClinicalMutation } from '@/lib/clinical-mutations';
 import { BILLING_RECONCILIATION_LIMIT, reviewBillingLedger, type LedgerRow } from '@/lib/billing-reconciliation';
 import type { VisitChargeLine } from '@/types';
+import type { LotMovement, PreparedLotMove, TrustedStock } from '@/lib/inventory-lot-contract';
 import {
   BILLING_TIME_ZONE, billingDayStartMs, calculateBillingTransition, readLegacyBalance,
   type BillingDraft, type BillingState, type BillingStockMove, type PaymentMethod, type ResolvedBillingDraft,
@@ -45,7 +46,7 @@ async function billingConnection(clinicId: string, patientId: string, actor?: Bi
   return { db, fs, uid, auth, assertCurrent };
 }
 
-function paymentRecoveryRef({ db, fs, uid }: Awaited<ReturnType<typeof billingConnection>>, clinicId: string, patientId: string) {
+function paymentRecoveryRef({ db, fs, uid }: BillingConnection, clinicId: string, patientId: string) {
   return fs.doc(db, 'clinics', clinicId, 'billingPaymentRecovery', uid, 'patients', patientId);
 }
 
@@ -77,13 +78,19 @@ export async function operationFingerprint(operation: unknown): Promise<string> 
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
+type BillingConnection = Pick<Awaited<ReturnType<typeof billingConnection>>, 'db' | 'fs' | 'uid' | 'assertCurrent'>;
+
 export async function commitBilling(input: BillingOperation, actor?: BillingActor): Promise<BillingCommit> {
+  const connection = await billingConnection(input.clinicId, input.patientId, actor);
+  return commitBillingWithConnection(input, connection);
+}
+
+export async function commitBillingWithConnection(input: BillingOperation, connection: BillingConnection, trusted?: TrustedStock): Promise<BillingCommit> {
   const { clinicId, patientId, operationId, expectedPatientRevision, draft } = input;
   const idOkay = draft.kind === 'reversal'
     ? operationPattern.test(draft.originalEntryId) && operationId === `reverse_${draft.originalEntryId}`
-    : operationPattern.test(operationId);
-  if (!idOkay || !Number.isSafeInteger(expectedPatientRevision) || expectedPatientRevision < 0) throw new Error('Invalid reviewed billing operation.');
-  const connection = await billingConnection(clinicId, patientId, actor);
+    : operationPattern.test(operationId) && !operationId.startsWith('VISIT-');
+  if (!pathSegment(clinicId) || !pathSegment(patientId) || !idOkay || !Number.isSafeInteger(expectedPatientRevision) || expectedPatientRevision < 0) throw new Error('Invalid reviewed billing operation.');
   const { db, fs, uid, assertCurrent } = connection;
   const receiptRef = fs.doc(db, 'clinics', clinicId, 'billingEntries', operationId);
   const patientRef = fs.doc(db, 'clinics', clinicId, 'patients', patientId);
@@ -95,6 +102,7 @@ export async function commitBilling(input: BillingOperation, actor?: BillingActo
   };
   const result = await fs.runTransaction(db, async tx => {
     assertCurrent();
+    await trusted?.authorize(tx);
     const recovery = (await tx.get(recoveryRef)).data();
     if (recovery && (draft.kind !== 'payment' || recovery.operationId !== operationId)) {
       throw new UnconfirmedPaymentError('Retry the unconfirmed payment before starting a new billing entry.');
@@ -121,6 +129,7 @@ export async function commitBilling(input: BillingOperation, actor?: BillingActo
     }
     if ((before.revision ?? 0) !== expectedPatientRevision) throw new ClinicalConflictError();
     const inventory = new Map<string, DocumentData>();
+    let originalLots: LotMovement[] | undefined;
     let resolved: ResolvedBillingDraft;
     if (draft.kind === 'charge') {
       if (draft.lines.length < 1 || draft.lines.length > 2) throw new Error('Confirm one or two charge lines at a time.');
@@ -130,6 +139,7 @@ export async function commitBilling(input: BillingOperation, actor?: BillingActo
         const price = readLegacyBalance(item?.sellingPrice);
         if (!item || item.itemCode !== line.itemCode || (item.revision ?? 0) !== line.expectedRevision
           || price.kind !== 'valid' || price.minor !== line.unitPriceMinor) throw new ClinicalConflictError();
+        trusted?.validateBalance(item);
         inventory.set(line.itemCode, item);
         lines.push({ ...line, itemName: item.itemName, category: item.category, stock: item.stock });
       }
@@ -140,6 +150,7 @@ export async function commitBilling(input: BillingOperation, actor?: BillingActo
         throw new Error('Choose a reversible billing entry for this patient.');
       }
       if (draft.returnStock && original.kind === 'charge') {
+        originalLots = original.lotMovements;
         for (const { itemCode } of original.stockMoves as BillingStockMove[]) {
           const item = await readInventory(tx, itemCode);
           if (!item || (item.revision ?? 0) !== draft.expectedStockRevisions[itemCode]) throw new ClinicalConflictError();
@@ -182,24 +193,35 @@ export async function commitBilling(input: BillingOperation, actor?: BillingActo
     }
     const writes: ClinicalMutation[] = [{ clinicId, collection: 'patients', id: patientId, expectedRevision: expectedPatientRevision, action: 'save', data: { ...before, billing: state } }];
     const stock: BillingCommit['stock'] = [];
+    const changedInventory: BillingRecords['inventory'] = [];
+    const preparedLots: PreparedLotMove[] = [];
+    const lotMovements: LotMovement[] = [];
     for (const { itemCode, quantityDelta } of transition.stockMoves) {
       const item = inventory.get(itemCode);
       if (!item || !Number.isSafeInteger(item.stock) || !Number.isSafeInteger(item.stock + quantityDelta) || item.stock + quantityDelta < 0) throw new ClinicalConflictError();
       const revisedStock = item.stock + quantityDelta;
       const revision = item.revision ?? 0;
+      const prepared = await trusted?.move(tx, itemCode, item, quantityDelta, originalLots?.find(move => move.itemCode === itemCode));
+      if (prepared) {
+        preparedLots.push(prepared);
+        if (prepared.allocations.length) lotMovements.push({ itemCode, allocations: prepared.allocations });
+      }
       writes.push({ clinicId, collection: 'inventory', id: itemCode, expectedRevision: revision, action: 'save',
-        data: { ...item, stock: revisedStock }, billingStockEntryId: operationId });
+        data: prepared?.item ?? { ...item, stock: revisedStock }, billingStockEntryId: operationId });
       stock.push({ itemCode, stock: revisedStock, revision: revision + 1, billingStockEntryId: operationId });
+      if (prepared) changedInventory.push({ ...prepared.item, itemCode, revision: revision + 1, billingStockEntryId: operationId });
     }
     const stage = await prepareClinicalWrites(db, fs, tx, writes);
     assertCurrent();
     stage(uid);
+    for (const prepared of preparedLots) prepared.stage();
     tx.set(receiptRef, {
       ...details, clinicId, patientId, actorUid: uid, recordedAt: fs.serverTimestamp(), requestFingerprint,
       seq: state.seq, kind: draft.kind, balanceBeforeMinor: before.billing?.balanceMinor ?? 0, balanceAfterMinor: state.balanceMinor,
       amountMinor: resolved.kind === 'reversal' ? resolved.original.amountMinor
         : resolved.kind === 'opening-correction' ? resolved.verifiedMinor : Math.abs(transition.deltaMinor),
       stockMoves: transition.stockMoves,
+      ...(lotMovements.length ? { lotMovements } : {}),
     });
     if (draft.kind === 'payment') {
       const { reference, note, ...payment } = draft;
@@ -208,7 +230,8 @@ export async function commitBilling(input: BillingOperation, actor?: BillingActo
         draft: { ...payment, ...(reference === undefined ? {} : { reference }), ...(note === undefined ? {} : { note }) },
       });
     }
-    return { state, patientRevision: expectedPatientRevision + 1, stock };
+    return { state, patientRevision: expectedPatientRevision + 1, stock,
+      ...(trusted ? { records: { patient: { ...before, billing: state, revision: expectedPatientRevision + 1 }, inventory: changedInventory } } : {}) };
   });
   assertCurrent();
   const committed = (await fs.getDocFromServer(receiptRef)).data();

@@ -44,6 +44,7 @@ export const PatientRecordsView = ({
   billingGateway,
   onSaveConsultation,
   onChangeConsultation,
+  onReturnVisitStock,
   onDeletePatient,
   triggerToast,
   paging,
@@ -74,6 +75,7 @@ export const PatientRecordsView = ({
   billingGateway: BillingGateway;
   onSaveConsultation: (patient: PatientRecord, draft: ConsultationDraft) => Promise<boolean>;
   onChangeConsultation: (patient: PatientRecord, visit: Consultation, change: ConsultationChange) => Promise<boolean>;
+  onReturnVisitStock?: (patient: PatientRecord, visit: Consultation) => Promise<boolean>;
   onDeletePatient: (id: string, selected: PatientRecord, reportError: (message: string) => void) => Promise<boolean>;
   onToggleStatus: (id: string) => void;
   triggerToast: (msg: string) => void;
@@ -1052,9 +1054,10 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                 {history.items.map(item => (
                   <div key={item.target} className={historyFilter !== 'all' && item.kind !== historyFilter ? 'hidden print:block' : undefined}>
                     {item.kind === 'visits'
-                      ? <VisitHistoryCard entry={item.visit} id={item.target} patient={currentDossierPatient}
-                          onChangeVisit={canEdit ? (visit, change) => onChangeConsultation(currentDossierPatient, visit, change) : undefined}
-                          onReviewBilling={() => changeDossierView('Billing', billingVisitTarget(item.visit))} />
+                       ? <VisitHistoryCard entry={item.visit} id={item.target} patient={currentDossierPatient}
+                           onChangeVisit={canEdit ? (visit, change) => onChangeConsultation(currentDossierPatient, visit, change) : undefined}
+                           onReturnStock={canEdit && onReturnVisitStock ? visit => onReturnVisitStock(currentDossierPatient, visit) : undefined}
+                           onReviewBilling={() => changeDossierView('Billing', billingVisitTarget(item.visit))} />
                       : <DossierLabCard lab={item.lab} id={item.target} triggerToast={triggerToast} />}
                   </div>
                 ))}
@@ -1074,8 +1077,8 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                       <p className="text-xs text-content-hint">{visitDateLabel(visit)}</p>
                       <button type="button" className="vc-btn vc-btn-sm mt-2"
                         onClick={() => changeDossierView('History', `dossier-visit-${visit.id}`)}>Open visit</button>
-                      <ConsultationActions patient={currentDossierPatient} visit={visit} billingOnly
-                        onChangeVisit={canEdit ? (entry, change) => onChangeConsultation(currentDossierPatient, entry, change) : undefined} />
+                       <ConsultationActions patient={currentDossierPatient} visit={visit} billingOnly
+                         onChangeVisit={canEdit ? (entry, change) => onChangeConsultation(currentDossierPatient, entry, change) : undefined} />
                     </div>
                   ))}
                   {moreConsultations && <PageControls label="consultations" status={consultationPaging.status} onLoad={consultationPaging.load} />}

@@ -12,6 +12,7 @@ export type GeminiPayload = {
 
 export type InventoryItem = {
   revision?: number;
+  inventoryLotVersion?: number;
   billingStockEntryId?: string;
   itemCode: string;
   itemName: string;
@@ -127,6 +128,7 @@ export type Consultation = {
   staffName?: string;
   treatments?: TreatmentLine[];
   stockMoves?: ConsultationStockMove[];
+  stockReturnedAt?: string;
   visitBilling?: VisitBilling;
   modifiedAt?: string;
   correctionReason?: string;

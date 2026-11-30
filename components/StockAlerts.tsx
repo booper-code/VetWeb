@@ -4,6 +4,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import type { InventoryItem } from '@/types';
 import { manilaStockDay, stockAlertFor, type StockAlert } from '@/lib/stock-alert-values';
 import { useClinicScan, type ClinicScanPage } from '@/lib/useClinicScan';
+import type { InventoryLot } from '@/lib/inventory-lots';
 
 const reasonLabels: Record<StockAlert['reasons'][number], string> = {
   reorder: 'Reorder',
@@ -12,10 +13,37 @@ const reasonLabels: Record<StockAlert['reasons'][number], string> = {
   'expiring-soon': 'Expiring soon',
 };
 
-export function StockAlerts({ online, isCurrent, load, openOnEntry = false }: {
+function LotExpiryDetails({ today, load }: { today: string; load: () => Promise<InventoryLot[]> }) {
+  const [details, setDetails] = useState<InventoryLot[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  async function show() {
+    setBusy(true);
+    setError(false);
+    try { setDetails(await load()); } catch { setError(true); }
+    finally { setBusy(false); }
+  }
+  const limit = new Date(Date.parse(today) + 30 * 86_400_000).toISOString().slice(0, 10);
+  const rows = details?.flatMap(lot => {
+    const date = lot.expiry.kind === 'dated' ? lot.expiry.date : lot.legacyExpiry;
+    return lot.remaining > 0 && date && date <= limit ? [{ id: lot.id, quantity: lot.remaining, date, legacy: !!lot.legacyExpiry }] : [];
+  });
+  return <div className="basis-full text-xs text-muted">
+    <button type="button" className="vc-btn vc-btn-sm" disabled={busy} onClick={() => void show()}>
+      {busy ? 'Loading lots…' : details ? 'Refresh affected lots' : 'Show affected lots'}
+    </button>
+    {error && <p role="alert">Could not read the affected lots. Try again.</p>}
+    {rows?.length ? <ul>{rows.map(row => <li key={row.id}>
+      {row.quantity} {row.quantity === 1 ? 'unit' : 'units'} · {row.legacy ? 'Existing stock warning' : 'Expiry'} {row.date}
+    </li>)}</ul> : details && <p>No lots currently match this expiry window.</p>}
+  </div>;
+}
+
+export function StockAlerts({ online, isCurrent, load, loadLots, openOnEntry = false }: {
   online: boolean;
   isCurrent: () => boolean;
   load: (after: string | null) => Promise<ClinicScanPage<InventoryItem, string>>;
+  loadLots?: (itemCode: string) => Promise<InventoryLot[]>;
   openOnEntry?: boolean;
 }) {
   const [expanded, setExpanded] = useState(openOnEntry);
@@ -64,6 +92,8 @@ export function StockAlerts({ online, isCurrent, load, openOnEntry = false }: {
                 {reasonLabels[reason]}
               </span>)}
             </div>
+            {item.inventoryLotVersion === 1 && item.expiryDate && item.reasons.some(reason => reason !== 'reorder') && day && loadLots &&
+              <LotExpiryDetails key={day} today={day} load={() => loadLots(item.itemCode)} />}
           </li>)}
         </ul>}
         <div className="flex flex-wrap gap-2">

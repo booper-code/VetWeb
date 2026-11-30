@@ -85,6 +85,7 @@ export function consultationFromDocument(id: string, data: DocumentData): Consul
     occurredAt: timestampIso(data.occurredAt) || undefined,
     historySortAt: data.historySortAt === null ? null : timestampIso(data.historySortAt) || undefined,
     recordedAt: timestampIso(data.recordedAt) || undefined,
+    stockReturnedAt: timestampIso(data.stockReturnedAt) || undefined,
     modifiedAt: timestampIso(data.modifiedAt) || undefined,
     correctionReason: typeof data.correctionReason === 'string' ? data.correctionReason : undefined,
     staffUid: typeof data.staffUid === 'string' ? data.staffUid : undefined,

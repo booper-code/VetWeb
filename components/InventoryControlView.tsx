@@ -5,7 +5,7 @@ import { Package, AlertCircle, TrendingUp, PlusCircle, X, Trash2, Download, Load
 import type { InventoryItem } from '@/types';
 import { exportInventoryPdf } from '@/lib/pdf';
 import { isStockedCategory } from '@/lib/stock-alert-values';
-import { InventoryBatchPreview } from '@/components/InventoryBatchPreview';
+import { InventoryBatchPreview, type LiveInventoryLots } from '@/components/InventoryBatchPreview';
 import { OfflineBannerMessage } from '@/components/OfflineStatus';
 import { inventoryValidationError } from '@/lib/record-validation';
 
@@ -46,6 +46,7 @@ export const InventoryControlView = ({
   partialData = false,
   canEdit = true,
   showBatchPreview = false,
+  liveLots,
   offline = false
 }: { 
   inventory: InventoryItem[]; 
@@ -61,6 +62,7 @@ export const InventoryControlView = ({
   partialData?: boolean;
   canEdit?: boolean;
   showBatchPreview?: boolean;
+  liveLots?: LiveInventoryLots;
   offline?: boolean;
 }) => {
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
@@ -96,6 +98,7 @@ export const InventoryControlView = ({
   const [sellingPrice, setSellingPrice] = useState<number | ''>('');
   const [threshold, setThreshold] = useState<number | ''>('');
   const [expiryDate, setExpiryDate] = useState('');
+  const createReview = useRef<{ details: string; itemCode: string } | null>(null);
 
   // States for the Inventory Edit Slide-out Drawer
   const [selectedItemSnapshot, setSelectedItem] = useState<InventoryItem | null>(() =>
@@ -121,6 +124,8 @@ export const InventoryControlView = ({
   }, []);
   const currentItem = selectedItemSnapshot && inventory.find(item => item.itemCode === selectedItemSnapshot.itemCode);
   const selectedItem = isEditing ? selectedItemSnapshot : currentItem ?? selectedItemSnapshot;
+  const lotManaged = !!selectedItem && (selectedItem.inventoryLotVersion === 1 || (!!liveLots && isStockedCategory(selectedItem.category)));
+  const retainCatalogItem = !!selectedItem && (selectedItem.inventoryLotVersion === 1 || (lotManaged && selectedItem.stock > 0));
   const staleEdit = !!selectedItemSnapshot && !!currentItem &&
     ((currentItem.revision ?? 0) !== (selectedItemSnapshot.revision ?? 0) ||
       (currentItem.revision === undefined && JSON.stringify(currentItem) !== JSON.stringify(selectedItemSnapshot)));
@@ -225,17 +230,19 @@ const filteredInventory = inventory.filter(item => {
     const finalStock = isService ? 999 : Number(stock) || 0;
     const finalThreshold = isService ? 0 : Number(threshold) || 0;
     const prefix = isService ? 'SRV' : 'ITM';
-    const nextCode = `${prefix}-${crypto.randomUUID()}`;
-
-    const newItem = withExpiryDate({
-      itemCode: nextCode,
+    const catalogDetails = {
       itemName,
       category,
       stock: finalStock,
       buyingPrice: isService ? 0 : Number(buyingPrice),
       sellingPrice: Number(sellingPrice),
-      threshold: finalThreshold
-    }, expiryDate);
+      threshold: finalThreshold,
+    };
+    const details = JSON.stringify({ ...catalogDetails, expiryDate });
+    if (createReview.current?.details !== details) {
+      createReview.current = { details, itemCode: `${prefix}-${crypto.randomUUID()}` };
+    }
+    const newItem = withExpiryDate({ ...catalogDetails, itemCode: createReview.current.itemCode }, expiryDate);
 
     console.log('[UI] submitting new inventory', newItem.itemCode);
     setSaving(true);
@@ -246,6 +253,7 @@ const filteredInventory = inventory.filter(item => {
     } finally { setSaving(false); }
 
     // Reset Form
+    createReview.current = null;
     setItemName('');
     setStock('');
     setBuyingPrice('');
@@ -386,6 +394,7 @@ const filteredInventory = inventory.filter(item => {
                         id="inventory-edit-category"
                         className="w-full p-2.5 bg-field-subtle border border-field-outline rounded-xl text-sm text-content-title font-bold focus:ring-2 focus:ring-teal-500 outline-none"
                         value={editForm.category}
+                        disabled={lotManaged}
                         onChange={e => setEditForm(withExpiryDate({
                           ...editForm, category: e.target.value as InventoryItem['category'],
                         }, editForm.expiryDate ?? ''))}
@@ -405,13 +414,15 @@ const filteredInventory = inventory.filter(item => {
                           type="number" 
                           className="w-full p-2.5 bg-field-subtle border border-field-outline rounded-xl text-sm text-content-title font-bold focus:ring-2 focus:ring-teal-500 outline-none"
                           value={editForm.stock} 
+                          disabled={lotManaged}
                           onChange={e => setEditForm({ ...editForm, stock: parseInt(e.target.value) || 0 })} 
                         />
                       </div>
                     )}
                     {isStockedCategory(editForm.category) && <ExpiryDateField value={editForm.expiryDate ?? ''}
                       errorId={invalidEditField === 'expiry' && saveError ? 'inventory-edit-error' : undefined}
-                      disabled={!canEdit || saving} onChange={date => setEditForm(withExpiryDate(editForm, date))} />}
+                      disabled={lotManaged || !canEdit || saving} onChange={date => setEditForm(withExpiryDate(editForm, date))} />}
+                    {lotManaged && <p className="text-xs text-content-hint">Use Stock batches to change inventory counts and expiry.</p>}
                   </div>
 
                   <div className="bg-panel rounded-2xl p-5 border border-outline-soft shadow-sm space-y-4">
@@ -464,13 +475,13 @@ const filteredInventory = inventory.filter(item => {
                       <AlertCircle className="w-4 h-4 text-danger-icon" /> Danger Zone
                     </h3>
                     <p className="text-xs text-danger-text leading-relaxed">
-                      Permanently deleting this item removes it completely from the catalog. This action cannot be undone.
+                      {retainCatalogItem ? 'This item is retained for stock and lot history.' : 'Permanently deleting this item removes it completely from the catalog. This action cannot be undone.'}
                     </p>
                     
                       <button 
                         ref={deleteAction}
                         type="button"
-                        disabled={!canEdit || saving}
+                        disabled={!canEdit || saving || retainCatalogItem}
                         onClick={() => { setSaveError(''); setShowDeleteConfirm(true); }}
                         className="flex items-center justify-center gap-2 bg-red-600 hover:bg-red-700 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition-all shadow-sm"
                       >
@@ -515,8 +526,8 @@ const filteredInventory = inventory.filter(item => {
                     </div>
                   </div>
 
-                  {showBatchPreview && isStockedCategory(selectedItem.category) &&
-                    <InventoryBatchPreview key={selectedItem.itemCode} item={selectedItem} />}
+                   {(showBatchPreview || liveLots) && isStockedCategory(selectedItem.category) &&
+                     <InventoryBatchPreview key={selectedItem.itemCode} item={selectedItem} live={liveLots} />}
 
                   <div className="bg-panel rounded-2xl p-5 border border-outline-soft shadow-sm space-y-4">
                     <h3 className="text-xs font-bold text-content-faint uppercase tracking-wider flex items-center gap-2">

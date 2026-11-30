@@ -63,10 +63,20 @@ export const exportClinicBackup = async ({
 
   const collections: Record<string, unknown[]> = {};
   for (const name of CLINIC_COLLECTIONS) collections[name] = await readAll(['clinics', clinicId, name]);
+  const tracked = (collections.inventory as { id: string; inventoryLotVersion?: number }[])
+    .filter(item => item.inventoryLotVersion === 1);
+  if (tracked.length || clinicSnapshot.data().inventoryLotsEnabled === true) {
+    collections.inventoryLots = [];
+    for (const item of tracked) {
+      const lots = await readAll(['clinics', clinicId, 'inventory', item.id, 'lots']);
+      collections.inventoryLots.push(...lots.map(lot => ({ ...lot, itemCode: item.id })));
+    }
+    collections.inventoryLotOperations = await readAll(['clinics', clinicId, 'inventoryLotOperations']);
+  }
 
   const backup = {
     format: 'vetcloudpro-clinic-backup',
-    version: 1,
+    version: collections.inventoryLots ? 2 : 1,
     exportedAt: new Date().toISOString(),
     clinicId,
     clinicName,
@@ -87,5 +97,5 @@ export const exportClinicBackup = async ({
   link.remove();
   URL.revokeObjectURL(url);
 
-  return { collectionCount: CLINIC_COLLECTIONS.length, documentCount };
+  return { collectionCount: Object.keys(collections).length, documentCount };
 };
