@@ -43,3 +43,11 @@ test('expired and held lots remain on hand but cannot cover a dispense', async (
   assert.deepEqual(summarizeLots(lots), { stock: 6, expiryDate: '2026-11-29' });
   assert.throws(() => allocateLots(lots, 1, date), /0.*available/i);
 });
+
+test('dispensable count excludes held and expired stock and includes the Manila expiry day', async () => {
+  const { dispensableStock } = await load();
+  const lots = [lot('today', 2, dated(date)), lot('expired', 4, dated('2026-11-29')),
+    lot('hold', 5, { kind: 'unknown' }, { held: true }), lot('none', 1, { kind: 'none' })];
+  assert.equal(dispensableStock(lots, date), 3);
+  assert.equal(dispensableStock(lots, '2026-12-01'), 1);
+});

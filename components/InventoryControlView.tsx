@@ -355,7 +355,7 @@ const filteredInventory = inventory.filter(item => {
                   {isEditing ? `Editing Catalog Item` : selectedItem.itemName}
                 </h2>
                 <p className="text-sm text-content-hint">
-                  Item Code: {selectedItem.itemCode} | {selectedItem.category}
+                  Item Code: {selectedItem.itemCode} | {selectedItem.category}{selectedItem.inventoryRetired && ' | Retired — reconciliation only'}
                 </p>
               </div>
               <button type="button" aria-label="Close inventory item"
@@ -561,7 +561,7 @@ const filteredInventory = inventory.filter(item => {
                   </button>
                 </>
               ) : (
-                <button ref={editAction} disabled={!canEdit} onClick={() => { setSelectedItem(selectedItem); setEditForm(selectedItem); setIsEditing(true); }} className="vc-btn vc-btn-primary w-full py-3">
+                 <button ref={editAction} disabled={!canEdit || selectedItem.inventoryRetired} onClick={() => { setSelectedItem(selectedItem); setEditForm(selectedItem); setIsEditing(true); }} className="vc-btn vc-btn-primary w-full py-3">
                   Edit Item Details
                 </button>
               )}
@@ -803,7 +803,10 @@ const filteredInventory = inventory.filter(item => {
                           </span>
                         )}
                         {!isService && <p className="mt-1 text-xs text-content-copy">
-                          {item.stock === 0 ? 'Out of stock' : lowStock ? 'Low stock' : item.threshold > 0 ? 'Above reorder threshold' : 'No reorder threshold'}
+                           {item.inventoryRetired ? 'Retired — held'
+                             : item.stock === 0 ? 'Out of stock'
+                             : liveLots || item.inventoryLotVersion === 1 ? 'On hand · see Stock alerts for dispensable stock'
+                             : lowStock ? 'Low stock' : item.threshold > 0 ? 'Above reorder threshold' : 'No reorder threshold'}
                           <br />{item.expiryDate ? `Expiry: ${item.expiryDate}` : 'Expiry not recorded'}
                         </p>}
                       </td>

@@ -532,6 +532,11 @@ service cloud.firestore {
         allow update, delete: if false;
       }
 
+      match /billingStockReturns/{entryId} {
+        allow read: if isClinicMember(clinicId);
+        allow write: if false;
+      }
+
       match /patients/{patientId} {
         allow read: if isClinicMember(clinicId);
         allow create: if auditedMutation('patients', patientId)
@@ -586,12 +591,12 @@ service cloud.firestore {
       match /inventory/{itemId} {
         allow read: if isClinicMember(clinicId);
         allow create: if auditedMutation('inventory', itemId) && validInventoryExpiry(request.resource.data)
-          && !request.resource.data.keys().hasAny(['billingStockEntryId', 'inventoryLotVersion'])
+          && !request.resource.data.keys().hasAny(['billingStockEntryId', 'inventoryLotVersion', 'inventoryRetired'])
           && (request.resource.data.get('stock', 0) == 0
             || request.resource.data.get('category', '') in ['Service', 'Grooming']
             || get(clinicPath(clinicId)).data.get('inventoryLotsEnabled', false) != true);
         allow update: if auditedMutation('inventory', itemId)
-          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['inventoryLotVersion'])
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['inventoryLotVersion', 'inventoryRetired'])
           && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['stock', 'expiryDate', 'category'])
             || (resource.data.get('inventoryLotVersion', 0) == 0
               && (resource.data.get('category', '') in ['Service', 'Grooming']

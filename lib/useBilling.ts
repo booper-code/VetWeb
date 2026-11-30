@@ -11,6 +11,7 @@ export type BillingGateway = {
   history(patientId: string, after?: BillingCursor): Promise<BillingPage>;
   reconcile(patientId: string): Promise<BillingReconciliation>;
   receipt(patientId: string, entryId: string): Promise<PaymentReceipt>;
+  returnStock?(patientId: string, entryId: string, reason: string): Promise<void>;
   refreshRecords(patientId: string, itemCodes: string[]): Promise<void>;
 };
 
@@ -21,10 +22,12 @@ export function useBilling(patientId: string, gateway: BillingGateway, enabled: 
   const [error, setError] = useState('');
   const [pending, setPending] = useState<BillingOperation | null>(null);
   const [postedPaymentId, setPostedPaymentId] = useState<string | null>(null);
+  const [knownReturns, setKnownReturns] = useState<string[]>([]);
   const request = useRef(0);
   const depth = useRef(1);
   const loadedDepth = useRef(1);
   const mounted = useRef(false);
+  const offersStockReturn = gateway.returnStock !== undefined;
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const load = useCallback(async (after?: BillingCursor) => {
     const id = ++request.current;
@@ -75,7 +78,7 @@ export function useBilling(patientId: string, gateway: BillingGateway, enabled: 
     let active = true;
     if (enabled) void Promise.resolve().then(() => { if (active) reloadPostedHistory(); });
     return () => { active = false; request.current += 1; };
-  }, [enabled, patientId, postedSequence]);
+  }, [enabled, patientId, postedSequence, offersStockReturn]);
   useEffect(() => {
     if (!enabled) return;
     const reconnect = () => reloadPostedHistory();
@@ -84,7 +87,8 @@ export function useBilling(patientId: string, gateway: BillingGateway, enabled: 
   }, [enabled]);
 
   return {
-    entries: enabled ? entries : [],
+    entries: enabled ? entries.map(entry => entry.kind === 'charge' && knownReturns.includes(entry.id)
+      ? { ...entry, stockReturned: true as const } : entry) : [],
     pending: enabled ? pending : null,
     pendingPaymentPosted: enabled && postedPaymentId !== null && pending?.operationId === postedPaymentId,
     busy: enabled && busy, error: enabled ? error : '', hasMore: enabled && next !== null,
@@ -95,6 +99,13 @@ export function useBilling(patientId: string, gateway: BillingGateway, enabled: 
     loadMore: async () => { if (!busy && next) await load(next); },
     reconcile: () => gateway.reconcile(patientId),
     receipt: (entryId: string) => gateway.receipt(patientId, entryId),
+    returnStock: gateway.returnStock ? async (entryId: string, reason: string) => {
+      await gateway.returnStock?.(patientId, entryId, reason);
+      if (mounted.current) {
+        setKnownReturns(previous => [...previous, entryId]);
+        void load();
+      }
+    } : undefined,
     submit: async (operation: Pick<BillingOperation, 'operationId' | 'draft' | 'expectedPatientRevision'>) => {
       const { operationId, draft, expectedPatientRevision } = operation;
       try {

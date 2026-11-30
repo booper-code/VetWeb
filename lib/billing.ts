@@ -3,7 +3,7 @@ import { initializeFirebase } from '@/lib/firebase';
 import { ClinicalConflictError, prepareClinicalWrites, type ClinicalMutation } from '@/lib/clinical-mutations';
 import { BILLING_RECONCILIATION_LIMIT, reviewBillingLedger, type LedgerRow } from '@/lib/billing-reconciliation';
 import type { VisitChargeLine } from '@/types';
-import type { LotMovement, PreparedLotMove, TrustedStock } from '@/lib/inventory-lot-contract';
+import type { LotMovement, PreparedLotMove, PreparedStockReturn, TrustedStock } from '@/lib/inventory-lot-contract';
 import {
   BILLING_TIME_ZONE, billingDayStartMs, calculateBillingTransition, readLegacyBalance,
   type BillingDraft, type BillingState, type BillingStockMove, type PaymentMethod, type ResolvedBillingDraft,
@@ -19,7 +19,7 @@ export type BillingEntry = EntryValues & (
   | { kind: 'opening-correction'; source: string; reason: string }
   | ({ kind: 'payment'; reference: string; note: string } & ReceiptValues)
   | { kind: 'unitemized-settlement'; businessDayMs: number }
-  | { kind: 'charge'; lines: VisitChargeLine[]; consultationId?: string }
+  | { kind: 'charge'; lines: VisitChargeLine[]; consultationId?: string; stockReturned?: true }
   | { kind: 'reversal'; originalEntryId: string; reason: string; returnStock: boolean }
 );
 export type BillingRecords = { patient: DocumentData; inventory: (DocumentData & { itemCode: string })[]; missingItemCodes?: string[] };
@@ -129,7 +129,7 @@ export async function commitBillingWithConnection(input: BillingOperation, conne
     }
     if ((before.revision ?? 0) !== expectedPatientRevision) throw new ClinicalConflictError();
     const inventory = new Map<string, DocumentData>();
-    let originalLots: LotMovement[] | undefined;
+    let preparedReturn: PreparedStockReturn | null = null;
     let resolved: ResolvedBillingDraft;
     if (draft.kind === 'charge') {
       if (draft.lines.length < 1 || draft.lines.length > 2) throw new Error('Confirm one or two charge lines at a time.');
@@ -149,15 +149,18 @@ export async function commitBillingWithConnection(input: BillingOperation, conne
       if (!original || original.patientId !== patientId || (original.kind !== 'payment' && original.kind !== 'charge' && original.kind !== 'unitemized-settlement')) {
         throw new Error('Choose a reversible billing entry for this patient.');
       }
-      if (draft.returnStock && original.kind === 'charge') {
-        originalLots = original.lotMovements;
+      if (draft.returnStock && trusted) {
+        preparedReturn = await trusted.prepareBillingReturn(tx, patientId, draft.originalEntryId, original,
+          draft.reason, draft.expectedStockRevisions);
+      } else if (draft.returnStock && original.kind === 'charge') {
         for (const { itemCode } of original.stockMoves as BillingStockMove[]) {
           const item = await readInventory(tx, itemCode);
           if (!item || (item.revision ?? 0) !== draft.expectedStockRevisions[itemCode]) throw new ClinicalConflictError();
           inventory.set(itemCode, item);
         }
       }
-      resolved = { ...draft, original: { kind: original.kind, amountMinor: original.amountMinor, stockMoves: original.stockMoves } };
+      resolved = { ...draft, returnStock: trusted ? preparedReturn !== null : draft.returnStock,
+        original: { kind: original.kind, amountMinor: original.amountMinor, stockMoves: original.stockMoves } };
     } else {
       resolved = draft;
     }
@@ -196,12 +199,12 @@ export async function commitBillingWithConnection(input: BillingOperation, conne
     const changedInventory: BillingRecords['inventory'] = [];
     const preparedLots: PreparedLotMove[] = [];
     const lotMovements: LotMovement[] = [];
-    for (const { itemCode, quantityDelta } of transition.stockMoves) {
+    for (const { itemCode, quantityDelta } of preparedReturn ? [] : transition.stockMoves) {
       const item = inventory.get(itemCode);
       if (!item || !Number.isSafeInteger(item.stock) || !Number.isSafeInteger(item.stock + quantityDelta) || item.stock + quantityDelta < 0) throw new ClinicalConflictError();
       const revisedStock = item.stock + quantityDelta;
       const revision = item.revision ?? 0;
-      const prepared = await trusted?.move(tx, itemCode, item, quantityDelta, originalLots?.find(move => move.itemCode === itemCode));
+      const prepared = await trusted?.move(tx, itemCode, item, quantityDelta);
       if (prepared) {
         preparedLots.push(prepared);
         if (prepared.allocations.length) lotMovements.push({ itemCode, allocations: prepared.allocations });
@@ -211,9 +214,22 @@ export async function commitBillingWithConnection(input: BillingOperation, conne
       stock.push({ itemCode, stock: revisedStock, revision: revision + 1, billingStockEntryId: operationId });
       if (prepared) changedInventory.push({ ...prepared.item, itemCode, revision: revision + 1, billingStockEntryId: operationId });
     }
+    if (preparedReturn) {
+      writes.push(...preparedReturn.writes.map(write => ({ ...write, billingStockEntryId: operationId })));
+      lotMovements.push(...preparedReturn.movements);
+    }
     const stage = await prepareClinicalWrites(db, fs, tx, writes);
     assertCurrent();
-    stage(uid);
+    const committedWrites = stage(uid);
+    if (preparedReturn) {
+      preparedReturn.stage();
+      preparedReturn.writes.forEach((write, index) => {
+        const { id: itemCode, revision } = committedWrites[index + 1];
+        const { stock: quantity } = write.data!;
+        stock.push({ itemCode, stock: quantity, revision, billingStockEntryId: operationId });
+        changedInventory.push({ ...write.data, itemCode, revision, billingStockEntryId: operationId });
+      });
+    }
     for (const prepared of preparedLots) prepared.stage();
     tx.set(receiptRef, {
       ...details, clinicId, patientId, actorUid: uid, recordedAt: fs.serverTimestamp(), requestFingerprint,
@@ -286,14 +302,24 @@ export async function loadBillingRecords({ clinicId, patientId, itemCodes }: { c
     missingItemCodes: items.filter(row => !row.exists()).map(row => row.id) };
 }
 
-export async function loadBillingHistory({ clinicId, patientId, after }: { clinicId: string; patientId: string; after?: BillingCursor }): Promise<BillingPage> {
+export async function loadBillingHistory({ clinicId, patientId, after, includeStockReturns = false }: {
+  clinicId: string; patientId: string; after?: BillingCursor; includeStockReturns?: boolean;
+}): Promise<BillingPage> {
   const { db, fs } = await billingConnection(clinicId, patientId);
   const snapshot = await fs.getDocsFromServer(fs.query(
     fs.collection(db, 'clinics', clinicId, 'billingEntries'),
     fs.where('patientId', '==', patientId), fs.orderBy('seq', 'desc'),
     ...(after ? [fs.startAfter(after)] : []), fs.limit(PAGE_SIZE),
   ));
-  return { entries: snapshot.docs.map(doc => decoded(doc.id, doc.data())), next: snapshot.size === PAGE_SIZE ? snapshot.docs.at(-1) ?? null : null };
+  const entries = snapshot.docs.map(doc => decoded(doc.id, doc.data()));
+  const chargeIds = includeStockReturns ? entries.flatMap(entry => entry.kind === 'charge' && entry.stockMoves.length ? [entry.id] : []) : [];
+  if (chargeIds.length) {
+    const returns = await fs.getDocsFromServer(fs.query(fs.collection(db, 'clinics', clinicId, 'billingStockReturns'),
+      fs.where(fs.documentId(), 'in', chargeIds)));
+    const returnedIds = new Set(returns.docs.filter(row => row.data().patientId === patientId).map(row => row.id));
+    for (const entry of entries) if (entry.kind === 'charge' && returnedIds.has(entry.id)) entry.stockReturned = true;
+  }
+  return { entries, next: snapshot.size === PAGE_SIZE ? snapshot.docs.at(-1) ?? null : null };
 }
 
 export async function checkBillingReconciliation(clinicId: string, patientId: string, assertWorkspace: () => void) {

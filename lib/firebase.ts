@@ -5,6 +5,7 @@ import type { FirebaseApp, FirebaseOptions } from 'firebase/app';
 import type { Auth } from 'firebase/auth';
 import type { Firestore } from 'firebase/firestore';
 import { getDevicePreference, requestTrustedDevice, watchDevicePreference, broadcastDeviceWipe, setDeviceClearState } from './offline-device';
+import { clearStockReceiptRecovery } from './inventory-receipt-recovery';
 
 const defaultFirebaseConfig = {
     apiKey: "AIzaSyAvRasTDM9QV79i9V4t5mbxfOPuGQybwIs",
@@ -167,6 +168,8 @@ export function clearOfflineDeviceData({ broadcast = true } = {}): Promise<void>
   clearing = Promise.resolve().then(async () => {
     let preferenceFailed = false;
     try { requestTrustedDevice(false); } catch { preferenceFailed = true; }
+    let receiptCleanupFailed = false;
+    try { clearStockReceiptRecovery(); } catch { receiptCleanupFailed = true; }
     if (broadcast) broadcastDeviceWipe();
     if (initialization) await initialization.catch(() => undefined);
     stopDeviceWatch?.();
@@ -194,6 +197,7 @@ export function clearOfflineDeviceData({ broadcast = true } = {}): Promise<void>
     cacheMode = 'memory';
     persistenceNotice = null;
     if (preferenceFailed) throw new Error('Could not remove trusted-device consent.');
+    if (receiptCleanupFailed) throw new Error('Could not clear unfinished inventory receipts.');
     setDeviceClearState({ phase: 'cleared', message: 'Cached clinical data was cleared and this tab signed out. Restart the app before signing in again.' });
   }).catch(error => {
     setDeviceClearState({ phase: 'failed', message: 'Could not confirm device cleanup. Close other VetWeb tabs and retry clearing. Do not leave this device unattended.' });

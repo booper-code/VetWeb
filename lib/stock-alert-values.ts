@@ -3,6 +3,7 @@ import type { InventoryItem } from '@/types';
 type StockAlertReason = 'reorder' | 'expired' | 'expires-today' | 'expiring-soon';
 export type StockAlert = Pick<InventoryItem, 'itemCode' | 'itemName' | 'stock' | 'threshold' | 'expiryDate' | 'inventoryLotVersion'> & {
   reasons: StockAlertReason[];
+  dispensable?: number;
 };
 
 const MS_PER_DAY = 86_400_000;
@@ -30,11 +31,11 @@ export function manilaStockDay(now: Date): string {
   return `${parts.year.padStart(4, '0')}-${parts.month}-${parts.day}`;
 }
 
-export function stockAlertFor(item: InventoryItem, today: string): StockAlert | null {
-  if (!isStockedCategory(item.category)) return null;
+export function stockAlertFor(item: InventoryItem, today: string, dispensable?: number): StockAlert | null {
+  if (!isStockedCategory(item.category) || item.inventoryRetired) return null;
   const { itemCode, itemName, stock, threshold, expiryDate } = item;
   const reasons: StockAlertReason[] = [];
-  if (isReorderDue(stock, threshold)) reasons.push('reorder');
+  if (isReorderDue(dispensable ?? stock, threshold)) reasons.push('reorder');
   const date = isExpiryDate(expiryDate) ? expiryDate : null;
   if (stock > 0 && date) {
     // Date-only values are compared as calendar days, not hours left in Manila.
@@ -45,6 +46,7 @@ export function stockAlertFor(item: InventoryItem, today: string): StockAlert | 
   }
   return reasons.length ? {
     itemCode, itemName, stock, threshold, ...(date ? { expiryDate: date } : {}),
-    ...(item.inventoryLotVersion === 1 ? { inventoryLotVersion: 1 } : {}), reasons,
+    ...(item.inventoryLotVersion === 1 ? { inventoryLotVersion: 1 } : {}),
+    ...(dispensable !== undefined ? { dispensable } : {}), reasons,
   } : null;
 }

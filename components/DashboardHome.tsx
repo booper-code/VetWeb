@@ -48,6 +48,7 @@ export const DashboardHome = ({
   canOpenClose = false,
   canOpenFollowUps = false,
   canOpenStockAlerts = false,
+  lotTracking = false,
   onNavigate,
   onRecordVisit,
   onOpenPatient,
@@ -75,6 +76,7 @@ export const DashboardHome = ({
   canOpenClose?: boolean;
   canOpenFollowUps?: boolean;
   canOpenStockAlerts?: boolean;
+  lotTracking?: boolean;
   onNavigate?: (tab: string) => void;
   onRecordVisit?: React.MouseEventHandler<HTMLButtonElement>;
   onOpenPatient?: (id: string) => void;
@@ -218,7 +220,7 @@ export const DashboardHome = ({
           <div key={`stock-${item.itemCode}`} className="vc-clean-row">
             <div className="vc-clean-item">
               <strong>{item.itemName}</strong>
-              <p>{item.stock} remaining · reorder threshold {item.threshold}</p>
+              <p>{item.stock} {lotTracking ? 'on hand' : 'remaining'} · reorder threshold {item.threshold}</p>
             </div>
             <div className="vc-clean-actions">
               <span className="vc-badge vc-badge-red">Low stock</span>
@@ -416,7 +418,7 @@ export const DashboardHome = ({
         <div className="vc-stat">
           <p className="vc-eyebrow">Low-stock alerts</p>
           <p className="vc-metric">{lowStockItems.length}</p>
-          <p className="vc-caption">At or under reorder threshold</p>
+          <p className="vc-caption">{lotTracking ? 'On hand at or below threshold · see Stock alerts for dispensable stock' : 'At or under reorder threshold'}</p>
         </div>
         <div className="vc-stat">
           <p className="vc-eyebrow">Current ledger debt</p>

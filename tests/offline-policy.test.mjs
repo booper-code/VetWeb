@@ -99,3 +99,47 @@ test('explicit device opt-in stores only a consent marker and disabling removes 
   assert.equal(stored.size, 0);
   assert.equal(sandbox.exports.getDevicePreference(), 'memory');
 });
+
+test('receipt recovery survives reload only on trusted devices and stays clinic and member scoped', () => {
+  const recoverySource = ts.transpileModule(
+    readFileSync(new URL('../lib/inventory-receipt-recovery.ts', import.meta.url), 'utf8'),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } },
+  ).outputText;
+  const stored = new Map();
+  const window = {
+    localStorage: {
+      get length() { return stored.size; },
+      key: index => [...stored.keys()][index],
+      getItem: key => stored.get(key),
+      setItem: (key, value) => stored.set(key, value),
+      removeItem: key => stored.delete(key),
+    },
+    dispatchEvent: () => {},
+  };
+  const device = { exports: {}, window, Event };
+  vm.runInNewContext(policySource, device);
+  function openPage() {
+    const page = { exports: {}, require: () => device.exports, window };
+    vm.runInNewContext(recoverySource, page);
+    return page.exports;
+  }
+  const page = openPage();
+  const scope = page.receiptRecoveryScope('clinic', 'member', 'SKU');
+  const otherMember = page.receiptRecoveryScope('clinic', 'other', 'SKU');
+  const otherClinic = page.receiptRecoveryScope('other', 'member', 'SKU');
+  const receipt = { kind: 'receive', itemCode: 'SKU', operationId: 'review-id', expectedRevision: 3,
+    quantity: 2, expiry: { kind: 'none' } };
+  page.rememberStockReceipt(scope, receipt);
+  assert.equal(stored.size, 0);
+  assert.equal(page.pendingStockReceipt(scope).operationId, 'review-id');
+  assert.equal(openPage().pendingStockReceipt(scope), null);
+
+  device.exports.requestTrustedDevice(true);
+  page.rememberStockReceipt(scope, receipt);
+  const reopened = openPage();
+  assert.equal(JSON.stringify(reopened.pendingStockReceipt(scope)), JSON.stringify(receipt));
+  assert.equal(reopened.pendingStockReceipt(otherMember), null);
+  assert.equal(reopened.pendingStockReceipt(otherClinic), null);
+  reopened.clearStockReceiptRecovery();
+  assert.equal(openPage().pendingStockReceipt(scope), null);
+});

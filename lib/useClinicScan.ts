@@ -15,7 +15,7 @@ const PAGES_PER_ACTION = 5;
 const emptyScan = <Match,>(): ScanState<Match> => ({ phase: 'idle', matches: [], checked: 0 });
 
 export function useClinicScan<T, Match, Criteria, Cursor>({ load, select, identify, isCurrent }: {
-  load: (after: Cursor | null) => Promise<ClinicScanPage<T, Cursor>>;
+  load: (after: Cursor | null, criteria: Criteria) => Promise<ClinicScanPage<T, Cursor>>;
   select: (row: T, criteria: Criteria) => Match | null;
   identify: (match: Match) => string;
   isCurrent: () => boolean;
@@ -40,7 +40,7 @@ export function useClinicScan<T, Match, Criteria, Cursor>({ load, select, identi
     publish('loading');
     try {
       for (let index = 0; index < PAGES_PER_ACTION && current(); index++) {
-        const page = await load(scan.after);
+        const page = await load(scan.after, scan.criteria);
         if (!current()) return;
         for (const row of page.rows) {
           const match = select(row, scan.criteria);

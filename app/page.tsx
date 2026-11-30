@@ -68,7 +68,7 @@ import { StaffPayrollView } from '@/components/StaffPayrollView';
 import { ClinicWorkspaceScreen } from '@/components/ClinicWorkspaceScreen';
 import { ClinicTeamView } from '@/components/ClinicTeamView';
 import { renameClinic, setClinicAIEnabled, subscribeClinicAI } from '@/lib/clinics';
-import { commitStockBilling, createStockCatalogItem, readInventoryLots, returnVisitStock, saveStockVisit, usesTrustedInventory } from '@/lib/inventory-lot-client';
+import { commitStockBilling, createStockCatalogItem, readInventoryLots, returnBilledStock, returnVisitStock, saveStockVisit, usesTrustedInventory } from '@/lib/inventory-lot-client';
 import { isStockedCategory } from '@/lib/stock-alert-values';
 import type { ClinicMembership, ClinicRole, ClinicSessionUser } from '@/types';
 
@@ -855,10 +855,13 @@ export default function App() {
     async history(patientId, after) {
       const clinicId = activeBillingClinic();
       const result = clinicId === 'demo-clinic' ? demoBilling.current?.history(patientId) ?? { entries: [], next: null }
-        : await loadBillingHistory({ clinicId, patientId, after });
+        : await loadBillingHistory({ clinicId, patientId, after, includeStockReturns: lotsEnabled });
       activeBillingClinic();
       return result;
     },
+    returnStock: lotsEnabled ? async (patientId, entryId, reason) => {
+      await returnBilledStock(activeBillingClinic(), billingActor, patientId, entryId, reason);
+    } : undefined,
     async reconcile(patientId) {
       const clinicId = activeBillingClinic();
       if (clinicId === 'demo-clinic') {
@@ -1245,7 +1248,7 @@ export default function App() {
         return (
           <><DashboardHome
             patients={patients}
-            inventory={inventory}
+            inventory={inventory.filter(item => !item.inventoryRetired)}
             consultations={consultations}
             chronologicalConsultations={clinicPages.state.consultations.chronological}
             appointments={appointments.rows}
@@ -1256,6 +1259,7 @@ export default function App() {
             canOpenClose={canOpenClose}
             canOpenFollowUps={canReadClinic}
             canOpenStockAlerts={canReadClinic}
+            lotTracking={lotsEnabled}
             onNavigate={navigateTo}
             onRecordVisit={handleRecordVisit}
             onOpenPatient={openAppointmentPatient}
@@ -1302,7 +1306,7 @@ export default function App() {
             demoBookings={appointments.demoRecords()}
             online={online}
             toastMessage={successToast}
-            inventory={inventory}
+            inventory={inventory.filter(item => !item.inventoryRetired)}
             clinicId={currentClinicId}
             clinicName={currentClinicName}
             aiEnabled={aiEnabled}
@@ -1365,12 +1369,13 @@ export default function App() {
             initialItemCode={activeShortcut?.kind === 'stock-item' ? activeShortcut.itemCode : undefined}
             stockAlerts={currentClinicId && canReadClinic ? <StockAlerts
               key={clinicScanKey} online={clinicScanOnline} isCurrent={clinicScanIsCurrent}
+              trackLegacy={lotsEnabled}
               openOnEntry={activeShortcut?.kind === 'stock-alerts'}
               loadLots={currentClinicId === 'demo-clinic' ? undefined : itemCode => readInventoryLots(currentClinicId, itemCode, {
                 uid: sessionUser?.uid ?? '', assertWorkspace() {
                   if (!clinicScanIsCurrent()) throw new Error('Inventory access changed.');
                 },
-              })}
+              }, true)}
               load={async after => currentClinicId === 'demo-clinic'
                 ? loadDemoClinicScanPage(inventory, item => item.itemCode, after)
                 : loadClinicScanPage(currentClinicId, 'inventory', after)}

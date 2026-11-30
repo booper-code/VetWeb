@@ -4,7 +4,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import type { InventoryItem } from '@/types';
 import { manilaStockDay, stockAlertFor, type StockAlert } from '@/lib/stock-alert-values';
 import { useClinicScan, type ClinicScanPage } from '@/lib/useClinicScan';
-import type { InventoryLot } from '@/lib/inventory-lots';
+import { dispensableStock, type InventoryLot } from '@/lib/inventory-lots';
 
 const reasonLabels: Record<StockAlert['reasons'][number], string> = {
   reorder: 'Reorder',
@@ -39,11 +39,12 @@ function LotExpiryDetails({ today, load }: { today: string; load: () => Promise<
   </div>;
 }
 
-export function StockAlerts({ online, isCurrent, load, loadLots, openOnEntry = false }: {
+export function StockAlerts({ online, isCurrent, load, loadLots, trackLegacy = false, openOnEntry = false }: {
   online: boolean;
   isCurrent: () => boolean;
   load: (after: string | null) => Promise<ClinicScanPage<InventoryItem, string>>;
   loadLots?: (itemCode: string) => Promise<InventoryLot[]>;
+  trackLegacy?: boolean;
   openOnEntry?: boolean;
 }) {
   const [expanded, setExpanded] = useState(openOnEntry);
@@ -51,7 +52,26 @@ export function StockAlerts({ online, isCurrent, load, loadLots, openOnEntry = f
   const toggleAction = useRef<HTMLButtonElement>(null);
   const [day, setDay] = useState<string | null>(null);
   const canRead = () => online && isCurrent();
-  const { state, start, next } = useClinicScan({ load, select: stockAlertFor, identify: item => item.itemCode, isCurrent: canRead });
+  const { state, start, next } = useClinicScan({
+    async load(after: string | null, today: string) {
+      const page = await load(after);
+      const rows: { item: InventoryItem; dispensable?: number }[] = [];
+      for (let index = 0; index < page.rows.length && canRead(); index += 8) {
+        rows.push(...await Promise.all(page.rows.slice(index, index + 8).map(async item => {
+          if (!item.inventoryRetired && item.inventoryLotVersion === 1 && loadLots && (item.threshold > 0 || stockAlertFor(item, today))) {
+            return { item, dispensable: dispensableStock(await loadLots(item.itemCode), today) };
+          }
+          if (trackLegacy && item.inventoryLotVersion !== 1 && item.expiryDate && item.expiryDate < today) {
+            return { item, dispensable: 0 };
+          }
+          return { item };
+        })));
+      }
+      return { rows, next: page.next };
+    },
+    select: ({ item, dispensable }, today) => stockAlertFor(item, today, dispensable),
+    identify: item => item.itemCode, isCurrent: canRead,
+  });
   useLayoutEffect(() => {
     if (openOnEntry) (checkAction.current ?? toggleAction.current)?.focus();
   }, [openOnEntry]);
@@ -84,7 +104,9 @@ export function StockAlerts({ online, isCurrent, load, loadLots, openOnEntry = f
           {state.matches.map(item => <li key={item.itemCode} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line p-2">
             <div className="min-w-0 break-words">
               <p className="font-semibold text-ink">{item.itemName}</p>
-              <p className="text-xs text-muted">{item.itemCode} · {item.stock} in stock{item.threshold > 0 ? ` · threshold ${item.threshold}` : ''}
+               <p className="text-xs text-muted">{item.itemCode} · {item.stock} on hand
+                 {item.dispensable !== undefined ? ` · ${item.dispensable} dispensable` : ''}
+                 {item.threshold > 0 ? ` · threshold ${item.threshold}` : ''}
                 {item.expiryDate ? ` · expiry ${item.expiryDate}` : ''}</p>
             </div>
             <div className="flex flex-wrap gap-1">

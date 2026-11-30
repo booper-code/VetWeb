@@ -30,6 +30,7 @@ export type ClinicalMutation = {
   consultationStatusOnly?: boolean;
   billingStockEntryId?: string;
   inventoryImportBatchId?: string;
+  restoreRetiredInventory?: true;
 };
 
 export async function mutateClinicalRecord(input: ClinicalMutation, options?: TransactionOptions): Promise<{ id: string; revision: number }> {
@@ -75,6 +76,8 @@ export async function prepareClinicalWrites(db: Firestore, fs: typeof import('fi
       || input.action !== 'save' || !['Draft', 'Completed'].includes(input.data?.status)))
     || (input.inventoryImportBatchId !== undefined &&
       (input.collection !== 'inventory' || input.expectedRevision !== null || input.action !== 'save'))
+    || (input.restoreRetiredInventory && (input.collection !== 'inventory' || input.expectedRevision !== null
+      || input.action !== 'save' || input.data?.inventoryRetired !== true))
     || (input.action === 'save' && !input.data)) throw new Error('Invalid clinical mutation.');
   const entries = inputs.map(input => {
     const entity = input.id
@@ -90,8 +93,11 @@ export async function prepareClinicalWrites(db: Firestore, fs: typeof import('fi
     const current = await tx.get(entry.entity);
     const previous = await tx.get(entry.head);
     const revision = current.exists() ? (current.data().revision ?? 0) : null;
+    const restoring = entry.input.restoreRetiredInventory && revision === null && previous.data()?.action === 'delete'
+      && previous.data()?.entityType === 'inventory' && previous.data()?.entityId === entry.entity.id
+      && Number.isSafeInteger(previous.data()?.seq) && previous.data()!.seq >= 1;
     if (revision !== entry.input.expectedRevision
-      || (revision === null && previous.exists())
+      || (revision === null && previous.exists() && !restoring)
       || (revision !== null && (previous.data()?.seq ?? 0) !== revision)) throw new ClinicalConflictError();
     const stored = current.data();
     const data = { ...entry.input.data };
@@ -113,7 +119,7 @@ export async function prepareClinicalWrites(db: Firestore, fs: typeof import('fi
       if (reference === undefined) delete data.billingStockEntryId;
       else data.billingStockEntryId = reference;
     }
-    prepared.push({ ...entry, revision, seq: (revision ?? 0) + 1, data });
+    prepared.push({ ...entry, revision, seq: (restoring ? previous.data()!.seq : revision ?? 0) + 1, data });
   }
   return (uid: string) => prepared.map(({ input, entity, head, event, revision, seq, data }) => {
     const metadata = {

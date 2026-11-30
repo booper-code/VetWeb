@@ -328,7 +328,7 @@ async function financeFixture(inventoryLots = false) {
       write(`${firstClinic}/payrollMeta/ledger`, { seq: unassignedPayout.seq, hash: unassignedPayout.hash }),
       ...(inventoryLots ? [write(`${firstClinic}/inventory/fixture-stock`, {
         id: 'fixture-stock', itemCode: 'fixture-stock', itemName: 'Fictional stock', category: 'Medicine',
-        stock: 1, buyingPrice: 5, sellingPrice: 10, threshold: 0, expiryDate: '2000-01-01',
+         stock: 1, buyingPrice: 5, sellingPrice: 10, threshold: 7, expiryDate: '2000-01-01',
       })] : []),
     ] }),
   });
@@ -364,14 +364,13 @@ test('staff can receive, dispense, bill and physically return persistent lots', 
     };
     const { drawer } = await openStock();
     assert.equal(await drawer.getByLabel('Counted quantity').isVisible(), false);
-    const receive = async (panel, quantity, expiryDate, retry = false) => {
+    const receive = async (panel, quantity, expiryDate) => {
       await panel.getByRole('button', { name: 'Receive stock', exact: true }).click();
       const form = panel.getByRole('form', { name: 'Receive stock' });
       await form.getByLabel('Quantity').fill(String(quantity));
       if (expiryDate) await form.getByLabel('Expiry date', { exact: true }).fill(expiryDate);
       else await form.getByLabel('This stock does not expire').check();
       await form.getByRole('button', { name: 'Save receipt', exact: true }).click();
-      if (retry) await panel.getByRole('button', { name: 'Retry the same stock change' }).click();
       await form.waitFor({ state: 'hidden' });
     };
     await receive(drawer, 2, '2090-01-01');
@@ -393,7 +392,21 @@ test('staff can receive, dispense, bill and physically return persistent lots', 
       await route.fetch();
       await route.abort();
     }, { times: 1 });
-    await receive(reloaded, 1, undefined, true);
+    const retryReceipt = reloaded.getByRole('button', { name: 'Retry the same stock change' });
+    await reloaded.getByRole('button', { name: 'Receive stock', exact: true }).click();
+    await reloaded.getByLabel('Quantity').fill('1');
+    await reloaded.getByLabel('This stock does not expire').check();
+    await reloaded.getByRole('button', { name: 'Save receipt', exact: true }).click();
+    await retryReceipt.waitFor();
+    assert.equal(await page.evaluate(() => Object.keys(localStorage).some(key => key.startsWith('vetcloud:pending-stock:'))), false,
+      'shared-device receipt recovery must not persist clinic data');
+    await page.context().setOffline(true);
+    await reloaded.waitFor({ state: 'hidden' });
+    await page.context().setOffline(false);
+    await retryReceipt.waitFor({ timeout: 5000 });
+    await retryReceipt.click();
+    await retryReceipt.waitFor({ state: 'hidden' });
+    await reloaded.getByRole('button', { name: 'Receive stock', exact: true }).waitFor();
     assert.equal((await app.rows('inventory/fixture-stock/lots')).length, 4);
     await drawer.getByRole('alert').getByText('The stock changed.', { exact: false }).waitFor();
     assert.equal(await drawer.getByRole('button', { name: 'Save adjustment' }).isDisabled(), true);
@@ -402,6 +415,9 @@ test('staff can receive, dispense, bill and physically return persistent lots', 
     const button = name => page.getByRole('button', { name, exact: true });
     await button('Stock alerts').click();
     await button('Check stock alerts').click();
+    const alert = page.getByRole('listitem').filter({ hasText: 'fixture-stock' });
+    await alert.getByText('Reorder', { exact: true }).waitFor();
+    await alert.getByText(/8 on hand · 7 dispensable/).waitFor();
     await button('Show affected lots').click();
     await page.getByText('1 unit · Existing stock warning 2000-01-01', { exact: true }).waitFor();
     await button('Patients').click();
@@ -431,6 +447,22 @@ test('staff can receive, dispense, bill and physically return persistent lots', 
     await recorded.getByText('Physical stock return recorded.').waitFor();
     assert.equal(await stock(), 8);
     assert.equal((await app.rows('billingEntries')).length, 1);
+
+    await openDossierView(page, 'Billing');
+    await button('Add charges').click();
+    await page.getByRole('checkbox', { name: /Fictional stock/ }).check();
+    await button('Review update').click();
+    await button('Confirm charges').click();
+    const directReturn = button('Return stock');
+    await directReturn.waitFor();
+    assert.equal(await stock(), 7);
+    await directReturn.click();
+    await page.getByLabel('Reason for stock return').fill('Returned unused from direct sale');
+    await page.getByRole('dialog').getByRole('button', { name: 'Confirm physical return', exact: true }).click();
+    await page.getByText('Physical stock returned', { exact: true }).waitFor();
+    assert.equal(await stock(), 8);
+    assert.equal((await app.rows('billingEntries')).length, 2);
+    assert.equal((await app.rows('billingStockReturns')).length, 1);
     assert.deepEqual(errors, []);
   } finally {
     await app.close();
@@ -815,6 +847,7 @@ test('real browser device cleanup uses only emulators', { timeout: 120000 }, asy
         await fixture.seedAndRead(a);
         await b.evaluate(() => {
           window.fixture.requestTrustedDevice(true); window.fixture.holdAuth();
+          localStorage.setItem('vetcloud:pending-stock:trusted-fixture', '{"kind":"receive","quantity":1}');
           window.initializing = window.fixture.initializeFirebase().then(() => 'connected', () => 'stopped');
         });
         await a.evaluate(() => { window.clearing = window.fixture.clearOfflineDeviceData(); });
@@ -823,6 +856,7 @@ test('real browser device cleanup uses only emulators', { timeout: 120000 }, asy
         assert.equal(await b.evaluate(() => window.initializing), 'stopped');
         await a.evaluate(() => window.clearing);
         await b.waitForFunction(() => window.fixture.getDeviceClearState().phase === 'cleared');
+        assert.equal(await b.evaluate(() => localStorage.getItem('vetcloud:pending-stock:trusted-fixture')), null);
         assert.equal(await b.evaluate(() => window.fixture.getDevicePreference()), 'memory');
       } finally { await context.close(); }
     });

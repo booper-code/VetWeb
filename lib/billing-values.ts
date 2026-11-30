@@ -31,7 +31,7 @@ export type BillingDraft =
   | { kind: 'payment'; amountMinor: number; method: PaymentMethod; occurredAtMs: number; reference?: string; note?: string }
   | { kind: 'unitemized-settlement'; amountMinor: number; businessDayMs: number }
   | { kind: 'charge'; lines: ChargeLine[] }
-  | { kind: 'reversal'; originalEntryId: string; reason: string; returnStock: boolean; expectedStockRevisions: Record<string, number> };
+  | { kind: 'reversal'; originalEntryId: string; reason: string; returnStock: boolean; expectedStockRevisions: Record<string, number | null> };
 
 export type ResolvedChargeLine = ChargeLine & Pick<InventoryItem, 'itemName' | 'category' | 'stock'>;
 export type ResolvedBillingDraft =

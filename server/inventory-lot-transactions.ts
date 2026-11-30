@@ -1,11 +1,12 @@
 import { FieldValue, type DocumentData, type Firestore, type Transaction } from 'firebase-admin/firestore';
-import { ClinicalConflictError, prepareClinicalWrites } from '@/lib/clinical-mutations';
+import { ClinicalConflictError, prepareClinicalWrites, type ClinicalMutation } from '@/lib/clinical-mutations';
 import { operationFingerprint } from '@/lib/billing';
+import type { BillingStockMove } from '@/lib/billing-values';
 import { consultationFromDocument } from '@/lib/clinic-pages';
 import { inventoryValidationError } from '@/lib/record-validation';
 import { isStockedCategory, manilaStockDay } from '@/lib/stock-alert-values';
-import { allocateLots, legacyOpeningLot, lotDate, StockAvailabilityError, summarizeLots, type InventoryLot, type LotAllocation, type LotExpiry } from '@/lib/inventory-lots';
-import type { InventoryLotChange, LotCommit, LotMovement } from '@/lib/inventory-lot-contract';
+import { allocateLots, confirmStartingLotExpiry, legacyOpeningLot, lotDate, StockAvailabilityError, summarizeLots, type InventoryLot, type LotAllocation, type LotExpiry } from '@/lib/inventory-lots';
+import type { InventoryLotChange, LotCommit, LotMovement, PreparedLotMove, PreparedStockReturn } from '@/lib/inventory-lot-contract';
 import type { InventoryItem } from '@/types';
 import { adminFirestore, adminTransaction, browserTransaction } from './inventory-lot-firestore';
 
@@ -14,6 +15,11 @@ export const validSegment = (value: unknown): value is string =>
 
 const whole = (value: number) => Number.isSafeInteger(value) && value >= 0;
 const roles = ['owner', 'editor', 'member', 'viewer'];
+const operationPattern = /^[A-Za-z0-9-]{1,100}$/;
+
+class InventoryAccessError extends Error {
+  name = 'InventoryAccessError';
+}
 
 function readExpiry(expiry: LotExpiry): LotExpiry {
   if (expiry?.kind === 'unknown' || expiry?.kind === 'none') return { kind: expiry.kind };
@@ -32,15 +38,23 @@ export function lotTransactions(db: Firestore, clinicId: string, uid: string, no
   async function authorize(tx: Transaction) {
     const [settings, member] = await tx.getAll(clinic, clinic.collection('members').doc(uid));
     if (!roles.includes(member.get('role')) || settings.get('inventoryLotsEnabled') !== true) {
-      throw new Error('Inventory lot operations are unavailable in this clinic.');
+      throw new InventoryAccessError('Inventory lot operations are unavailable in this clinic.');
     }
     readTimes.set(tx, settings.readTime.toMillis());
   }
 
-  async function listed(tx: Transaction, itemCode: string, item: DocumentData) {
-    const snapshot = await tx.get(itemRef(itemCode).collection('lots'));
+  async function listed(tx: Transaction, itemCode: string, item: DocumentData, checkBalance: boolean, dispensing = false) {
+    const collection = itemRef(itemCode).collection('lots');
+    // Depleted lots cannot affect allocation or totals. Retain nonzero invalid
+    // balances in the query so the usual reconciliation check can reject them.
+    const snapshot = await tx.get(dispensing ? collection.where('remaining', '!=', 0) : collection);
     const lots = snapshot.docs.map(row => ({ ...row.data(), id: row.id }) as InventoryLot);
-    if (summarizeLots(lots).stock !== item.stock) throw new Error('The inventory total needs reconciliation.');
+    if (checkBalance && summarizeLots(lots).stock !== item.stock) throw new Error('The inventory total needs reconciliation.');
+    // The first trusted catalog writer stored explicit starting expiry as a legacy warning.
+    const opening = lots.findIndex(lot => lot.id === 'opening' && lot.expiry.kind === 'unknown' && lotDate(lot.legacyExpiry));
+    if (opening >= 0 && (await tx.get(clinic.collection('inventoryLotOperations').doc(`catalog:${itemCode}`))).exists) {
+      lots[opening] = confirmStartingLotExpiry(lots[opening]);
+    }
     return lots;
   }
 
@@ -59,14 +73,19 @@ export function lotTransactions(db: Firestore, clinicId: string, uid: string, no
   async function move(tx: Transaction, itemCode: string, item: DocumentData, delta: number, original?: LotMovement) {
     if (!validSegment(itemCode) || !isStockedCategory(item.category) || !Number.isSafeInteger(delta) || delta === 0
       || !whole(item.stock) || !whole(item.stock + delta)) throw new ClinicalConflictError();
+    if (delta < 0 && item.inventoryRetired === true) throw new StockAvailabilityError('This item is retired and cannot be dispensed.');
     const day = today(tx);
     const opening = item.inventoryLotVersion === 1 ? [] : [legacyOpeningLot({ stock: item.stock, expiryDate: item.expiryDate }, day)];
-    const lots = opening.length ? [...opening] : await listed(tx, itemCode, item);
+    const certificate = delta < 0 && !opening.length ? clinic.collection('inventoryLotOperations').doc(`balance-checked:${itemCode}`) : null;
+    // Existing lots must pass a full validation once. Only trusted writers can
+    // change balances thereafter; all write paths validate the resulting totals.
+    const validated = certificate !== null && (await tx.get(certificate)).exists;
+    const lots = opening.length ? [...opening] : await listed(tx, itemCode, item, true, validated);
     const changed = [...opening];
     let allocations: LotAllocation[];
     if (delta < 0) {
       allocations = allocateLots(lots, -delta, day);
-    } else if (original?.allocations.length) {
+    } else if (item.inventoryRetired !== true && original?.allocations.length) {
       allocations = original.allocations;
       if (allocations.reduce((sum, allocation) => sum + allocation.quantity, 0) !== delta) throw new ClinicalConflictError();
     } else {
@@ -84,11 +103,17 @@ export function lotTransactions(db: Firestore, clinicId: string, uid: string, no
       }
       changed.push(lot);
     }
-    return { ...prepare(tx, itemCode, item, lots, changed), allocations };
+    const updated = prepare(tx, itemCode, item, lots, changed);
+    return { ...updated, allocations, stage() {
+      updated.stage();
+      if (certificate && !validated) {
+        tx.create(certificate, { kind: 'lot-balance-validated', itemCode, uid, recordedAt: FieldValue.serverTimestamp() });
+      }
+    } };
   }
 
   async function change(input: InventoryLotChange): Promise<LotCommit> {
-    if (!validSegment(input.itemCode) || !/^[A-Za-z0-9-]{1,100}$/.test(input.operationId)
+    if (!validSegment(input.itemCode) || !operationPattern.test(input.operationId)
       || !whole(input.expectedRevision) || !whole(input.quantity)) throw new Error('Review the stock change and try again.');
     const expiry = readExpiry(input.expiry);
     const fingerprint = await operationFingerprint(input);
@@ -100,17 +125,18 @@ export function lotTransactions(db: Firestore, clinicId: string, uid: string, no
       if (!item || !isStockedCategory(item.category)) throw new Error('Choose a stocked item.');
       if (previous.exists) {
         if (previous.get('uid') !== uid || previous.get('fingerprint') !== fingerprint) throw new ClinicalConflictError();
-        return { item, lots: await listed(tx, input.itemCode, item) };
+        return { item, lots: await listed(tx, input.itemCode, item, false) };
       }
       const revision = item.revision ?? 0;
       if (revision !== input.expectedRevision) throw new ClinicalConflictError();
       const migrated = item.inventoryLotVersion === 1;
       const fractionalCorrection = !migrated && !whole(item.stock) && input.kind === 'reconcile' && input.lotId === 'opening';
-      const lots = migrated ? await listed(tx, input.itemCode, item)
+      const lots = migrated ? await listed(tx, input.itemCode, item, input.kind !== 'reconcile')
         : [legacyOpeningLot({ stock: fractionalCorrection ? input.quantity : item.stock, expiryDate: item.expiryDate }, today(tx))];
       const changed = migrated ? [] : [...lots];
       let previousLot: InventoryLot | undefined;
       if (input.kind === 'receive') {
+        if (item.inventoryRetired === true) throw new Error('Retired items cannot receive ordinary stock.');
         if (!input.quantity || (input.purchasedOn !== undefined && !lotDate(input.purchasedOn))) throw new Error('Enter a positive quantity and a valid purchase date.');
         const lot: InventoryLot = { id: `receipt-${input.operationId}`, received: input.quantity, remaining: input.quantity,
           receivedAtMs: transactionTime(tx), expiry, ...(input.purchasedOn ? { purchasedOn: input.purchasedOn } : {}) };
@@ -120,6 +146,7 @@ export function lotTransactions(db: Firestore, clinicId: string, uid: string, no
         if (typeof input.reason !== 'string' || !input.reason.trim() || input.reason.trim().length > 500 || typeof input.held !== 'boolean') {
           throw new Error('Enter a reason of up to 500 characters.');
         }
+        if (item.inventoryRetired === true && !input.held) throw new Error('Retired stock must remain on hold.');
         const lot = lots.find(row => row.id === input.lotId);
         if (!lot) throw new ClinicalConflictError();
         if (!fractionalCorrection) previousLot = { ...lot };
@@ -138,7 +165,7 @@ export function lotTransactions(db: Firestore, clinicId: string, uid: string, no
       ]);
       stage(uid);
       updated.stage();
-      tx.create(operation, { uid, fingerprint, input, previousStock: item.stock,
+      tx.create(operation, { uid, fingerprint, input, previousStock: item.stock ?? null,
         ...(previousLot ? { previousLot } : {}), recordedAt: FieldValue.serverTimestamp() });
       return { item: { ...updated.item, revision: revision + 1 }, lots };
     });
@@ -165,7 +192,10 @@ export function lotTransactions(db: Firestore, clinicId: string, uid: string, no
         if (previous.get('uid') !== uid || previous.get('fingerprint') !== fingerprint) throw new ClinicalConflictError();
         return { revision: 1 };
       }
-      const opening = legacyOpeningLot(item, today(tx));
+      const opening: InventoryLot = {
+        id: 'opening', received: stock, remaining: stock, receivedAtMs: transactionTime(tx),
+        expiry: expiryDate ? { kind: 'dated', date: expiryDate } : { kind: 'unknown' },
+      };
       const updated = prepare(tx, itemCode, item, [opening], [opening]);
       const adapter = adminFirestore(db);
       const stage = await prepareClinicalWrites(adapter.db, adapter.fs, browserTransaction(tx), [
@@ -176,6 +206,86 @@ export function lotTransactions(db: Firestore, clinicId: string, uid: string, no
       updated.stage();
       tx.create(operation, { uid, fingerprint, itemCode, kind: 'catalog-create', recordedAt: FieldValue.serverTimestamp() });
       return { revision: 1 };
+    });
+  }
+
+  async function prepareReturnItem(tx: Transaction, itemCode: string, quantity: number,
+    original: LotMovement | undefined, lines: DocumentData[] | undefined, reviewedRevisions?: Record<string, unknown>) {
+    if (!validSegment(itemCode) || !whole(quantity) || quantity === 0) throw new ClinicalConflictError();
+    const stored = (await tx.get(itemRef(itemCode))).data();
+    if (reviewedRevisions) {
+      const expected = reviewedRevisions[itemCode];
+      if (!Object.hasOwn(reviewedRevisions, itemCode)
+        || (stored ? !Number.isSafeInteger(expected) || expected !== (stored.revision ?? 0) : expected !== null)) {
+        throw new ClinicalConflictError();
+      }
+    }
+    const historic = !stored && Array.isArray(lines) ? lines.find(line => line?.itemCode === itemCode) : undefined;
+    const item = stored ?? {
+      itemCode, itemName: typeof historic?.itemName === 'string' && historic.itemName.trim() ? historic.itemName.slice(0, 200) : itemCode,
+      category: historic?.category === 'Supplies' ? 'Supplies' : 'Medicine',
+      stock: 0, buyingPrice: 0, sellingPrice: 0, threshold: 0,
+      inventoryRetired: true, inventoryLotVersion: 1,
+    };
+    const returned = await move(tx, itemCode, item, quantity, original);
+    const write: ClinicalMutation = {
+      clinicId, collection: 'inventory', id: itemCode, action: 'save', data: returned.item,
+      expectedRevision: stored ? stored.revision ?? 0 : null,
+      ...(!stored ? { restoreRetiredInventory: true } : {}),
+    };
+    return { returned, write };
+  }
+
+  async function prepareBillingReturn(tx: Transaction, patientId: string, originalEntryId: string, original: DocumentData,
+    reason: string, review?: { revisions: unknown }): Promise<PreparedStockReturn | null> {
+    if (original.kind !== 'charge' || original.patientId !== patientId || original.clinicId !== clinicId
+      || !Array.isArray(original.stockMoves) || original.stockMoves.length < 1 || original.stockMoves.length > 2) {
+      throw new Error('Choose a charge that dispensed stock for this patient.');
+    }
+    if (typeof reason !== 'string' || !reason.trim() || reason.length > 500) throw new Error('Enter a reason of up to 500 characters.');
+    const marker = clinic.collection('billingStockReturns').doc(originalEntryId);
+    const reversal = clinic.collection('billingEntries').doc(`reverse_${originalEntryId}`);
+    const [previous, reversed] = await tx.getAll(marker, reversal);
+    if (previous.exists || (reversed.get('kind') === 'reversal' && reversed.get('originalEntryId') === originalEntryId
+      && reversed.get('patientId') === patientId && reversed.get('returnStock') === true)) return null;
+    const revisions = review?.revisions;
+    if (review && (!revisions || typeof revisions !== 'object' || Array.isArray(revisions))) throw new ClinicalConflictError();
+
+    const writes: ClinicalMutation[] = [];
+    const prepared: PreparedLotMove[] = [];
+    const movements: LotMovement[] = [];
+    for (const { itemCode, quantityDelta } of original.stockMoves as BillingStockMove[]) {
+      if (!Number.isSafeInteger(quantityDelta) || quantityDelta >= 0) throw new ClinicalConflictError();
+      const originalMovement = (original.lotMovements as LotMovement[] | undefined)?.find(row => row.itemCode === itemCode);
+      const { returned, write } = await prepareReturnItem(tx, itemCode, -quantityDelta, originalMovement, original.lines,
+        revisions as Record<string, unknown> | undefined);
+      writes.push(write);
+      prepared.push(returned);
+      movements.push({ itemCode, allocations: returned.allocations });
+    }
+    return { writes, movements, stage() {
+      for (const returned of prepared) returned.stage();
+      tx.create(marker, { patientId, originalEntryId, reason: reason.trim(), actorUid: uid,
+        lotMovements: movements, recordedAt: FieldValue.serverTimestamp() });
+    } };
+  }
+
+  async function returnBillingStock(patientId: string, originalEntryId: string, reason: string) {
+    if (!validSegment(patientId) || typeof originalEntryId !== 'string' || !operationPattern.test(originalEntryId)) {
+      throw new Error('Choose a charge to return.');
+    }
+    return db.runTransaction(async tx => {
+      await authorize(tx);
+      const original = (await tx.get(clinic.collection('billingEntries').doc(originalEntryId))).data();
+      if (!original) throw new ClinicalConflictError();
+      const prepared = await prepareBillingReturn(tx, patientId, originalEntryId, original, reason);
+      if (prepared) {
+        const adapter = adminFirestore(db);
+        const stage = await prepareClinicalWrites(adapter.db, adapter.fs, browserTransaction(tx), prepared.writes);
+        stage(uid);
+        prepared.stage();
+      }
+      return { returned: true as const };
     });
   }
 
@@ -190,18 +300,15 @@ export function lotTransactions(db: Firestore, clinicId: string, uid: string, no
       }
       if (visit.stockReturnedAt) return;
       if ((visit.revision ?? 0) !== expectedRevision) throw new ClinicalConflictError();
-      const writes: Parameters<typeof prepareClinicalWrites>[3] = [];
+      const writes: ClinicalMutation[] = [];
       const stockReturnLotMovements: LotMovement[] = [];
       const prepared = [];
       for (const { itemCode, quantity } of visit.stockMoves) {
-        if (!validSegment(itemCode) || !whole(quantity) || quantity === 0) throw new ClinicalConflictError();
-        const item = (await tx.get(itemRef(itemCode))).data();
-        if (!item) throw new ClinicalConflictError();
         const original = (visit.lotMovements as LotMovement[] | undefined)?.find(entry => entry.itemCode === itemCode);
-        const returned = await move(tx, itemCode, item, quantity, original);
+        const { returned, write } = await prepareReturnItem(tx, itemCode, quantity, original, visit.treatments);
         prepared.push(returned);
         stockReturnLotMovements.push({ itemCode, allocations: returned.allocations });
-        writes.push({ clinicId, collection: 'inventory', id: itemCode, expectedRevision: item.revision ?? 0, action: 'save', data: returned.item });
+        writes.push(write);
       }
       writes.push({ clinicId, collection: 'consultations', id: visitId, expectedRevision, action: 'save',
         data: { ...visit, stockReturnedAt: FieldValue.serverTimestamp(), stockReturnedBy: uid, stockReturnLotMovements } });
@@ -216,11 +323,12 @@ export function lotTransactions(db: Firestore, clinicId: string, uid: string, no
   }
 
   return {
-    change, createCatalogItem, returnVisit,
+    change, createCatalogItem, returnVisit, returnBillingStock,
     trusted: {
       authorize: (tx: Parameters<typeof adminTransaction>[0]) => authorize(adminTransaction(tx)),
       now: (tx: Parameters<typeof adminTransaction>[0]) => transactionTime(adminTransaction(tx)),
       validateBalance(item: DocumentData) {
+        if (item.inventoryRetired === true) throw new StockAvailabilityError('This item is retired and cannot be dispensed.');
         if (isStockedCategory(item.category) && !whole(item.stock)) {
           throw new StockAvailabilityError('Reconcile the existing stock to a whole quantity before dispensing.');
         }
@@ -230,6 +338,9 @@ export function lotTransactions(db: Firestore, clinicId: string, uid: string, no
       },
       move: (tx: Parameters<typeof adminTransaction>[0], itemCode: string, item: DocumentData, delta: number, original?: LotMovement) =>
         move(adminTransaction(tx), itemCode, item, delta, original),
+      prepareBillingReturn: (tx: Parameters<typeof adminTransaction>[0], patientId: string, originalEntryId: string, original: DocumentData,
+        reason: string, expectedStockRevisions: unknown) =>
+        prepareBillingReturn(adminTransaction(tx), patientId, originalEntryId, original, reason, { revisions: expectedStockRevisions }),
     },
   };
 }

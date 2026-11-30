@@ -1,5 +1,5 @@
 import { initializeFirebase } from '@/lib/firebase';
-import type { InventoryLot } from '@/lib/inventory-lots';
+import { confirmStartingLotExpiry, type InventoryLot } from '@/lib/inventory-lots';
 import type { InventoryLotChange, LotCommit } from '@/lib/inventory-lot-contract';
 import type { BillingCommit, BillingOperation } from '@/lib/billing';
 import type { Consultation, ConsultationDraft, InventoryItem } from '@/types';
@@ -37,19 +37,27 @@ export async function usesTrustedInventory(clinicId: string, actor: Actor): Prom
   return clinic.data()?.inventoryLotsEnabled === true;
 }
 
-export async function readInventoryLots(clinicId: string, itemCode: string, actor: Actor): Promise<InventoryLot[]> {
+export async function readInventoryLots(clinicId: string, itemCode: string, actor: Actor, positiveOnly = false): Promise<InventoryLot[]> {
   const { db, firestore: fs, current } = await connect(actor);
   const lots: InventoryLot[] = [];
   let after: import('firebase/firestore').QueryDocumentSnapshot | undefined;
   for (;;) {
     const query = fs.query(fs.collection(db, 'clinics', clinicId, 'inventory', itemCode, 'lots'),
-      fs.orderBy(fs.documentId()), ...(after ? [fs.startAfter(after)] : []), fs.limit(100));
+      ...(positiveOnly ? [fs.where('remaining', '>', 0), fs.orderBy('remaining')] : [fs.orderBy(fs.documentId())]),
+      ...(after ? [fs.startAfter(after)] : []), fs.limit(100));
     const result = await fs.getDocsFromServer(query);
     current();
     lots.push(...result.docs.map(row => ({ ...row.data(), id: row.id }) as InventoryLot));
-    if (result.size < 100) return lots;
+    if (result.size < 100) break;
     after = result.docs.at(-1);
   }
+  const opening = lots.findIndex(lot => lot.id === 'opening' && lot.expiry.kind === 'unknown' && lot.legacyExpiry);
+  if (opening >= 0) {
+    const catalog = await fs.getDocFromServer(fs.doc(db, 'clinics', clinicId, 'inventoryLotOperations', `catalog:${itemCode}`));
+    current();
+    if (catalog.exists()) lots[opening] = confirmStartingLotExpiry(lots[opening]);
+  }
+  return lots;
 }
 
 async function send<T>(clinicId: string, actor: Actor, body: object): Promise<T> {
@@ -80,6 +88,9 @@ export const createStockCatalogItem = (clinicId: string, actor: Actor, item: Inv
 
 export const commitStockBilling = (operation: BillingOperation, actor: Actor) =>
   send<BillingCommit>(operation.clinicId, actor, { action: 'billing', operation });
+
+export const returnBilledStock = (clinicId: string, actor: Actor, patientId: string, originalEntryId: string, reason: string) =>
+  send<{ returned: true }>(clinicId, actor, { action: 'billing-return', patientId, originalEntryId, reason });
 
 export const saveStockVisit = (clinicId: string, actor: Actor, draft: ConsultationDraft) =>
   send<{ consultation: Consultation; patient?: DocumentData; inventory: InventoryItem[] }>(clinicId, actor, { action: 'visit', draft });

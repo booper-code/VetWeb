@@ -17,7 +17,7 @@ const control = 'vc-input w-full';
 const button = 'rounded-lg border border-field-outline bg-panel-subtle px-3 py-2 text-sm font-semibold text-content-title disabled:opacity-50';
 const primary = 'rounded-lg bg-teal-700 px-3 py-2 text-sm font-bold text-white hover:bg-teal-800 disabled:opacity-50';
 const labels = { opening: 'Verify opening balance', 'opening-correction': 'Correct opening balance', payment: 'Record payment',
-  'unitemized-settlement': 'Mark paid in full', charge: 'Add charges', reversal: 'Reverse entry' };
+  'unitemized-settlement': 'Mark paid in full', charge: 'Add charges', reversal: 'Reverse entry', 'stock-return': 'Return stock' };
 const settlementWarning = 'Installment dates and methods won’t be recorded. This won’t be counted in daily collections.';
 const settlementLabel = 'Paid in full — installments not itemized';
 type Mode = keyof typeof labels;
@@ -100,6 +100,8 @@ export function PatientBilling({ patient, inventory, canEdit, billing }: {
   const settlementBalance = settlement ?? { amountMinor: patient.billing?.balanceMinor ?? 0, revision: patient.revision ?? 0 };
   const needsOpening = !patient.billing && (legacy.kind === 'invalid' || legacy.minor !== 0);
   const reversed = new Set(billing.entries.flatMap(entry => entry.kind === 'reversal' ? [entry.originalEntryId] : []));
+  const returned = new Set(billing.entries.flatMap(entry => entry.kind === 'reversal' && entry.returnStock ? [entry.originalEntryId]
+    : entry.kind === 'charge' && entry.stockReturned ? [entry.id] : []));
 
   useEffect(() => {
     mounted.current = true;
@@ -160,14 +162,16 @@ export function PatientBilling({ patient, inventory, canEdit, billing }: {
          if (!target || (target.kind !== 'charge' && target.kind !== 'payment' && target.kind !== 'unitemized-settlement')) {
            throw new Error('Choose a reversible billing entry.');
          }
-        if (target.stockMoves.length && returnStock === null) throw new Error('Confirm whether the stock was physically returned.');
-        const expectedStockRevisions: Record<string, number> = {};
-        if (returnStock) for (const move of target.stockMoves) {
-          const item = inventory.find(row => row.itemCode === move.itemCode);
-          if (!item) throw new Error('Load the returned item in Inventory before reversing this charge.');
-          expectedStockRevisions[move.itemCode] = item.revision ?? 0;
-        }
-        draft = { kind: 'reversal', originalEntryId: target.id, reason, returnStock: returnStock === true, expectedStockRevisions };
+         const alreadyReturned = returned.has(target.id);
+         if (target.stockMoves.length && !alreadyReturned && returnStock === null) throw new Error('Confirm whether the stock was physically returned.');
+         const expectedStockRevisions: Record<string, number> = {};
+         if (returnStock && !alreadyReturned) for (const move of target.stockMoves) {
+           const item = inventory.find(row => row.itemCode === move.itemCode);
+           if (!item) throw new Error(billing.returnStock ? 'Load the item in Inventory, or use Return stock separately.'
+             : 'Load the returned item in Inventory before reversing this charge.');
+           expectedStockRevisions[move.itemCode] = item.revision ?? 0;
+         }
+         draft = { kind: 'reversal', originalEntryId: target.id, reason, returnStock: returnStock === true && !alreadyReturned, expectedStockRevisions };
         resolved = { ...draft, original: target };
       }
       const transition = calculateBillingTransition(patient.billing ?? null, rawBalance, resolved, Date.now());
@@ -179,6 +183,23 @@ export function PatientBilling({ patient, inventory, canEdit, billing }: {
       });
       setError('');
     } catch (e) { setError(e instanceof Error ? e.message : 'Review the billing details.'); }
+  };
+  const confirmStockReturn = async () => {
+    if (!canEdit || !billing.returnStock || target?.kind !== 'charge' || inFlight.current) return;
+    if (!reason.trim()) { setError('Enter a reason for returning the stock.'); return; }
+    inFlight.current = true;
+    setSaving(true);
+    setError('');
+    try {
+      await billing.returnStock(target.id, reason);
+      inFlight.current = false;
+      if (mounted.current) dismiss();
+    } catch (failure) {
+      if (mounted.current) setError(failure instanceof Error ? failure.message : 'Could not confirm the return. Retry this charge.');
+    } finally {
+      inFlight.current = false;
+      if (mounted.current) setSaving(false);
+    }
   };
   const reloadReviewed = async (itemCodes: string[]) => {
     try {
@@ -330,10 +351,13 @@ export function PatientBilling({ patient, inventory, canEdit, billing }: {
              {entry.kind === 'charge' && <p>{entry.lines.filter(line => !entry.consultationId || line.unitPriceMinor > 0)
                .map(line => `${line.quantity} × ${line.itemName}`).join(', ')}</p>}
              {entry.kind === 'charge' && entry.consultationId && <p className="text-content-hint">From clinical activity</p>}
+             {entry.kind === 'charge' && returned.has(entry.id) && <p>Physical stock returned</p>}
             {'reason' in entry && entry.reason && <p>{entry.reason}</p>}
           </div>
           <div className="flex flex-wrap gap-2">
-            {entry.kind === 'payment' && <button type="button" className={button} disabled={printing} onClick={() => void print(entry.id)}>Print receipt</button>}
+             {entry.kind === 'payment' && <button type="button" className={button} disabled={printing} onClick={() => void print(entry.id)}>Print receipt</button>}
+             {billing.returnStock && entry.kind === 'charge' && !!entry.stockMoves.length && !returned.has(entry.id) &&
+               <button type="button" className={button} onClick={e => start('stock-return', e.currentTarget, entry)}>Return stock</button>}
              {!billing.pending && (entry.kind === 'payment' || entry.kind === 'charge' || entry.kind === 'unitemized-settlement') && !reversed.has(entry.id)
               && <button type="button" className={button} onClick={e => start('reversal', e.currentTarget, entry)}>Reverse entry</button>}
           </div>
@@ -350,7 +374,8 @@ export function PatientBilling({ patient, inventory, canEdit, billing }: {
       <h5 id={titleId} className="text-xl font-bold text-content-heading my-2">{labels[mode]}</h5>
       <form className="space-y-3" noValidate onSubmit={event => {
         event.preventDefault();
-        if (review) void confirm();
+         if (review) void confirm();
+         else if (mode === 'stock-return') void confirmStockReturn();
         else if (mode === 'unitemized-settlement') submitSettlement();
         else prepare();
       }}>
@@ -404,11 +429,19 @@ export function PatientBilling({ patient, inventory, canEdit, billing }: {
             ? <p>Reverse the paid-in-full entry and restore the outstanding balance by {formatBillingAmount(target.amountMinor)}. This does not issue a refund.</p>
             : <p>Reverse {target.kind === 'payment' ? 'payment' : 'charge'} of {formatBillingAmount(target.amountMinor)}. This does not issue a refund.</p>}
           <label className="block">Reason for reversal<textarea className={control} value={reason} maxLength={500} onChange={e => setReason(e.target.value)} /></label>
-          {!!target.stockMoves.length && <label className="block">Was all stock physically returned?<select className={control} value={returnStock === null ? '' : String(returnStock)}
+           {!!target.stockMoves.length && !returned.has(target.id) && <label className="block">Was all stock physically returned?<select className={control} value={returnStock === null ? '' : String(returnStock)}
             onChange={e => setReturnStock(e.target.value === '' ? null : e.target.value === 'true')}>
             <option value="">Choose one</option><option value="true">Yes, restore the original stock</option><option value="false">No, only reverse the charge</option>
           </select></label>}
-        </>}
+         </>}
+         {mode === 'stock-return' && target && <>
+           <p>Confirm that all stock from this charge was physically returned. The patient balance will not change.</p>
+           <ul>{target.stockMoves.map(move => <li key={move.itemCode}>{-move.quantityDelta} × {
+             target.kind === 'charge' ? target.lines.find(line => line.itemCode === move.itemCode)?.itemName ?? move.itemCode : move.itemCode
+           }</li>)}</ul>
+           <label className="block">Reason for stock return<textarea className={control} value={reason} maxLength={500}
+             disabled={saving} onChange={e => setReason(e.target.value)} /></label>
+         </>}
         {review && <div className="bg-panel-subtle rounded-xl border border-hairline p-3 space-y-2">
           <p className="font-bold">What will change</p>
           <p>{amountOrUnknown(review.beforeMinor)} → {formatBillingAmount(review.afterMinor)}</p>
@@ -425,7 +458,7 @@ export function PatientBilling({ patient, inventory, canEdit, billing }: {
           <button type="button" className={button} disabled={saving} onClick={dismiss}>{retrying ? 'Close and check history' : 'Not now'}</button>
           {review && !retrying && <button type="button" className={button} disabled={saving} onClick={() => { setReview(null); setError(''); }}>Edit review</button>}
           <button type="submit" className={primary} disabled={saving || !canEdit || !!refreshRequired}>{saving ? 'Saving…' : retrying ? 'Retry same review'
-            : mode === 'unitemized-settlement' ? 'Confirm paid in full' : !review
+             : mode === 'stock-return' ? 'Confirm physical return' : mode === 'unitemized-settlement' ? 'Confirm paid in full' : !review
             ? 'Review update' : mode === 'payment' ? 'Confirm payment' : mode === 'opening' || mode === 'opening-correction'
               ? `Confirm ${formatBillingAmount(review.afterMinor)}` : mode === 'charge' ? 'Confirm charges' : 'Confirm reversal'}</button>
         </div>

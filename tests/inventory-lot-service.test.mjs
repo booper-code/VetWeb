@@ -201,4 +201,172 @@ test('trusted receiving, billing and visits use atomic, retry-safe lot mutations
   oldClient.set(fs.doc(clientStore, 'clinics', clinicId, 'auditEvents', audit.eventId), audit);
   await assert.rejects(oldClient.commit(), { code: 'permission-denied' });
   assert.equal((await read(item('MED'))).stock, 6);
+
+  await t.test('explicitly dated CSV starting stock participates in FEFO', async () => {
+    await patient('dated').set({ name: 'Fixture', balance: 0 });
+    await ok({ action: 'catalog-create', item: sku('DATED', 1, { expiryDate: '2080-01-01' }), batchId });
+    await ok(receive('DATED', 1, 'dated-later', 1, '2090-01-01'));
+    await ok(charge('dated', 'dated-sale', 'DATED', 2, 1));
+    assert.equal((await read(item('DATED').collection('lots').doc('opening'))).remaining, 0);
+    assert.equal((await read(item('DATED').collection('lots').doc('receipt-dated-later'))).remaining, 1);
+
+    await patient('dated-compat').set({ name: 'Fixture', balance: 0 });
+    await item('DATED-COMPAT').set(sku('DATED-COMPAT', 2, { inventoryLotVersion: 1, expiryDate: '2080-01-01' }));
+    await item('DATED-COMPAT').collection('lots').doc('opening').set({
+      remaining: 1, received: 1, expiry: { kind: 'unknown' }, legacyExpiry: '2080-01-01', receivedAtMs: 0,
+    });
+    await item('DATED-COMPAT').collection('lots').doc('later').set({
+      remaining: 1, received: 1, expiry: { kind: 'dated', date: '2090-01-01' }, receivedAtMs: 1,
+    });
+    await clinic.collection('inventoryLotOperations').doc('catalog:DATED-COMPAT').set({ kind: 'catalog-create' });
+    await ok(charge('dated-compat', 'dated-compat-sale', 'DATED-COMPAT', 0, 1));
+    assert.equal((await read(item('DATED-COMPAT').collection('lots').doc('opening'))).remaining, 0);
+  });
+
+  await t.test('reconciliation repairs drift atomically and requires a member and a reason', async () => {
+    await item('DRIFT').set(sku('DRIFT', 4, { inventoryLotVersion: 1 }));
+    const lot = item('DRIFT').collection('lots').doc('opening');
+    await lot.set({ id: 'opening', received: 3, remaining: 3, expiry: { kind: 'none' }, receivedAtMs: 0 });
+    const repair = { action: 'stock', change: { kind: 'reconcile', operationId: 'fix-drift', itemCode: 'DRIFT',
+      expectedRevision: 0, lotId: 'opening', quantity: 2, expiry: { kind: 'none' }, held: false, reason: 'Counted two on shelf' } };
+    assert.equal((await request(repair, outsiderToken)).status, 409);
+    assert.equal((await request({ ...repair, change: { ...repair.change, reason: ' ' } })).status, 409);
+    assert.equal((await request(receive('DRIFT', 0, 'drift-receipt', 1))).status, 409);
+    await ok(repair);
+    await ok(repair);
+    assert.equal((await read(item('DRIFT'))).stock, 2);
+    assert.equal((await read(item('DRIFT'))).revision, 1);
+    const audit = await read(clinic.collection('inventoryLotOperations').doc('fix-drift'));
+    assert.equal(audit.previousStock, 4);
+    assert.equal(audit.previousLot.remaining, 3);
+    assert.equal(audit.input.reason, 'Counted two on shelf');
+
+    await item('CORRUPT').set(sku('CORRUPT', 1, { inventoryLotVersion: 1 }));
+    await item('CORRUPT').collection('lots').doc('good').set({ received: 1, remaining: 1, expiry: { kind: 'none' }, receivedAtMs: 0 });
+    await item('CORRUPT').collection('lots').doc('bad').set({ received: 1, expiry: { kind: 'none' }, receivedAtMs: 0 });
+    await patient('corrupt').set({ name: 'Fixture', balance: 0 });
+    assert.equal((await request(charge('corrupt', 'no-corrupt-sale', 'CORRUPT', 0, 1))).status, 409);
+    assert.equal((await read(item('CORRUPT'))).stock, 1);
+  });
+
+  await t.test('a deleted legacy SKU recovers as held, retired inventory with its audit chain intact', async () => {
+    await item('RETIRED').set(sku('RETIRED', 0));
+    await visit('legacy-return').set({ patientId: 'c', status: 'Completed',
+      treatments: [{ itemCode: 'RETIRED', itemName: 'Old product', category: 'Medicine', quantity: 1 }],
+      stockMoves: [{ itemCode: 'RETIRED', quantity: 1 }] });
+    const deletion = fs.writeBatch(clientStore);
+    const tombstone = { ...audit, action: 'delete', entityId: 'RETIRED', eventId: 'legacy-sku-delete', seq: 1 };
+    deletion.delete(fs.doc(clientStore, 'clinics', clinicId, 'inventory', 'RETIRED'));
+    deletion.set(fs.doc(clientStore, 'clinics', clinicId, 'auditHeads', 'inventory_RETIRED'), tombstone);
+    deletion.set(fs.doc(clientStore, 'clinics', clinicId, 'auditEvents', tombstone.eventId), tombstone);
+    await deletion.commit();
+    const recreate = { action: 'catalog-create', item: sku('RETIRED', 1, { itemName: 'Different product' }) };
+    assert.equal((await request(recreate)).status, 409);
+    const returned = { action: 'visit-return', patientId: 'c', visitId: 'legacy-return', expectedRevision: 0 };
+    await ok(returned);
+    await ok(returned);
+    const retired = await read(item('RETIRED'));
+    assert.equal(retired.inventoryRetired, true);
+    assert.equal(retired.itemName, 'Old product');
+    assert.equal(retired.stock, 1);
+    assert.equal(retired.revision, 2);
+    assert.equal((await read(clinic.collection('auditHeads').doc('inventory_RETIRED'))).seq, 2);
+    const [held] = (await item('RETIRED').collection('lots').get()).docs;
+    assert.equal(held.data().held, true);
+    assert.equal((await request(receive('RETIRED', 2, 'cannot-receive', 1))).status, 409);
+    assert.equal((await request(charge('dated', 'cannot-sell', 'RETIRED', 2, 1, 1))).status, 409);
+    const release = { action: 'stock', change: { kind: 'reconcile', operationId: 'cannot-release', itemCode: 'RETIRED',
+      expectedRevision: 2, lotId: held.id, quantity: 1, expiry: { kind: 'none' }, held: false, reason: 'Attempt to release hold' } };
+    assert.equal((await request(release)).status, 409);
+    assert.equal((await request(recreate)).status, 409);
+    const directEdit = fs.writeBatch(clientStore);
+    const editAudit = { ...audit, entityId: 'RETIRED', eventId: 'retired-catalog-edit', seq: 3 };
+    directEdit.set(fs.doc(clientStore, 'clinics', clinicId, 'inventory', 'RETIRED'), {
+      ...retired, inventoryRetired: false, itemName: 'Different product', revision: 3,
+    });
+    directEdit.set(fs.doc(clientStore, 'clinics', clinicId, 'auditHeads', 'inventory_RETIRED'), editAudit);
+    directEdit.set(fs.doc(clientStore, 'clinics', clinicId, 'auditEvents', editAudit.eventId), editAudit);
+    await assert.rejects(directEdit.commit(), { code: 'permission-denied' });
+  });
+
+  await t.test('standalone returns restore paid and financially reversed sales without touching billing', async () => {
+    await item('PAID').set(sku('PAID', 3));
+    await patient('paid').set({ name: 'Fixture', balance: 0 });
+    await ok(charge('paid', 'paid-sale', 'PAID', 0, 1));
+    const paid = await read(patient('paid'));
+    await patient('paid').update({ billing: { ...paid.billing, balanceMinor: 0, seq: 2, lastEntryId: 'posted-payment' } });
+    const standalone = (patientId, originalEntryId) => ({ action: 'billing-return', patientId, originalEntryId, reason: 'All units returned' });
+    assert.equal((await request(standalone('paid', 'paid-sale'), outsiderToken)).status, 409);
+    assert.equal((await request(standalone('c', 'paid-sale'))).status, 409);
+    const marker = fs.doc(clientStore, 'clinics', clinicId, 'billingStockReturns', 'paid-sale');
+    await assert.rejects(fs.setDoc(marker, { patientId: 'paid' }), { code: 'permission-denied' });
+    await ok(standalone('paid', 'paid-sale'));
+    await ok(standalone('paid', 'paid-sale'));
+    assert.equal((await read(item('PAID'))).stock, 3);
+    assert.equal((await read(patient('paid'))).billing.lastEntryId, 'posted-payment');
+    assert.equal((await entry('reverse_paid-sale').get()).exists, false);
+    assert.equal((await fs.getDocFromServer(marker)).data().reason, 'All units returned');
+
+    await patient('finance-only').set({ name: 'Fixture', balance: 0 });
+    await ok(charge('finance-only', 'finance-only-sale', 'PAID', 2, 1));
+    const original = await read(entry('finance-only-sale'));
+    await entry('reverse_finance-only-sale').set({ ...original, kind: 'reversal', originalEntryId: 'finance-only-sale',
+      returnStock: false, stockMoves: [], seq: 2, balanceAfterMinor: 0 });
+    await ok(standalone('finance-only', 'finance-only-sale'));
+    assert.equal((await read(item('PAID'))).stock, 3);
+  });
+
+  await t.test('standalone and combined reversals share exactly-once stock protection', async () => {
+    await item('RACE').set(sku('RACE', 2));
+    await patient('race').set({ name: 'Fixture', balance: 0 });
+    await ok(charge('race', 'return-race', 'RACE', 0, 1));
+    const direct = { action: 'billing-return', patientId: 'race', originalEntryId: 'return-race', reason: 'Returned to clinic' };
+    const combined = { action: 'billing', operation: { clinicId, patientId: 'race', operationId: 'reverse_return-race',
+      expectedPatientRevision: 1, draft: { kind: 'reversal', originalEntryId: 'return-race',
+        reason: 'Reverse and return', returnStock: true, expectedStockRevisions: { RACE: 1 } } } };
+    const unreviewed = { ...combined, operation: { ...combined.operation,
+      draft: { ...combined.operation.draft, expectedStockRevisions: null } } };
+    assert.equal((await request(unreviewed)).status, 409);
+    assert.equal((await read(item('RACE'))).stock, 1);
+    const results = await Promise.all([request(direct), request(combined)]);
+    assert.deepEqual(results.map(result => result.status), [200, 200], JSON.stringify(results));
+    await ok(direct);
+    await ok(combined);
+    assert.equal((await read(item('RACE'))).stock, 2);
+    assert.equal((await read(item('RACE'))).revision, 2);
+    assert.equal((await read(patient('race'))).billing.balanceMinor, 0);
+    assert.equal((await read(entry('reverse_return-race'))).kind, 'reversal');
+  });
+
+  await t.test('measure concurrent dispensing as depleted lot history grows', { skip: process.env.INVENTORY_LOT_MEASURE !== '1' }, async t => {
+    for (const depleted of [0, 2500]) {
+      const code = `MEASURE-${depleted}`;
+      await item(code).set(sku(code, 24, { inventoryLotVersion: 1 }));
+      const writer = store.bulkWriter();
+      const lots = item(code).collection('lots');
+      const writes = Array.from({ length: depleted + 12 }, (_, index) =>
+        writer.set(lots.doc(`lot-${index}`), { received: 2, remaining: index < depleted ? 0 : 2,
+          expiry: { kind: 'none' }, receivedAtMs: index }));
+      await writer.close();
+      await Promise.all(writes);
+
+      const timed = async index => {
+        const start = performance.now();
+        const result = await request({ action: 'visit', draft: { ...draft, patientId: 'c',
+          operationId: `measure-${depleted}-${index}`, treatments: [treatment(code, 1)] } });
+        return { ...result, ms: Math.round(performance.now() - start) };
+      };
+      assert.equal((await timed(0)).status, 200);
+      const measurements = [];
+      for (let wave = 0; wave < 3; wave++) {
+        measurements.push(...await Promise.all(Array.from({ length: 4 }, (_, index) => timed(wave * 4 + index + 1))));
+      }
+      const times = measurements.map(row => row.ms).sort((a, b) => a - b);
+      const statuses = measurements.map(row => row.status);
+      t.diagnostic(JSON.stringify({ depleted, stocked: 12, concurrency: 4, samples: times.length,
+        medianMs: (times[5] + times[6]) / 2, p95Ms: times[Math.ceil(times.length * 0.95) - 1], statuses }));
+      assert.ok(statuses.every(status => status === 200), JSON.stringify(measurements));
+      assert.equal((await read(item(code))).stock, 11);
+    }
+  });
 });

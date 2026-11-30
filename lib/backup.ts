@@ -72,6 +72,7 @@ export const exportClinicBackup = async ({
       collections.inventoryLots.push(...lots.map(lot => ({ ...lot, itemCode: item.id })));
     }
     collections.inventoryLotOperations = await readAll(['clinics', clinicId, 'inventoryLotOperations']);
+    collections.billingStockReturns = await readAll(['clinics', clinicId, 'billingStockReturns']);
   }
 
   const backup = {

@@ -1,5 +1,6 @@
 import type { InventoryLot, LotAllocation, LotExpiry } from './inventory-lots';
 import type { DocumentData, Transaction } from 'firebase/firestore';
+import type { ClinicalMutation } from './clinical-mutations';
 
 export type LotMovement = { itemCode: string; allocations: LotAllocation[] };
 export type InventoryLotChange = {
@@ -17,6 +18,11 @@ export type PreparedLotMove = {
   allocations: LotAllocation[];
   stage(): void;
 };
+export type PreparedStockReturn = {
+  writes: ClinicalMutation[];
+  movements: LotMovement[];
+  stage(): void;
+};
 
 export interface TrustedStock {
   authorize(tx: Transaction): Promise<void>;
@@ -24,4 +30,6 @@ export interface TrustedStock {
   validateBalance(item: DocumentData): void;
   createVisitCharge(tx: Transaction, id: string, data: DocumentData): void;
   move(tx: Transaction, itemCode: string, item: DocumentData, delta: number, original?: LotMovement): Promise<PreparedLotMove>;
+  prepareBillingReturn(tx: Transaction, patientId: string, originalEntryId: string, original: DocumentData,
+    reason: string, expectedStockRevisions: unknown): Promise<PreparedStockReturn | null>;
 }

@@ -13,6 +13,7 @@ export type GeminiPayload = {
 export type InventoryItem = {
   revision?: number;
   inventoryLotVersion?: number;
+  inventoryRetired?: true;
   billingStockEntryId?: string;
   itemCode: string;
   itemName: string;

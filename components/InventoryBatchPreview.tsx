@@ -4,6 +4,7 @@ import type { InventoryItem } from '@/types';
 import type { InventoryLot, LotExpiry } from '@/lib/inventory-lots';
 import type { InventoryLotChange, LotCommit } from '@/lib/inventory-lot-contract';
 import { changeInventoryLot, readInventoryLots } from '@/lib/inventory-lot-client';
+import { forgetStockReceipt, pendingStockReceipt, receiptRecoveryScope, rememberStockReceipt } from '@/lib/inventory-receipt-recovery';
 
 export type LiveInventoryLots = {
   clinicId: string;
@@ -100,10 +101,27 @@ export function InventoryBatchPreview({ item, live }: { item: InventoryItem; liv
   const uid = live?.uid;
   const itemCode = item.itemCode;
   const revision = item.revision ?? 0;
+  const receiptScope = clinicId && uid ? receiptRecoveryScope(clinicId, uid, itemCode) : null;
   useEffect(() => {
     active.current = true;
     return () => { active.current = false; };
   }, []);
+  useEffect(() => {
+    if (!receiptScope) return;
+    let current = true;
+    const recover = () => {
+      if (!current) return;
+      try {
+        const saved = pendingStockReceipt(receiptScope);
+        setPending(previous => previous?.kind === 'reconcile' ? previous : saved);
+      } catch {
+        setError('This device cannot check for an unfinished stock receipt.');
+      }
+    };
+    void Promise.resolve().then(recover);
+    window.addEventListener('storage', recover);
+    return () => { current = false; window.removeEventListener('storage', recover); };
+  }, [receiptScope]);
   useEffect(() => {
     if (!clinicId || !uid) return;
     let cancelled = false;
@@ -120,6 +138,22 @@ export function InventoryBatchPreview({ item, live }: { item: InventoryItem; liv
 
   async function persist(change: InventoryLotChange) {
     if (!live?.canEdit || saving) return;
+    const clearPending = () => {
+      if (receiptScope && change.kind === 'receive') forgetStockReceipt(receiptScope, change.operationId);
+      if (active.current) setPending(receiptScope ? pendingStockReceipt(receiptScope) : null);
+    };
+    try {
+      const saved = receiptScope ? pendingStockReceipt(receiptScope) : null;
+      if (saved && saved.operationId !== change.operationId) {
+        setPending(saved);
+        setError('Confirm the unfinished receipt before recording another stock change.');
+        return;
+      }
+      if (receiptScope && change.kind === 'receive') rememberStockReceipt(receiptScope, change);
+    } catch {
+      setError('This device cannot preserve the receipt for retry. No stock change was sent.');
+      return;
+    }
     setSaving(true);
     setPending(change);
     setError('');
@@ -127,18 +161,18 @@ export function InventoryBatchPreview({ item, live }: { item: InventoryItem; liv
       const result = await changeInventoryLot(live.clinicId, { uid: live.uid, assertWorkspace() {
         if (!active.current) throw new Error('Inventory view changed.');
       } }, change);
+      clearPending();
       if (!active.current) return;
       setLots(result.lots);
       setLotsRevision(result.item.revision);
       setAdjustment(null);
-      setPending(null);
       setAdding(false);
       setNoExpiry(false);
       live.onCommitted(result.item);
     } catch (cause) {
       if (!active.current) return;
       if (cause instanceof Error && cause.name === 'ClinicalConflictError') {
-        setPending(null);
+        try { clearPending(); } catch { /* Keep the same retry if browser storage is unavailable. */ }
         setRefresh(value => value + 1);
       }
       setError(cause instanceof Error ? cause.message : 'Could not confirm the stock change.');
@@ -217,7 +251,7 @@ export function InventoryBatchPreview({ item, live }: { item: InventoryItem; liv
       </ul>
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-outline-soft pt-4">
         <p role="status" className="text-sm font-bold text-content-heading">{live ? `On hand: ${item.stock}` : `Preview total: ${previewTotal}`} {(live ? item.stock : previewTotal) === 1 ? 'unit' : 'units'}</p>
-        {!adding && (!live || live.canEdit) && <button type="button" disabled={!!pending} onClick={() => setAdding(true)} className="vc-btn">
+        {!item.inventoryRetired && !adding && (!live || live.canEdit) && <button type="button" disabled={!!pending} onClick={() => setAdding(true)} className="vc-btn">
           <Plus className="h-4 w-4" aria-hidden="true" /> {live ? 'Receive stock' : 'Receive stock (preview)'}
         </button>}
       </div>
@@ -266,7 +300,8 @@ export function InventoryBatchPreview({ item, live }: { item: InventoryItem; liv
               <label>Verified expiry <input className="vc-input" name="expiresOn" type="date"
                 defaultValue={adjustmentLot.expiry.kind === 'dated' ? adjustmentLot.expiry.date : ''} /></label>
               <label><input type="checkbox" name="noExpiry" defaultChecked={adjustmentLot.expiry.kind === 'none'} /> Does not expire</label>
-              <label><input type="checkbox" name="held" defaultChecked={!!adjustmentLot.legacyExpiry || adjustmentLot.held} /> Keep on hold</label>
+              {item.inventoryRetired ? <><input type="hidden" name="held" value="true" /><p>Retired stock stays on hold.</p></>
+                : <label><input type="checkbox" name="held" defaultChecked={!!adjustmentLot.legacyExpiry || adjustmentLot.held} /> Keep on hold</label>}
               <label>Reason <input className="vc-input" name="reason" maxLength={500} required /></label>
               <button type="submit" className="vc-btn">Save adjustment</button>
             </fieldset>

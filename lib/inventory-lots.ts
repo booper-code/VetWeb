@@ -33,6 +33,13 @@ export function legacyOpeningLot(item: { stock: number; expiryDate?: unknown }, 
   };
 }
 
+/** Only use this when the trusted catalog operation establishes the date's origin. */
+export function confirmStartingLotExpiry(lot: InventoryLot): InventoryLot {
+  const { legacyExpiry, ...rest } = lot;
+  return lot.id === 'opening' && lot.expiry.kind === 'unknown' && lotDate(legacyExpiry)
+    ? { ...rest, expiry: { kind: 'dated', date: legacyExpiry } } : lot;
+}
+
 export function summarizeLots(lots: InventoryLot[]): { stock: number; expiryDate?: string } {
   let stock = 0;
   let expiryDate: string | undefined;
@@ -49,11 +56,17 @@ export function summarizeLots(lots: InventoryLot[]): { stock: number; expiryDate
 const order = (expiry: LotExpiry) => expiry.kind === 'dated' ? expiry.date : expiry.kind === 'none' ? '~1' : '~2';
 const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 
+const canDispense = (lot: InventoryLot, today: string) => lot.remaining > 0 && !lot.held
+  && (!lot.legacyExpiry || lot.legacyExpiry >= today)
+  && (lot.expiry.kind !== 'dated' || lot.expiry.date >= today);
+
+export function dispensableStock(lots: InventoryLot[], today: string): number {
+  return lots.reduce((sum, lot) => sum + (canDispense(lot, today) ? lot.remaining : 0), 0);
+}
+
 export function allocateLots(lots: InventoryLot[], quantity: number, today: string): LotAllocation[] {
   if (!Number.isSafeInteger(quantity) || quantity < 1) throw new Error('Enter a whole positive quantity.');
-  const eligible = lots.filter(lot => lot.remaining > 0 && !lot.held
-    && (!lot.legacyExpiry || lot.legacyExpiry >= today)
-    && (lot.expiry.kind !== 'dated' || lot.expiry.date >= today));
+  const eligible = lots.filter(lot => canDispense(lot, today));
   const available = eligible.reduce((sum, lot) => sum + lot.remaining, 0);
   if (available < quantity) {
     const expiredLegacy = lots.some(lot => lot.remaining > 0 && lot.legacyExpiry && lot.legacyExpiry < today);

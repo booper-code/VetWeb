@@ -13,6 +13,7 @@ type RequestBody = { clinicId: string } & (
   | { action: 'stock'; change: InventoryLotChange }
   | { action: 'catalog-create'; item: InventoryItem; batchId?: string }
   | { action: 'billing'; operation: BillingOperation }
+  | { action: 'billing-return'; patientId: string; originalEntryId: string; reason: string }
   | { action: 'visit'; draft: ConsultationDraft }
   | { action: 'visit-return'; patientId: string; visitId: string; expectedRevision: number }
 );
@@ -95,6 +96,9 @@ export function startInventoryLotService(projectId: string, allowedOrigin: strin
             || (body.operation.draft.kind === 'reversal' && body.operation.draft.returnStock === true))) throw new Error('Choose a stock billing operation.');
           result = await commitBillingWithConnection(body.operation, { ...adapter, uid, assertCurrent }, operations.trusted);
           break;
+        case 'billing-return':
+          result = await operations.returnBillingStock(body.patientId, body.originalEntryId, body.reason);
+          break;
         case 'visit':
           if (!validVisitDraft(body.draft)) throw new Error('Review the treatment details.');
           result = await saveConsultationWithConnection({ clinicId, uid, draft: body.draft },
@@ -113,7 +117,7 @@ export function startInventoryLotService(projectId: string, allowedOrigin: strin
         console.error('Inventory lot operation failed', error);
         response.writeHead(500).end(JSON.stringify({ message: 'Could not confirm the inventory operation. Retry the same review.' }));
       } else {
-        const known = error instanceof Error && ['UnconfirmedPaymentError', 'StockAvailabilityError'].includes(error.name)
+        const known = error instanceof Error && ['UnconfirmedPaymentError', 'StockAvailabilityError', 'InventoryAccessError'].includes(error.name)
           ? error.name : 'ClinicalConflictError';
         response.writeHead(409).end(JSON.stringify({ name: known, message: error instanceof Error ? error.message : 'Inventory could not be changed.' }));
       }
