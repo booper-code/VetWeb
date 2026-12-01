@@ -18,6 +18,12 @@ Firestore links a posted charge to the exact saved item snapshot and checks each
 
 Local rules verification includes both 12-line cases: one stock item plus a posted charge, and two stock items plus a pending charge. It also covers same-form retries, concurrent charge review, patient deletion protection, payment recovery, and paid-visit corrections. The broader offline browser run reached the CSV import assistant check and timed out there.
 
+## Deployment prerequisite: chronological patient visit history
+
+Before releasing the dossier to a Firebase project, apply the index configuration in `firestore.indexes.json` to that project and wait for the collection-scope `consultations` composite index (`patientId` ascending, `historySortAt` descending) to be **Enabled**. Firestore appends the document ID in descending order for date ties. Clinics also need the existing consultation-history backfill and `ready` marker before using date-ordered reads.
+
+While the index is unavailable, the dossier loads the selected patient's visits by document ID. Load all pages to see the full linked history in date order, including visits with missing sort metadata; an early page may not contain the newest visit. Pending charges use a separate patient-scoped query and do not depend on this index. Unlinked notes remain under **Overview → Consultation history → View unlinked note** and are excluded from individual dossiers and their PDFs.
+
 ## Localhost on another computer
 - `localhost` is the web server address, not the database. With `NEXT_PUBLIC_FIREBASE_STAGING_CONFIG` **unset** in the shell and all applicable `.env*` files, `lib/firebase.ts` defaults to the shared main project `vetcloudpro`.
 - For isolated staging (`vetcloudpro-staging-6f819b`), follow [the Firebase setup in STAGING.md](STAGING.md#isolated-firebase-preview). Use the isolated web SDK JSON as `NEXT_PUBLIC_FIREBASE_STAGING_CONFIG` in the ignored `.env.development.local` or set it in the launch shell. Restart Next.js after changes and run `npm run dev -- --port 3000`. Use an account created in staging; main accounts do not carry over.

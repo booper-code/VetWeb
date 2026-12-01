@@ -458,6 +458,62 @@ test('consultation order changes only after a server-confirmed readiness marker'
   } finally { stop(); }
 });
 
+test('a missing chronological index keeps the linked visit prefix bounded and includes visits without sort metadata', async () => {
+  const listeners = [];
+  const firestore = {
+    doc: (_db, ...parts) => ({ marker: parts.join('/') }),
+    collection: (_db, ...parts) => parts.join('/'),
+    documentId: () => '__name__',
+    orderBy: (field, direction = 'asc') => ({ field, direction }),
+    where: (field, operator, value) => ({ field, operator, value }),
+    limit: limit => ({ limit }),
+    query: (path, ...constraints) => ({ path, constraints }),
+    onSnapshot(query, _options, next, error) {
+      listeners.push({ query, next, error });
+      return () => {};
+    },
+  };
+  const auth = {
+    currentUser: { uid: 'clinic-user' },
+    onAuthStateChanged(next) { next(this.currentUser); return () => {}; },
+  };
+  const { subscribeDossierConsultations } = loadSource('../../lib/clinic-pages.ts', {
+    '@/lib/firebase': { initializeFirebase: async () => ({ db: {}, auth, firestore }) },
+  });
+  const metadata = { fromCache: false, hasPendingWrites: false };
+  const documents = [
+    { id: 'a', data: () => ({ patientId: 'milo', date: '2024-01-03' }) },
+    { id: 'b', data: () => ({ patientId: 'milo', historySortAt: null }) },
+    { id: 'c', data: () => ({ patientId: 'milo', historySortAt: '2026-02-03T00:00:00Z' }) },
+  ];
+  for (const size of [2, 4]) {
+    listeners.length = 0;
+    const pages = [];
+    const stop = await subscribeDossierConsultations('clinic-a', 'clinic-user', 'milo', 'linked', '', size,
+      page => pages.push(page), assert.fail, assert.fail, assert.fail);
+    try {
+      listeners[0].next({ data: () => ({ state: 'ready' }), metadata });
+      const ordered = listeners[1];
+      assert.equal(ordered.query.constraints[1].field, 'historySortAt');
+      ordered.error(Object.assign(new Error('The query requires an index.'), { code: 'failed-precondition' }));
+      const fallback = listeners[2];
+      assert.equal(fallback.query.path, 'clinics/clinic-a/consultations');
+      assert.deepEqual(fallback.query.constraints, [
+        { field: 'patientId', operator: '==', value: 'milo' },
+        { field: '__name__', direction: 'asc' }, { limit: size + 1 },
+      ]);
+      ordered.next({ docs: [documents[2]], size: 1, metadata });
+      assert.equal(pages.length, 0, 'a superseded query cannot establish completeness');
+      fallback.next({ docs: documents, size: documents.length, metadata });
+      assert.equal(pages[0].chronological, false);
+      assert.equal(pages[0].hasMore, size === 2);
+      assert.deepEqual(Array.from(pages[0].records, record => record.id), size === 2 ? ['a', 'b'] : ['a', 'b', 'c']);
+      assert.equal(pages[0].records[0].date, '2024-01-03');
+      assert.equal(pages[0].records[1].historySortAt, null);
+    } finally { stop(); }
+  }
+});
+
 test('subscribeClinicInventory rejects stale-identity snapshots and explicit access denial', async () => {
   let authObserver;
   const releases = [];

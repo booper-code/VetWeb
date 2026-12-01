@@ -627,7 +627,8 @@ test('patient billing finds an older pending charge outside the loaded consultat
     const overview = page.getByRole('region', { name: 'Overview', exact: true });
     const billing = page.getByRole('region', { name: 'Billing', exact: true });
     const history = page.getByRole('region', { name: 'History', exact: true });
-    await overview.getByText('Fictional Milo’s unlinked legacy note', { exact: true }).waitFor();
+    await overview.getByText(/Unlinked legacy notes are available/).waitFor();
+    assert.equal(await overview.getByText('Fictional Milo’s unlinked legacy note', { exact: true }).count(), 0);
     await overview.getByRole('button', { name: /Older pending service.*PHP 751\.00 pending/ }).click({ timeout: 6000 });
     const charge = billing.getByRole('group', { name: 'Older pending service' });
     await charge.getByText('Billing pending · PHP 751.00').waitFor();
@@ -651,8 +652,7 @@ test('patient billing finds an older pending charge outside the loaded consultat
     await history.getByText('Closed without charging · Already included in verified records').waitFor();
     assert.equal((await app.rows('billingEntries')).length, 0);
 
-    await commit([write('patients/duplicate-milo', { name: text(' fictional MILO '), status: text('Discharged') })]);
-    await history.getByText(/Legacy notes can’t be verified/).waitFor();
+    await history.getByText(/Unlinked legacy notes are available/).waitFor();
     assert.equal(await history.getByText('Fictional Milo’s unlinked legacy note', { exact: true }).count(), 0);
     await page.getByRole('button', { name: 'Close dossier', exact: true }).click();
     await page.getByRole('navigation', { name: 'Everyday work' }).getByRole('button', { name: 'Overview', exact: true }).click();

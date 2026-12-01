@@ -8,13 +8,13 @@ import { imageStorageConfigured, uploadPatientImage } from '@/lib/imageStore';
 import { StoredImage } from '@/components/StoredImage';
 import { exportPatientsPdf } from '@/lib/pdf';
 import { patientBalanceDisplay } from '@/lib/end-of-day-values';
-import { CLINIC_PAGE_SIZE, isClinicInventoryAccessDenied, subscribeClinicPatient, subscribePatientAttributionDirectory } from '@/lib/clinic-pages';
-import { canAttributeLegacyConsultations, compareConsultationHistory, indexPatientNames } from '@/lib/consultation-values';
+import { isClinicInventoryAccessDenied, subscribeClinicPatient } from '@/lib/clinic-pages';
+import { compareConsultationHistory } from '@/lib/consultation-values';
 import { useDossierConsultations } from '@/lib/useDossierConsultations';
 import { PageControls } from '@/components/PageControls';
 import { VisitHistoryCard, VisitRecorder, visitDateLabel, visitLabel } from '@/components/ClinicalActivity';
 import { ConsultationActions } from '@/components/ConsultationActions';
-import { billingVisitTarget, DossierLabCard, dossierViews, patientDossierHistory, PatientDossierOverview, pendingVisitCharges, type DossierView } from '@/components/PatientDossierActivity';
+import { billingVisitTarget, DossierLabCard, dossierViews, patientDossierHistory, PatientDossierOverview, pendingVisitCharges, unlinkedHistoryNote, type DossierView } from '@/components/PatientDossierActivity';
 import { localDate } from '@/lib/appointment-values';
 import { WorkspacePatientBilling } from '@/components/PatientBilling';
 import { ClinicPatientSearch, type ClinicPatientSearchProps } from '@/components/ClinicPatientSearch';
@@ -119,27 +119,6 @@ export const PatientRecordsView = ({
     if (savedAdmission) admissionResult.current?.focus();
   }, [savedAdmission]);
   const demoLabExtraction = aiEnabled && clinicId === 'demo-clinic';
-  const directorySize = Math.max(CLINIC_PAGE_SIZE, patients.length);
-  const directoryScope = JSON.stringify([clinicId, staffUid, directorySize]);
-  const [verifiedDirectory, setVerifiedDirectory] = useState<{
-    scope: string; names: ReturnType<typeof indexPatientNames> | undefined;
-  }>();
-  useEffect(() => {
-    if (!clinicId || clinicId === 'demo-clinic' || !staffUid) return;
-    let active = true;
-    let release: (() => void) | undefined;
-    const accept = (rows: Pick<PatientRecord, 'id' | 'name'>[] | null) => {
-      if (active) setVerifiedDirectory({ scope: directoryScope, names: rows ? indexPatientNames(rows) : undefined });
-    };
-    void subscribePatientAttributionDirectory(clinicId, staffUid, directorySize, accept).then(unsubscribe => {
-      if (active) release = unsubscribe;
-      else unsubscribe();
-    }).catch(() => accept(null));
-    return () => { active = false; release?.(); };
-  }, [clinicId, staffUid, directorySize, directoryScope]);
-  const demoPatientNames = useMemo(() => clinicId === 'demo-clinic' ? indexPatientNames(patients) : undefined, [clinicId, patients]);
-  const patientNames = clinicId === 'demo-clinic' ? demoPatientNames
-    : online && verifiedDirectory?.scope === directoryScope ? verifiedDirectory.names : undefined;
   const isDemo = clinicId === 'demo-clinic';
 
   const handleExportPdf = async () => {
@@ -149,7 +128,6 @@ export const PatientRecordsView = ({
         clinicName, patients, consultations,
         patientsLimited: !!paging && (!online || incomplete(paging.active) || incomplete(paging.discharged)),
         consultationsLimited: !isDemo && (!online || !consultationPageStatus || incomplete(consultationPageStatus)),
-        patientNames: patientNames ?? null,
       });
       triggerToast('Patient records PDF exported.');
     } catch (error) {
@@ -260,24 +238,15 @@ export const PatientRecordsView = ({
   const dossierPatientId = currentDossierPatient?.id;
   const [focusedConsultation, setFocusedConsultation] = useState<{ selection: string; id: string; view: 'History' | 'Billing' }>();
   const focusVisitId = focusedConsultation?.selection === selection ? focusedConsultation.id : '';
-  const legacyName = currentDossierPatient && canAttributeLegacyConsultations(currentDossierPatient, patientNames)
-    ? currentDossierPatient.name : '';
   const linkedVisits = useDossierConsultations(clinicId, staffUid, dossierPatientId, 'linked');
-  const legacyVisits = useDossierConsultations(clinicId, staffUid, dossierPatientId, 'legacy', legacyName);
   const pendingVisits = useDossierConsultations(clinicId, staffUid, dossierPatientId, 'pending');
   const focusedVisit = useDossierConsultations(clinicId, staffUid, dossierPatientId, 'visit', focusVisitId);
-  const partialHistory = !isDemo && (!online || incomplete(linkedVisits.status) || (!!legacyName && incomplete(legacyVisits.status)));
+  const partialHistory = !isDemo && (!online || incomplete(linkedVisits.status));
   const partialPending = !isDemo && (!online || incomplete(pendingVisits.status));
-  const legacyHistoryNote = isDemo ? undefined : legacyName
-    ? 'Legacy notes saved under a different name or spelling may only appear in the clinic’s Consultation history.'
-    : 'Legacy notes can’t be verified for this chart. Review them in the clinic’s Consultation history.';
-
   const history = useMemo(() => currentDossierPatient
-    ? patientDossierHistory(currentDossierPatient, isDemo ? consultations : [
-      ...linkedVisits.records, ...legacyVisits.records.filter(visit => !visit.patientId?.trim()).sort(compareConsultationHistory),
-    ], !isDemo && linkedVisits.status.chronological, patientNames)
-    : { items: [], pending: [], uncertain: false },
-  [currentDossierPatient, isDemo, consultations, linkedVisits.records, linkedVisits.status.chronological, legacyVisits.records, patientNames]);
+    ? patientDossierHistory(currentDossierPatient, isDemo ? consultations : linkedVisits.records, !isDemo && linkedVisits.status.chronological)
+    : { items: [], pending: [] },
+  [currentDossierPatient, isDemo, consultations, linkedVisits.records, linkedVisits.status.chronological]);
   const focusedRecord = focusedVisit.records.find(visit => visit.patientId === dossierPatientId);
   const extraHistory = currentDossierPatient && focusedRecord && !history.items.some(item =>
     item.kind === 'visits' && item.visit.id === focusedRecord.id)
@@ -328,10 +297,10 @@ export const PatientRecordsView = ({
 
   function closeDossier() {
     if (isSavingPatient || pendingImages > 0) return;
-    dossierGeneration.current++;
     deleteDialog.current?.close();
     dossierDialog.current?.close();
     setShowFullReport(false);
+    dossierGeneration.current++;
     setFocusedConsultation(undefined);
     pendingDossierFocus.current = '';
     setIsEditing(false);
@@ -1095,7 +1064,7 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
               <section aria-labelledby="dossier-overview-title" hidden={dossierView !== 'Overview'} className="space-y-3 print:hidden">
                 <h3 id="dossier-overview-title" className="text-lg font-bold">Overview</h3>
                 <PatientDossierOverview patient={currentDossierPatient} history={history} partialHistory={partialHistory}
-                  legacyHistoryNote={legacyHistoryNote} pending={pending} partialPending={partialPending}
+                  pending={pending} partialPending={partialPending}
                   onOpen={changeDossierView} demoBookings={demoBookings} clinicId={clinicId} uid={staffUid} online={online} />
               </section>
 
@@ -1145,15 +1114,13 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                 </div>
                 {historyFilter !== 'labs' && partialHistory &&
                   <p role="status" className="vc-note">Visit history is incomplete. More records may be available.</p>}
-                {historyFilter !== 'labs' && legacyHistoryNote && <p className="vc-note">{legacyHistoryNote}</p>}
-                {historyFilter !== 'labs' && history.uncertain &&
-                  <p role="status" className="vc-note">Unverified legacy notes are excluded from this chart. Review them in the clinic’s Consultation history.</p>}
+                {historyFilter !== 'labs' && <p className="vc-note">{unlinkedHistoryNote}</p>}
                 {historyFilter !== 'labs' && focusedConsultation?.view === 'History' &&
                   !historyItems.some(item => item.kind === 'visits' && item.visit.id === focusVisitId) && focusedVisitStatus}
-                {(historyFilter === 'labs' || (!partialHistory && !history.uncertain)) &&
+                {(historyFilter === 'labs' || !partialHistory) &&
                   !historyItems.some(item => historyFilter === 'all' || item.kind === historyFilter) &&
                   <p className={`vc-note ${historyItems.length ? 'print:hidden' : ''}`}>
-                    {legacyHistoryNote && historyFilter !== 'labs' ? 'No records found in the confirmed history.' : 'No records in this view.'}
+                    {historyFilter !== 'labs' ? 'No records found in the linked history.' : 'No records in this view.'}
                   </p>}
                 {historyItems.map(item => (
                   <div key={item.target} className={historyFilter !== 'all' && item.kind !== historyFilter ? 'hidden print:block' : undefined}>
@@ -1168,8 +1135,6 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                 {online && historyFilter !== 'labs' && !isDemo && <>
                   {(linkedVisits.status.hasMore || linkedVisits.status.error) && <PageControls label="visits"
                     status={linkedVisits.status} onLoad={linkedVisits.load} />}
-                  {legacyName && (legacyVisits.status.hasMore || legacyVisits.status.error) && <PageControls label="legacy notes"
-                    status={legacyVisits.status} onLoad={legacyVisits.load} />}
                 </>}
               </section>
 

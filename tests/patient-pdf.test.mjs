@@ -54,7 +54,7 @@ test('a partial patient PDF omits unlinked visits and keeps exact ID matches aft
   assert.match(charts, /Pat · A-1[\s\S]*Renamed patient linked note/);
 });
 
-test('a complete patient PDF keeps unique legacy matches but never assigns ambiguous same-name visits', async () => {
+test('a complete patient PDF omits unlinked visits even when the current name is unique', async () => {
   const { summary, charts } = await exportText({
     patients: [pat, { ...pat, id: 'B-2' }, { ...pat, id: 'C-3', name: 'Unique patient' }],
     consultationsLimited: true,
@@ -66,11 +66,11 @@ test('a complete patient PDF keeps unique legacy matches but never assigns ambig
   });
   assert.match(summary, /Balances for included patient records/);
   assert.match(charts, /Consultation history includes loaded records only/);
-  assert.doesNotMatch(charts, /Ambiguous legacy note/);
+  assert.doesNotMatch(charts, /Ambiguous legacy note|Unique legacy note/);
   const [first, rest] = charts.split('Pat · B-2');
   const [second, third] = rest.split('Unique patient · C-3');
   assert.doesNotMatch(first, /Exact ID note|Unique legacy note/);
   assert.match(second, /Exact ID note/);
   assert.doesNotMatch(second, /Unique legacy note/);
-  assert.match(third, /Unique legacy note/);
+  assert.doesNotMatch(third, /Exact ID note/);
 });

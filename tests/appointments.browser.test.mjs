@@ -103,7 +103,7 @@ test('static-export demo appointment workflow works without Firebase/R2, includi
     assert.equal(await page.getByRole('button', { name: 'Laboratory & AI', exact: true }).count(), 0);
     assert.equal(await header.getByRole('searchbox').count(), 0, 'Overview does not filter loaded records');
     await page.getByText('Recent legacy consultations', { exact: true }).click();
-    const legacyVisit = page.getByRole('listitem').filter({ hasText: 'SOAP-00010' });
+    const legacyVisit = page.getByRole('listitem').filter({ hasText: 'SOAP-00012' });
     await legacyVisit.getByText('Draft', { exact: true }).waitFor();
     await legacyVisit.getByRole('button', { name: 'Change state', exact: true }).click();
     await legacyVisit.getByText('Completed', { exact: true }).waitFor();

@@ -185,11 +185,9 @@ export default function App() {
   }, [currentClinicId, sessionUser?.uid, canReadClinic, online, clinicScanKey]);
   const workspaceKey = JSON.stringify([currentClinicId, sessionUser?.uid, workspaceGeneration]);
   const activeShortcut = shortcut?.scope === workspaceKey ? shortcut.action : undefined;
-  useEffect(() => {
-    if (shortcut && (!activeShortcut || activeShortcut.kind !== 'record-visit' || !canChangeRecords)) {
-      setShortcut(null);
-    }
-  }, [shortcut, activeShortcut, canChangeRecords]);
+  if (shortcut && (!activeShortcut || (activeShortcut.kind === 'record-visit' && !canChangeRecords))) {
+    setShortcut(null);
+  }
   const aiEnabled = currentClinicId === 'demo-clinic'
     ? demoAIEnabled
     : clinicAI?.clinicId === currentClinicId && clinicAI.enabled;
@@ -341,8 +339,8 @@ export default function App() {
   ]);
 
   const [consultations, setConsultations] = useState<Consultation[]>([
-    { id: 'SOAP-00010', date: '06/22/2026', client: 'Kiel Dizon', patient: 'Dobby', type: 'Consultation', status: 'Draft', notes: 'Patient showing leg discomfort. Scheduled diagnostic test scans.' },
-    { id: 'SOAP-00011', date: '06/21/2026', client: 'Sarah Cruz', patient: 'Max', type: 'Vaccination', status: 'Completed', notes: 'Annual 5-in-1 booster vaccine administered.' },
+    { id: 'SOAP-00010', patientId: 'PAT-00101', date: '06/22/2026', client: 'Kiel Dizon', patient: 'Dobby', type: 'Consultation', status: 'Draft', notes: 'Patient showing leg discomfort. Scheduled diagnostic test scans.' },
+    { id: 'SOAP-00011', patientId: 'PAT-00102', date: '06/21/2026', client: 'Sarah Cruz', patient: 'Max', type: 'Vaccination', status: 'Completed', notes: 'Annual 5-in-1 booster vaccine administered.' },
     { id: 'SOAP-00012', date: '06/20/2026', client: 'Miguel Santos', patient: 'Luna', type: 'Lab Test', status: 'Draft', notes: 'CBC requested to assess high body temperature.' },
   ]);
 

@@ -12,7 +12,7 @@ export function useDossierConsultations(
   kind: Parameters<typeof subscribeDossierConsultations>[3], match = '',
 ) {
   const enabled = !!clinicId && clinicId !== 'demo-clinic' && !!uid && !!patientId
-    && ((kind !== 'legacy' && kind !== 'visit') || !!match);
+    && (kind !== 'visit' || !!match);
   const scope = enabled ? JSON.stringify([clinicId, uid, patientId, kind, match]) : '';
   const [request, setRequest] = useState({ scope, size: CLINIC_PAGE_SIZE });
   const [result, setResult] = useState<{

@@ -88,29 +88,8 @@ export function compareConsultationHistory(a: Consultation, b: Consultation): nu
   return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
 }
 
-const patientNameKey = (name: string) => name.trim().toLowerCase();
-
-export function indexPatientNames(patients: readonly Pick<PatientRecord, 'id' | 'name'>[]) {
-  const names = new Map<string, string | null>();
-  for (const patient of patients) {
-    const name = patientNameKey(patient.name);
-    if (!name) continue;
-    names.set(name, names.has(name) && names.get(name) !== patient.id ? null : patient.id);
-  }
-  return names;
-}
-
-export function canAttributeLegacyConsultations(patient: PatientRecord, names?: ReadonlyMap<string, string | null>) {
-  return names?.get(patientNameKey(patient.name)) === patient.id;
-}
-
-export function consultationAttribution(
-  consultation: Consultation, patient: PatientRecord, patientNames?: ReadonlyMap<string, string | null>,
-) {
-  if (consultation.patientId?.trim()) return consultation.patientId === patient.id ? 'linked' : 'other';
-  const name = patientNameKey(patient.name);
-  if (!name || patientNameKey(consultation.patient) !== name) return 'other';
-  return consultation.patientId == null && canAttributeLegacyConsultations(patient, patientNames) ? 'legacy' : 'uncertain';
+export function consultationMatchesPatientId(consultation: Consultation, patientId: string) {
+  return !!patientId.trim() && consultation.patientId === patientId;
 }
 
 /**

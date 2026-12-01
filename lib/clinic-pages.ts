@@ -210,22 +210,6 @@ export function subscribeClinicPatient(
   }, () => { /* Keep the last available record during a transient connection error. */ }, onDenied);
 }
 
-/** Status-filtered directory pages can omit older patient records. */
-export function subscribePatientAttributionDirectory(
-  clinicId: string, uid: string, size: number,
-  onServer: (names: Pick<PatientRecord, 'id' | 'name'>[] | null) => void,
-) {
-  const unavailable = () => onServer(null);
-  return subscribeConfirmedClinicQuery(uid, (db, fs) => fs.query(
-    fs.collection(db, 'clinics', clinicId, 'patients'), fs.limit(size + 1),
-  ), snapshot => {
-    onServer(snapshot.size > size ? null : snapshot.docs.map(row => {
-      const name = row.data().name;
-      return { id: row.id, name: typeof name === 'string' ? name : '' };
-    }));
-  }, unavailable, unavailable, unavailable);
-}
-
 export type ConsultationPrefix = { records: Consultation[]; hasMore: boolean; chronological: boolean };
 
 export async function subscribeClinicConsultations(
@@ -305,7 +289,7 @@ export async function subscribeClinicConsultations(
 }
 
 export function subscribeDossierConsultations(
-  clinicId: string, uid: string, patientId: string, kind: 'linked' | 'pending' | 'legacy' | 'visit',
+  clinicId: string, uid: string, patientId: string, kind: 'linked' | 'pending' | 'visit',
   match: string, size: number,
   onServer: (page: ConsultationPrefix) => void, onError: (error: Error) => void, onDenied: (error: Error) => void,
   onUnconfirmed: () => void,
@@ -315,8 +299,6 @@ export function subscribeDossierConsultations(
   }
   return subscribeConfirmedClinicQuery(uid, (db, fs) => {
     const collection = fs.collection(db, 'clinics', clinicId, 'consultations');
-    if (kind === 'legacy') return fs.query(collection, fs.where('patient', '==', match), fs.limit(size + 1));
-
     const patient = fs.where('patientId', '==', patientId);
     return kind === 'pending'
       ? fs.query(collection, patient, fs.where('visitBilling.status', '==', 'pending'), fs.limit(size + 1))
