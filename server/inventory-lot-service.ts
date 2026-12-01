@@ -8,6 +8,8 @@ import type { InventoryLotChange } from '@/lib/inventory-lot-contract';
 import type { ConsultationDraft, InventoryItem } from '@/types';
 import { adminFirestore } from './inventory-lot-firestore';
 import { lotTransactions, validSegment } from './inventory-lot-transactions';
+import { commitPayroll } from './payroll-transactions';
+import type { PayrollCommand } from '@/lib/payroll';
 
 type RequestBody = { clinicId: string } & (
   | { action: 'stock'; change: InventoryLotChange }
@@ -31,7 +33,7 @@ function validVisitDraft(draft: ConsultationDraft) {
       && (line.noCharge === undefined || typeof line.noCharge === 'boolean'));
 }
 
-async function readBody(request: IncomingMessage): Promise<RequestBody> {
+async function readBody<T>(request: IncomingMessage): Promise<T> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of request) {
@@ -57,7 +59,8 @@ export function startInventoryLotService(projectId: string, allowedOrigin: strin
       response.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
       response.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
     }
-    if (request.url !== '/inventory-lots' || (origin && origin !== allowedOrigin)) {
+    const payroll = request.url === '/payroll';
+    if ((!payroll && request.url !== '/inventory-lots') || (origin && origin !== allowedOrigin)) {
       response.writeHead(404).end();
       return;
     }
@@ -75,11 +78,17 @@ export function startInventoryLotService(projectId: string, allowedOrigin: strin
       if (!token) throw new Error('Missing token.');
       uid = (await auth.verifyIdToken(token, true)).uid;
     } catch {
-      response.writeHead(401).end(JSON.stringify({ message: 'Sign in again before changing inventory.' }));
+      response.writeHead(401).end(JSON.stringify({ message: 'Sign in again before making changes.' }));
       return;
     }
     try {
-      const body = await readBody(request);
+      if (payroll) {
+        const { clinicId, command } = await readBody<{ clinicId: string; command: PayrollCommand }>(request);
+        const result = await commitPayroll(store, clinicId, uid, command);
+        response.end(JSON.stringify(result));
+        return;
+      }
+      const body = await readBody<RequestBody>(request);
       const { clinicId } = body;
       const operations = lotTransactions(store, clinicId, uid);
       const assertCurrent = () => {}; // Identity and membership are checked in the transaction.
@@ -114,8 +123,8 @@ export function startInventoryLotService(projectId: string, allowedOrigin: strin
         ? { inventoryTimestamp: [value.seconds, value.nanoseconds] } : value));
     } catch (error) {
       if (error instanceof Error && ('code' in error || error instanceof TypeError)) {
-        console.error('Inventory lot operation failed', error);
-        response.writeHead(500).end(JSON.stringify({ message: 'Could not confirm the inventory operation. Retry the same review.' }));
+        console.error(payroll ? 'Payroll operation failed' : 'Inventory lot operation failed', error);
+        response.writeHead(500).end(JSON.stringify({ message: 'Could not confirm the operation. Retry the same review.' }));
       } else {
         const known = error instanceof Error && ['UnconfirmedPaymentError', 'StockAvailabilityError', 'InventoryAccessError'].includes(error.name)
           ? error.name : 'ClinicalConflictError';

@@ -34,14 +34,18 @@ import {
   listPayrollEntries,
   listPayrollPeriods,
   listStaff,
-  loadReconciledPayrollAmount,
+  loadPayrollCoverageConflicts,
+  loadPayrollReservations,
   payrollBalanceForPeriod,
+  pendingPayrollDeduction,
   PayrollPayoutLimitError,
   saveStaffMember,
+  sendPayroll,
   verifyPayrollChain,
   watchPayrollPayoutLimits,
   type ChainVerification,
   type PayrollHead,
+  type PayrollCommand,
   type PayrollPayoutLimit
 } from '@/lib/payroll';
 
@@ -112,13 +116,14 @@ type StaffDraft = {
 };
 
 type PayrollReview = {
+  operationId: string;
   member: StaffMember;
   period: PayrollPeriod;
   approvedMinor: number;
   paidMinor: number;
 } & (
-  | { kind: 'limit'; availableMinor: number }
-  | { kind: 'payout'; requestedMinor: number; source: 'calculated' | 'manual'; note: string }
+  | { kind: 'limit'; availableMinor: number; outstandingMinor: number }
+  | ({ kind: 'payout'; requestedMinor: number; source: 'calculated' | 'manual'; note: string } & PayrollPayoutLimit)
 );
 
 const emptyStaffDraft = (): StaffDraft => ({
@@ -173,6 +178,7 @@ export const StaffPayrollView = ({
   const [periodStart, setPeriodStart] = useState(isoDate(startOfWeek()));
   const [periodEnd, setPeriodEnd] = useState(isoDate(new Date(startOfWeek().getTime() + 6 * 86400000)));
   const [selectedPeriodId, setSelectedPeriodId] = useState('');
+  const [coverageConflicts, setCoverageConflicts] = useState<Awaited<ReturnType<typeof loadPayrollCoverageConflicts>> | null>(null);
   const [limitSnapshot, setLimitSnapshot] = useState<{
     clinicId: string;
     periodId: string;
@@ -180,17 +186,20 @@ export const StaffPayrollView = ({
   } | null>(null);
 
   const [ledgerStaffId, setLedgerStaffId] = useState('');
-  const [ledgerType, setLedgerType] = useState<PayrollEntryType>('advance');
+  const [ledgerType, setLedgerType] = useState<Exclude<PayrollEntryType, 'payout-reversal' | 'advance-reconciliation'>>('advance');
   const [ledgerDirection, setLedgerDirection] = useState<'in' | 'out'>('out');
   const [ledgerAmount, setLedgerAmount] = useState('');
   const [ledgerNote, setLedgerNote] = useState('');
   const [review, setReview] = useState<PayrollReview | null>(null);
   const [reconciledAmount, setReconciledAmount] = useState('0');
+  const [deductionAmount, setDeductionAmount] = useState('0');
   const [reviewError, setReviewError] = useState('');
+  const [retryReview, setRetryReview] = useState(false);
   const reviewDialog = useRef<HTMLDialogElement>(null);
   const reviewCancel = useRef<HTMLButtonElement>(null);
   const reviewOrigin = useRef<HTMLElement | null>(null);
   const reviewBusy = useRef(false);
+  const pendingManualEntry = useRef<{ details: string; operationId: string } | null>(null);
   const payrollHeading = useRef<HTMLHeadingElement>(null);
 
   useLayoutEffect(() => {
@@ -204,6 +213,7 @@ export const StaffPayrollView = ({
   const closeReview = () => {
     reviewDialog.current?.close();
     setReview(null);
+    setRetryReview(false);
     const origin = reviewOrigin.current;
     if (origin?.isConnected && !origin.matches(':disabled')) origin.focus();
     else payrollHeading.current?.focus();
@@ -266,20 +276,28 @@ export const StaffPayrollView = ({
   const limits = limitSnapshot?.clinicId === clinicId && limitSnapshot.periodId === selectedPeriodId
     ? limitSnapshot.limits
     : null;
-  const hasUnpaidLimit = limits !== null && Object.values(limits).some(limit => limit.paidMinor < limit.approvedMinor);
+  const hasUnpaidLimit = limits !== null && Object.values(limits).some(limit =>
+    !limit.voided && (limit.paidMinor < limit.approvedMinor || pendingPayrollDeduction(limit) > 0));
   const currentReviewLimit = review ? limits?.[review.member.id] : undefined;
   const staleReview = review && (!canManagePayroll || !selectedPeriodIsOpen || selectedPeriod?.id !== review.period.id
     || !staff.some(member => member.id === review.member.id && member.active)
     || !limits || (review.kind === 'limit' ? !!currentReviewLimit
-      : currentReviewLimit?.approvedMinor !== review.approvedMinor || currentReviewLimit?.paidMinor !== review.paidMinor));
-  const reviewRemaining = review ? review.approvedMinor - review.paidMinor : 0;
+      : currentReviewLimit?.approvedMinor !== review.approvedMinor || currentReviewLimit?.paidMinor !== review.paidMinor
+        || pendingPayrollDeduction(currentReviewLimit) !== pendingPayrollDeduction(review) || currentReviewLimit.voided));
+  let deductionMinor: number | null = 0;
+  if (review?.kind === 'limit' && review.outstandingMinor > 0) {
+    try { deductionMinor = parsePhpMinor(deductionAmount); }
+    catch { deductionMinor = null; }
+  }
+  const reviewRemaining = review ? review.approvedMinor - review.paidMinor - (deductionMinor ?? 0) : 0;
   let reconciledMinor: number | null = 0;
   if (review?.kind === 'limit' && review.availableMinor > 0) {
     try { reconciledMinor = parsePhpMinor(reconciledAmount); }
     catch { reconciledMinor = null; }
   }
   const invalidReconciliation = review?.kind === 'limit'
-    && (reconciledMinor === null || reconciledMinor > Math.min(review.availableMinor, reviewRemaining));
+    && (deductionMinor === null || deductionMinor > review.outstandingMinor
+      || reconciledMinor === null || reconciledMinor > Math.min(review.availableMinor, reviewRemaining));
 
   useEffect(() => {
     if (!clinicId || !selectedPeriodId || !canManagePayroll) return;
@@ -465,7 +483,7 @@ export const StaffPayrollView = ({
 
   const showSavedEntry = async (entry: PayrollEntry) => {
     const nextHead = { seq: entry.seq, hash: entry.hash };
-    await showLedger([...entries, entry], nextHead);
+    await showLedger([...entries.filter(previous => previous.id !== entry.id), entry], nextHead);
     if (entry.seq !== (head?.seq ?? 0) + 1) await refreshLedger();
   };
 
@@ -493,6 +511,14 @@ export const StaffPayrollView = ({
       return;
     }
 
+    const details = JSON.stringify([clinicId, user.uid, member.id, ledgerType, ledgerDirection, ledgerAmount, selectedPeriod?.id, ledgerNote]);
+    if (pendingManualEntry.current && pendingManualEntry.current.details !== details) {
+      setError('A ledger save is unconfirmed. Retry the original entry or check the ledger before opening a new entry.');
+      return;
+    }
+    const pending = pendingManualEntry.current ?? { details, operationId: crypto.randomUUID() };
+    pendingManualEntry.current = pending;
+    reviewBusy.current = true;
     setIsWorking(true);
     setError('');
     try {
@@ -504,9 +530,11 @@ export const StaffPayrollView = ({
         staff: member,
         amount: Number(ledgerAmount),
         periodId: selectedPeriod?.id,
-        note: ledgerNote
+        note: ledgerNote,
+        operationId: pending.operationId
       });
 
+      pendingManualEntry.current = null;
       await showSavedEntry(entry);
       if (!isCurrent()) return;
       setLedgerAmount('');
@@ -515,9 +543,13 @@ export const StaffPayrollView = ({
     } catch (entryError) {
       if (!isCurrent()) return;
       console.error('[Staff & payroll] Failed to append ledger entry:', entryError);
-      if (entryError instanceof PayrollPayoutLimitError) await refreshLedger();
+      if (entryError instanceof PayrollPayoutLimitError) {
+        pendingManualEntry.current = null;
+        await refreshLedger();
+      }
       setError(entryError instanceof Error ? entryError.message : 'Could not record the ledger entry.');
     } finally {
+      reviewBusy.current = false;
       setIsWorking(false);
     }
   };
@@ -525,7 +557,7 @@ export const StaffPayrollView = ({
   const openLimitReview = async (member: StaffMember) => {
     if (!clinicId || !user || !canManagePayroll || !selectedPeriodIsOpen || !selectedPeriod || !limits
       || limits[member.id] || !isCurrent() || isWorking || reviewBusy.current) return;
-    const { approvedMinor, paidMinor, unassignedMinor, remaining } = payrollBalanceForPeriod(
+    const { advance, approvedMinor, paidMinor, unassignedMinor, remaining } = payrollBalanceForPeriod(
       profiles[member.id], selectedPeriod, entries, member.id
     );
     if (remaining <= 0) return;
@@ -535,11 +567,15 @@ export const StaffPayrollView = ({
     setError('');
     setIsWorking(true);
     try {
-      const appliedMinor = unassignedMinor > 0 ? await loadReconciledPayrollAmount(clinicId, member.id, payrollActor) : 0;
+      const { appliedMinor, reservedAdvanceMinor } = unassignedMinor > 0 || advance > 0
+        ? await loadPayrollReservations(clinicId, member.id, payrollActor)
+        : { appliedMinor: 0, reservedAdvanceMinor: 0 };
       if (!isCurrent()) return;
       setReconciledAmount('0');
+      setDeductionAmount('0');
       setReviewError('');
-      setReview({ kind: 'limit', member, period: selectedPeriod, approvedMinor, paidMinor, availableMinor: Math.max(unassignedMinor - appliedMinor, 0) });
+      setReview({ kind: 'limit', operationId: crypto.randomUUID(), member, period: selectedPeriod, approvedMinor, paidMinor,
+        outstandingMinor: Math.max(0, Math.round(advance * 100) - reservedAdvanceMinor), availableMinor: Math.max(unassignedMinor - appliedMinor, 0) });
     } catch (confirmationError) {
       if (!isCurrent()) return;
       console.error('[Staff & payroll] Failed to confirm payout limit:', confirmationError);
@@ -559,12 +595,12 @@ export const StaffPayrollView = ({
       return;
     }
     const limit = limits?.[member.id];
-    if (!limit) {
+    if (!limit || limit.voided) {
       setError('Confirm the payout limit for this staff member first.');
       return;
     }
     const remainingMinor = limit.approvedMinor - limit.paidMinor;
-    if (remainingMinor <= 0 || requestedMinor <= 0 || requestedMinor > remainingMinor) {
+    if (requestedMinor < 0 || (requestedMinor === 0 && !pendingPayrollDeduction(limit)) || requestedMinor > remainingMinor) {
       setError(remainingMinor <= 0 ? 'No pay remains for this staff member in this period.'
         : requestedMinor <= 0 ? 'Enter an amount greater than zero.'
           : `Only ${currency(remainingMinor / 100)} remains payable for this staff member in this period.`);
@@ -572,11 +608,11 @@ export const StaffPayrollView = ({
     }
     reviewOrigin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setReviewError('');
-    setReview({ kind: 'payout', member, period, ...limit, requestedMinor, source, note });
+    setReview({ kind: 'payout', operationId: crypto.randomUUID(), member, period, ...limit, requestedMinor, source, note });
   };
 
   const confirmReview = async () => {
-    if (!review || !clinicId || !user || !isCurrent() || staleReview || invalidReconciliation || reviewError
+    if (!review || !clinicId || !user || !isCurrent() || (!retryReview && (staleReview || reviewError)) || invalidReconciliation
       || reviewBusy.current || isWorking) return;
     reviewBusy.current = true;
     setIsWorking(true);
@@ -585,14 +621,16 @@ export const StaffPayrollView = ({
       if (review.kind === 'limit') {
         const unassignedPaidMinor = reconciledMinor ?? 0;
         await confirmPayrollPayoutLimit(clinicId, period.id, member.id, {
-          approvedMinor, paidMinor: paidMinor + unassignedPaidMinor, unassignedPaidMinor, availableMinor: review.availableMinor
-        }, payrollActor);
+          approvedMinor: approvedMinor - (deductionMinor ?? 0), paidMinor: paidMinor + unassignedPaidMinor,
+          unassignedPaidMinor, availableMinor: review.availableMinor, advanceDeductionMinor: deductionMinor ?? 0
+        }, payrollActor, review.operationId);
         if (isCurrent()) triggerToast(`Payout limit confirmed for ${member.name}.`);
       } else {
         const entry = await appendPayrollEntry({
           clinicId, actor: payrollActor, type: 'payout', direction: 'out', staff: member,
           amount: review.requestedMinor / 100, periodId: period.id, note: review.note,
-          reviewedLimit: { approvedMinor, paidMinor }
+          operationId: review.operationId,
+          reviewedLimit: { approvedMinor, paidMinor, advanceDeductionMinor: review.advanceDeductionMinor, deductionPosted: review.deductionPosted }
         });
         await showSavedEntry(entry);
         if (!isCurrent()) return;
@@ -610,10 +648,47 @@ export const StaffPayrollView = ({
       console.error('[Staff & payroll] Review was not confirmed:', saveError);
       await refreshLedger();
       if (!isCurrent()) return;
-      const message = saveError instanceof PayrollPayoutLimitError ? saveError.message : 'The result could not be confirmed.';
-      setReviewError(`${message} Close this review and check the latest payroll amounts and ledger before trying again. Reopen Staff & Payroll to refresh the period if needed.`);
+      const uncertain = !(saveError instanceof PayrollPayoutLimitError);
+      setRetryReview(uncertain);
+      setReviewError(uncertain ? 'The result is unconfirmed. Retry this same review or check the ledger before submitting any new payout.'
+        : saveError.message);
     } finally {
       reviewBusy.current = false;
+      setIsWorking(false);
+    }
+  };
+
+  const recordPayrollCorrection = async (command: PayrollCommand) => {
+    if (!clinicId || !canManagePayroll || !isCurrent() || isWorking || reviewBusy.current) return;
+    reviewBusy.current = true;
+    setIsWorking(true);
+    setError('');
+    try {
+      await sendPayroll(clinicId, payrollActor, command);
+      await refreshLedger();
+      if (isCurrent()) {
+        setCoverageConflicts(null);
+        triggerToast('Payroll correction recorded.');
+      }
+    } catch (correctionError) {
+      if (isCurrent()) setError(correctionError instanceof Error ? correctionError.message : 'Could not confirm the payroll correction.');
+    } finally {
+      reviewBusy.current = false;
+      setIsWorking(false);
+    }
+  };
+
+  const checkPayrollCoverage = async () => {
+    if (!clinicId || !isCurrent() || isWorking) return;
+    setIsWorking(true);
+    setError('');
+    setCoverageConflicts(null);
+    try {
+      const conflicts = await loadPayrollCoverageConflicts(clinicId, payrollActor);
+      if (isCurrent()) setCoverageConflicts(conflicts);
+    } catch {
+      if (isCurrent()) setError('Could not check payroll coverage. Reconnect and try again.');
+    } finally {
       setIsWorking(false);
     }
   };
@@ -673,12 +748,18 @@ export const StaffPayrollView = ({
           <p className="break-words"><strong>{review.member.name}</strong>{review.member.position && ` · ${review.member.position}`}</p>
           <p className="text-sm">Payroll period: <strong>{review.period.startDate} to {review.period.endDate}</strong></p>
           <p className="vc-note">{review.kind === 'limit'
-            ? 'Confirming locks the payout limit for this period. It does not record a payment.'
+            ? 'Approval reserves any advance deduction. The first confirmed payout applies it to the ledger.'
             : 'Confirming records this payout in the payroll ledger. It does not send money.'}</p>
+          {review.kind === 'limit' && review.outstandingMinor > 0 && <label className="block">
+            <span className="vc-label">Advance deduction (PHP)</span>
+            <input type="text" inputMode="decimal" className="vc-input" value={deductionAmount}
+              disabled={isWorking || retryReview} onChange={event => setDeductionAmount(event.target.value)} />
+            <span className="vc-note">{currency(review.outstandingMinor / 100)} available after other approved reservations.</span>
+          </label>}
           {review.kind === 'limit' && review.availableMinor > 0 && <div className="space-y-1">
             <label htmlFor="payroll-reconcile-amount" className="vc-label">Older payouts assigned to this period (PHP)</label>
             <input id="payroll-reconcile-amount" type="text" inputMode="decimal" className="vc-input" value={reconciledAmount}
-              disabled={isWorking} aria-invalid={!!invalidReconciliation} aria-describedby="payroll-reconcile-hint"
+              disabled={isWorking || retryReview} aria-invalid={!!invalidReconciliation} aria-describedby="payroll-reconcile-hint"
               onChange={event => setReconciledAmount(event.target.value)} />
             <span id="payroll-reconcile-hint" className="vc-note">
               {invalidReconciliation
@@ -688,8 +769,12 @@ export const StaffPayrollView = ({
           </div>}
           <dl className="space-y-1 rounded-xl bg-panel-subtle p-3 text-sm">
             <div className="flex flex-wrap justify-between gap-x-3">
-              <dt>{review.kind === 'limit' ? 'Proposed limit' : 'Approved limit'}</dt><dd>{currency(review.approvedMinor / 100)}</dd>
+              <dt>{review.kind === 'limit' ? 'Proposed cash limit' : 'Approved cash limit'}</dt>
+              <dd>{invalidReconciliation ? '—' : currency((review.approvedMinor - (deductionMinor ?? 0)) / 100)}</dd>
             </div>
+            {review.kind === 'payout' && pendingPayrollDeduction(review) > 0 && <div className="flex justify-between">
+              <dt>Advance deduction posted with this payout</dt><dd>{currency(pendingPayrollDeduction(review) / 100)}</dd>
+            </div>}
             <div className="flex flex-wrap justify-between gap-x-3">
               <dt>Already paid</dt><dd>{invalidReconciliation ? '—' : currency((review.paidMinor + (reconciledMinor ?? 0)) / 100)}</dd>
             </div>
@@ -713,8 +798,8 @@ export const StaffPayrollView = ({
           <div className="flex flex-wrap gap-2">
             <button ref={reviewCancel} type="button" className="vc-btn" disabled={isWorking} onClick={closeReview}>Cancel</button>
             <button type="button" className="vc-btn vc-btn-primary"
-              disabled={isWorking || !!staleReview || !!invalidReconciliation || !!reviewError} onClick={confirmReview}>
-              {review.kind === 'limit' ? 'Approve payout limit' : 'Confirm payout'}
+              disabled={isWorking || !!invalidReconciliation || (!retryReview && (!!staleReview || !!reviewError))} onClick={confirmReview}>
+              {retryReview ? 'Retry same review' : review.kind === 'limit' ? 'Approve payout limit' : 'Confirm payout'}
             </button>
           </div>
         </div>
@@ -956,6 +1041,8 @@ export const StaffPayrollView = ({
                 >
                   <PlusCircle className="w-3.5 h-3.5" /> New period
                 </button>
+                <button type="button" className="vc-btn vc-btn-sm" disabled={isWorking}
+                  onClick={checkPayrollCoverage}>Check overlapping approvals</button>
                 {selectedPeriod && selectedPeriod.status === 'open' && (
                   <button
                     type="button"
@@ -971,6 +1058,21 @@ export const StaffPayrollView = ({
                 )}
               </div>
             </div>
+            {coverageConflicts && <div role="status" className="space-y-2 px-6 py-3 text-sm">
+              {coverageConflicts.length === 0 ? 'No overlapping approvals found in the records checked.' : <>
+                <p className="font-bold">Overlapping approvals require review before further payment.</p>
+                <ul>
+                  {coverageConflicts.map(({ staffId, first, second }) => <li key={`${staffId}/${first.id}/${second.id}`}>
+                    {staff.find(member => member.id === staffId)?.name ?? staffId}{' · '}
+                    {[first, second].map(period => <button type="button" key={period.id} className="vc-btn vc-btn-sm"
+                      disabled={isWorking || !periods.some(row => row.id === period.id)}
+                      onClick={() => setSelectedPeriodId(period.id)}>
+                      {period.startDate} to {period.endDate} ({period.id.slice(0, 6)})
+                    </button>)}
+                  </li>)}
+                </ul>
+              </>}
+            </div>}
 
             {showPeriodForm && (
               <form onSubmit={handleCreatePeriod} className="px-6 py-4 border-b border-hairline flex flex-wrap items-end gap-3 bg-panel-subtle">
@@ -1019,12 +1121,17 @@ export const StaffPayrollView = ({
                     </tr>
                   </thead>
                   <tbody role="rowgroup" className="block divide-y divide-hairline lg:table-row-group">
-                    {activeStaff.map(member => {
+                    {staff.filter(member => member.active || limits?.[member.id]).map(member => {
                       const profile = profiles[member.id];
                       const calculated = payrollBalanceForPeriod(profile, selectedPeriod, entries, member.id);
                       const limit = limits?.[member.id];
                       const paid = (limit ? limit.paidMinor : calculated.paidMinor) / 100;
                       const remaining = limit ? (limit.approvedMinor - limit.paidMinor) / 100 : calculated.remaining;
+                      const awaitingDeduction = limit && pendingPayrollDeduction(limit) > 0;
+                      const needsHistoricalReview = role === 'owner' && entries.some(entry => entry.staffId === member.id && entry.type === 'advance')
+                        && !entries.some(entry => entry.staffId === member.id && entry.type === 'advance-reconciliation')
+                        && ((limit && limit.advanceDeductionMinor === undefined)
+                          || entries.some(entry => entry.staffId === member.id && entry.type === 'payout' && entry.advanceDeductionMinor === undefined));
                       return (
                         <tr role="row" key={member.id} className="grid grid-cols-2 gap-2 px-4 py-3 lg:table-row lg:p-0">
                           <td role="cell" className="col-span-2 break-words font-bold text-content-heading lg:px-6 lg:py-3">{member.name}</td>
@@ -1045,11 +1152,28 @@ export const StaffPayrollView = ({
                                 ? openPayoutReview(member, selectedPeriod, limit.approvedMinor - limit.paidMinor, 'calculated',
                                   `Payroll ${selectedPeriod.startDate} to ${selectedPeriod.endDate}`)
                                 : void openLimitReview(member)}
-                              disabled={isWorking || !limits || remaining <= 0 || !selectedPeriodIsOpen}
+                              disabled={isWorking || !limits || (remaining <= 0 && !awaitingDeduction) || !selectedPeriodIsOpen || !!limit?.voided}
                               className="vc-btn vc-btn-sm"
                             >
-                              {limit ? 'Review payout' : 'Review payout limit'}
+                              {limit?.voided ? 'Approval voided' : limit ? 'Review payout' : 'Review payout limit'}
                             </button>
+                            {limit?.voided && limit.voidReason && <p className="vc-note">{limit.voidReason}</p>}
+                            {limit && !limit.voided && limit.paidMinor === (limit.unassignedPaidMinor ?? 0) && !limit.deductionPosted && <button
+                              type="button" className="vc-btn vc-btn-sm" disabled={isWorking}
+                              onClick={() => {
+                                const note = window.prompt('Reason for voiding this approval? The original approval stays in history. Any older payouts assigned here become unassigned again.');
+                                if (note?.trim()) void recordPayrollCorrection({ action: 'void', staffId: member.id, periodId: selectedPeriod.id, note: note.trim() });
+                              }}>Void approval</button>}
+                            {needsHistoricalReview && <button type="button" className="vc-btn vc-btn-sm" disabled={isWorking}
+                              onClick={() => {
+                                const amount = window.prompt('Verified advance deductions already withheld in historical payroll (PHP). Enter 0 only if none were withheld.');
+                                if (amount === null) return;
+                                try {
+                                  const amountMinor = parsePhpMinor(amount);
+                                  const note = window.prompt('Record the evidence and reason for the historical amount.');
+                                  if (note?.trim()) void recordPayrollCorrection({ action: 'reconcile-advances', staffId: member.id, amountMinor, note: note.trim() });
+                                } catch (amountError) { setError((amountError as Error).message); }
+                              }}>Reconcile historical advances</button>}
                           </td>
                         </tr>
                       );
@@ -1091,7 +1215,7 @@ export const StaffPayrollView = ({
                   Entry type
                   <select
                     value={ledgerType}
-                    onChange={event => setLedgerType(event.target.value as PayrollEntryType)}
+                    onChange={event => setLedgerType(event.target.value as typeof ledgerType)}
                     className="mt-1 w-full rounded-xl border border-field-outline bg-field-subtle px-3 py-2.5 text-sm text-content-title outline-none"
                   >
                     <option value="advance">Cash advance</option>
@@ -1192,7 +1316,18 @@ export const StaffPayrollView = ({
                           <td className={`px-6 py-3 text-right font-bold ${entry.direction === 'out' ? 'text-danger-icon' : 'text-success-icon'}`}>
                             {entry.direction === 'out' ? '-' : '+'}{currency(entry.amount)}
                           </td>
-                          <td className="px-6 py-3 text-xs text-content-hint">{entry.note || '-'}</td>
+                          <td className="px-6 py-3 text-xs text-content-hint">
+                            {entry.note || '-'}
+                            {!!entry.advanceDeductionMinor && <div>
+                              {entry.advanceDeductionMinor > 0 ? 'Advance settled: ' : 'Advance restored: '}
+                              {currency(Math.abs(entry.advanceDeductionMinor) / 100)}
+                            </div>}
+                            {entry.type === 'payout' && entry.periodId && !entries.some(row => row.reversesEntryId === entry.id) &&
+                              <button type="button" className="vc-btn vc-btn-sm" disabled={isWorking} onClick={() => {
+                                const note = window.prompt(`Reverse this payout only if the clinic recovered ${currency(entry.amount)} in cash (if any). Enter the reason.`);
+                                if (note?.trim()) void recordPayrollCorrection({ action: 'reverse', entryId: entry.id, note: note.trim() });
+                              }}>Reverse payout</button>}
+                          </td>
                         </tr>
                       ))}
                     </tbody>

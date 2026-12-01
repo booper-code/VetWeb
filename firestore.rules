@@ -1010,55 +1010,8 @@ service cloud.firestore {
         allow delete: if auditedMutation('payProfiles', staffId);
       }
 
-      function openPayrollPeriodAfter(periodId) {
-        return getAfter(/databases/$(database)/documents/clinics/$(clinicId)/payrollPeriods/$(periodId)).data.status == 'open';
-      }
-
-      function payrollLedgerPath(entryId) {
-        return /databases/$(database)/documents/clinics/$(clinicId)/payrollLedger/$(entryId);
-      }
-
-      function payrollPayoutLimitPath(periodId, staffId) {
-        return /databases/$(database)/documents/clinics/$(clinicId)/payrollPeriods/$(periodId)/payoutLimits/$(staffId);
-      }
-
       function payrollSummaryPath(periodId) {
         return /databases/$(database)/documents/clinics/$(clinicId)/payrollPeriods/$(periodId)/payoutState/summary;
-      }
-
-      function unpaidPayrollCount(path) {
-        return exists(path) ? get(path).data.unpaidCount : 0;
-      }
-
-      function changesUnpaidPayrollCount(periodId, staffId, delta) {
-        let path = payrollSummaryPath(periodId);
-        let summary = getAfter(path).data;
-        return summary.lastStaffId == staffId
-          && summary.unpaidCount == unpaidPayrollCount(path) + delta;
-      }
-
-      function payrollReconciliationPath(staffId) {
-        return /databases/$(database)/documents/clinics/$(clinicId)/payrollReconciliations/$(staffId);
-      }
-
-      function reconciledPayrollAmount(path) {
-        return exists(path) ? get(path).data.appliedMinor : 0;
-      }
-
-      function includesPayrollReconciliation(periodId, staffId, amount) {
-        let path = payrollReconciliationPath(staffId);
-        let next = getAfter(path).data;
-        return next.lastPeriodId == periodId && next.appliedMinor == reconciledPayrollAmount(path) + amount;
-      }
-
-      function validPayrollPayout(entryId, entry) {
-        let path = payrollPayoutLimitPath(entry.periodId, entry.staffId);
-        let before = get(path).data;
-        let after = getAfter(path).data;
-        return entry.direction == 'out'
-          && after.lastEntryId == entryId
-          && after.paidMinor > before.paidMinor
-          && entry.amount == (after.paidMinor - before.paidMinor) / 100.0;
       }
 
       match /payrollPeriods/{periodId} {
@@ -1082,137 +1035,30 @@ service cloud.firestore {
         allow delete: if false;
 
         match /payoutState/{summaryId} {
-          function validUnpaidCount(next) {
-            let summary = payrollSummaryPath(periodId);
-            let path = payrollPayoutLimitPath(periodId, next.lastStaffId);
-            let limit = getAfter(path).data;
-            let count = unpaidPayrollCount(summary);
-            return (!exists(path) && limit.paidMinor < limit.approvedMinor && next.unpaidCount == count + 1)
-              || (exists(path) && get(path).data.paidMinor < limit.approvedMinor
-                && limit.paidMinor == limit.approvedMinor && next.unpaidCount == count - 1);
-          }
-
           allow get: if summaryId == 'summary' && isClinicMember(clinicId);
-          allow create, update: if summaryId == 'summary' && isClinicMember(clinicId)
-            && openPayrollPeriodAfter(periodId)
-            && request.resource.data.keys().hasOnly(['unpaidCount', 'lastStaffId'])
-            && request.resource.data.lastStaffId is string
-            && request.resource.data.unpaidCount is int
-            && request.resource.data.unpaidCount >= 0
-            && validUnpaidCount(request.resource.data);
-          allow list, delete: if false;
+          allow write: if false;
         }
 
         match /payoutLimits/{staffId} {
-          function recordsNewPayout(next) {
-            let path = payrollLedgerPath(next.lastEntryId);
-            let entry = getAfter(path).data;
-            return !exists(path)
-              && entry.type == 'payout'
-              && entry.periodId == periodId
-              && entry.staffId == staffId
-              && entry.createdAt == request.time;
-          }
-
           allow read: if isClinicMember(clinicId);
-          // Members confirm the approved total and reconcile earlier payments
-          // once. Firestore enforces each subsequent increment against it.
-          allow create: if isClinicMember(clinicId)
-            && openPayrollPeriodAfter(periodId)
-            && exists(/databases/$(database)/documents/clinics/$(clinicId)/staff/$(staffId))
-            && request.resource.data.keys().hasOnly(['approvedMinor', 'paidMinor', 'unassignedPaidMinor', 'lastEntryId', 'confirmedBy', 'confirmedAt'])
-            && request.resource.data.approvedMinor is int
-            && request.resource.data.approvedMinor > 0
-            && request.resource.data.approvedMinor <= 9007199254740991
-            && request.resource.data.paidMinor is int
-            && request.resource.data.paidMinor >= 0
-            && request.resource.data.paidMinor <= request.resource.data.approvedMinor
-            && request.resource.data.unassignedPaidMinor is int
-            && request.resource.data.unassignedPaidMinor >= 0
-            && request.resource.data.unassignedPaidMinor <= request.resource.data.paidMinor
-            && (request.resource.data.unassignedPaidMinor == 0
-              || includesPayrollReconciliation(periodId, staffId, request.resource.data.unassignedPaidMinor))
-            && (request.resource.data.paidMinor == request.resource.data.approvedMinor
-              || changesUnpaidPayrollCount(periodId, staffId, 1))
-            && request.resource.data.lastEntryId == ''
-            && request.resource.data.confirmedBy == request.auth.uid
-            && request.resource.data.confirmedAt == request.time;
-          allow update: if isClinicMember(clinicId)
-            && openPayrollPeriodAfter(periodId)
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['paidMinor', 'lastEntryId'])
-            && request.resource.data.paidMinor is int
-            && request.resource.data.paidMinor > resource.data.paidMinor
-            && request.resource.data.paidMinor <= resource.data.approvedMinor
-            && (request.resource.data.paidMinor < resource.data.approvedMinor
-              || changesUnpaidPayrollCount(periodId, staffId, -1))
-            && request.resource.data.lastEntryId is string
-            && request.resource.data.lastEntryId.size() > 0
-            && recordsNewPayout(request.resource.data);
-          allow delete: if false;
+          allow write: if false;
         }
       }
 
       match /payrollReconciliations/{staffId} {
-        function recordsLegacyReconciliation(next) {
-          let path = payrollPayoutLimitPath(next.lastPeriodId, staffId);
-          let limit = getAfter(path).data;
-          return !exists(path) && limit.unassignedPaidMinor > 0
-            && next.appliedMinor == reconciledPayrollAmount(payrollReconciliationPath(staffId)) + limit.unassignedPaidMinor;
-        }
-
         allow get: if isClinicMember(clinicId);
-        allow create, update: if isClinicMember(clinicId)
-          && request.resource.data.keys().hasOnly(['appliedMinor', 'lastPeriodId'])
-          && request.resource.data.lastPeriodId is string
-          && request.resource.data.appliedMinor is int
-          && request.resource.data.appliedMinor <= 9007199254740991
-          && recordsLegacyReconciliation(request.resource.data);
-        allow list, delete: if false;
+        allow write: if false;
       }
 
-      // Head of the ledger hash chain. Mutable metadata, but the entries
-      // themselves stay immutable, so tampering with it breaks verification.
+      // The trusted payroll transaction maintains the append-only ledger and head.
       match /payrollMeta/{metaId} {
         allow read: if isClinicMember(clinicId);
-        allow create, update: if isClinicMember(clinicId)
-          && request.resource.data.keys().hasAll(['seq', 'hash'])
-          && request.resource.data.keys().hasOnly(['seq', 'hash', 'updatedAt'])
-          && request.resource.data.seq is int
-          && request.resource.data.seq > 0
-          && request.resource.data.hash is string;
-        allow delete: if false;
+        allow write: if false;
       }
 
-      // Append-only payroll ledger. Updates and deletes are always denied; the
-      // app additionally verifies a SHA-256 hash chain across all entries.
       match /payrollLedger/{entryId} {
         allow read: if isClinicMember(clinicId);
-        allow create: if isClinicMember(clinicId)
-          && request.resource.data.keys().hasAll([
-            'seq', 'type', 'direction', 'staffId', 'staffName', 'amount',
-            'periodId', 'note', 'createdBy', 'prevHash', 'hash', 'createdAt'
-          ])
-          && request.resource.data.keys().hasOnly([
-            'seq', 'type', 'direction', 'staffId', 'staffName', 'amount',
-            'periodId', 'note', 'createdBy', 'prevHash', 'hash', 'createdAt'
-          ])
-          && request.resource.data.seq is int
-          && request.resource.data.seq > 0
-          && request.resource.data.type in ['advance', 'repayment', 'payout', 'adjustment']
-          && request.resource.data.direction in ['in', 'out']
-          && request.resource.data.amount is number
-          && request.resource.data.amount > 0
-          && request.resource.data.staffId is string
-          && request.resource.data.staffName is string
-          && request.resource.data.note is string
-          && request.resource.data.createdBy == request.auth.uid
-          && request.resource.data.createdAt == request.time
-          && request.resource.data.prevHash is string
-          && request.resource.data.hash is string
-          && request.resource.data.hash.size() == 64
-          && (request.resource.data.type != 'payout'
-            || (request.resource.data.periodId is string && validPayrollPayout(entryId, request.resource.data)));
-        allow update, delete: if false;
+        allow write: if false;
       }
     }
 

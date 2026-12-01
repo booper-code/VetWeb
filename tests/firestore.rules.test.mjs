@@ -6,7 +6,11 @@
  * the real vetcloudpro data.
  */
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
+import { initializeApp as initializeAdmin, deleteApp as deleteAdmin } from 'firebase-admin/app';
+import { getFirestore as adminFirestore } from 'firebase-admin/firestore';
+import { openInventoryLotService } from './helpers/inventory-lot-service.mjs';
 import ts from 'typescript';
 import * as firestoreModule from 'firebase/firestore';
 import { initializeApp, deleteApp } from 'firebase/app';
@@ -71,7 +75,9 @@ const clinicalUrl = await loadClientModule('../lib/clinical-mutations.ts', {
   '@/lib/firebase': handlesUrl
 });
 const { mutateClinicalRecord, mutateClinicalRecords } = await import(clinicalUrl);
-const { saveStaffMember, createPayrollPeriod, closePayrollPeriod, confirmPayrollPayoutLimit, appendPayrollEntry } = await import(await loadClientModule('../lib/payroll.ts', {
+const { saveStaffMember, createPayrollPeriod, closePayrollPeriod, confirmPayrollPayoutLimit, appendPayrollEntry,
+  sendPayroll, advanceBalanceForStaff, listPayrollEntries, getPayrollHead, verifyPayrollChain,
+  loadPayrollCoverageConflicts } = await import(await loadClientModule('../lib/payroll.ts', {
   '@/lib/firebase': handlesUrl,
   '@/lib/clinical-mutations': clinicalUrl
 }));
@@ -327,6 +333,8 @@ const staffPayload = {
   notes: ''
 };
 
+let payrollService;
+let payrollAdmin;
 try {
   // --- Unauthenticated ---
   await denied('unauthenticated user denied clinic data', () =>
@@ -600,6 +608,13 @@ try {
   await updateDoc(clinicRef, { name: 'Member Renamed Clinic' });
 
   // --- Staff & payroll ---
+  for (const host of [process.env.FIRESTORE_EMULATOR_HOST, process.env.FIREBASE_AUTH_EMULATOR_HOST]) {
+    assert.match(host ?? '', /^(127\.0\.0\.1|localhost):\d+$/);
+  }
+  payrollService = await openInventoryLotService(projectId, 'http://localhost:3000');
+  if (!payrollService.server.listening) await once(payrollService.server, 'listening');
+  process.env.NEXT_PUBLIC_PAYROLL_ENDPOINT = `http://127.0.0.1:${payrollService.server.address().port}/payroll`;
+  payrollAdmin = initializeAdmin({ projectId }, 'payroll-history-fixtures');
   const payrollActor = { uid: editor.uid, isCurrent: () => true };
   await denied('direct staff save requires an audit event', () =>
     setDoc(doc(db, 'clinics', clinicId, 'staff', 'unaudited'), staffPayload));
@@ -639,8 +654,10 @@ try {
     'payrollPeriods:update:2', 'staff:create:1', 'staff:update:2']);
   await denied('Member cannot edit payroll audit events', () => updateDoc(payrollEvents[0].ref, { action: 'delete' }));
 
-  const ledgerRef = await appendLedgerEntry(clinicId, { id: staffRef.id, name: staffPayload.name });
-  pass('owner appends ledger entry');
+  const advance = await appendPayrollEntry({ clinicId, actor: payrollActor, staff, type: 'advance', direction: 'out', amount: 500 });
+  const ledgerRef = doc(db, 'clinics', clinicId, 'payrollLedger', advance.id);
+  await denied('a member must use the trusted service even for an advance', () =>
+    appendLedgerEntry(clinicId, { id: staffRef.id, name: staffPayload.name }));
   await denied('ledger entries cannot be edited', () => updateDoc(ledgerRef, { amount: 9999 }));
   await denied('ledger entries cannot be deleted', () => deleteDoc(ledgerRef));
   await denied('ledger rejects negative amounts', () =>
@@ -660,12 +677,11 @@ try {
     })
   );
 
-  await setDoc(
+  await denied('clients cannot rewrite the ledger head', () => setDoc(
     doc(db, 'clinics', clinicId, 'payrollMeta', 'ledger'),
     { seq: 1, hash: hash64, updatedAt: serverTimestamp() },
     { merge: true }
-  );
-  pass('owner updates ledger head');
+  ));
 
   const payoutPeriod = await createPayrollPeriod(clinicId, '2026-11-16', '2026-11-22', payrollActor);
   const payoutLimit = doc(db, 'clinics', clinicId, 'payrollPeriods', payoutPeriod.id, 'payoutLimits', staff.id);
@@ -686,31 +702,45 @@ try {
   await denied('an old app cannot post a payout without updating a confirmed limit', () =>
     pay(payoutEntry('old-client-payment'), 1000, 2));
   await assert.rejects(confirmPayrollPayoutLimit(clinicId, payoutPeriod.id, staff.id, {
-    approvedMinor: 333333, paidMinor: 0, unassignedPaidMinor: 0, availableMinor: 0
+    approvedMinor: 333333, paidMinor: 0, unassignedPaidMinor: 0, availableMinor: 0, advanceDeductionMinor: 20000
   }, payrollActor), /payroll changed/i);
   await assert.rejects(confirmPayrollPayoutLimit(clinicId, payoutPeriod.id, staff.id, {
-    approvedMinor: 283333, paidMinor: 100, unassignedPaidMinor: 100, availableMinor: 0
+    approvedMinor: 313333, paidMinor: 100, unassignedPaidMinor: 100, availableMinor: 0, advanceDeductionMinor: 20000
   }, payrollActor), /older unassigned payouts/i);
   await assert.rejects(confirmPayrollPayoutLimit(clinicId, payoutPeriod.id, staff.id, {
-    approvedMinor: 283333, paidMinor: 0, unassignedPaidMinor: 0, availableMinor: 100
+    approvedMinor: 313333, paidMinor: 0, unassignedPaidMinor: 0, availableMinor: 100, advanceDeductionMinor: 20000
   }, payrollActor), /payroll changed/i);
   assert.equal((await getDoc(payoutLimit)).exists(), false);
-  await confirmPayrollPayoutLimit(clinicId, payoutPeriod.id, staff.id, {
-    approvedMinor: 283333, paidMinor: 0, unassignedPaidMinor: 0, availableMinor: 0
-  }, payrollActor);
+  const review = { approvedMinor: 313333, paidMinor: 0, unassignedPaidMinor: 0, availableMinor: 0, advanceDeductionMinor: 20000 };
+  const approvalId = crypto.randomUUID();
+  await confirmPayrollPayoutLimit(clinicId, payoutPeriod.id, staff.id, review, payrollActor, approvalId);
+  await confirmPayrollPayoutLimit(clinicId, payoutPeriod.id, staff.id, review, payrollActor, approvalId);
+  assert.equal(advanceBalanceForStaff(await listPayrollEntries(clinicId), staff.id), 500, 'approval only reserves the deduction');
   assert.equal((await getDoc(payoutLimit)).data().confirmedBy, editor.uid);
+  const duplicatePeriod = await createPayrollPeriod(clinicId, '2026-11-16', '2026-11-22', payrollActor);
+  await assert.rejects(confirmPayrollPayoutLimit(clinicId, duplicatePeriod.id, staff.id, review, payrollActor), /overlap/i);
   await denied('an old app cannot bypass an existing payout limit', () =>
     pay(payoutEntry('old-client-confirmed-payment'), 1000, 2));
   await denied('a confirmed payout limit cannot be raised', () => updateDoc(payoutLimit, { approvedMinor: 200000 }));
   await denied('a limit cannot be changed outside its ledger write', () => updateDoc(payoutLimit, { paidMinor: 100 }));
-  await pay(payoutEntry('first-split-payment'), 600.29, 2, 60029);
+  await denied('old clients cannot post even with a matching limit increment', () => pay(payoutEntry('old-split-payment'), 600.29, 2, 60029));
+  const firstPayout = { clinicId, actor: payrollActor, type: 'payout', direction: 'out', staff, amount: 600.29,
+    periodId: payoutPeriod.id, reviewedLimit: review, operationId: crypto.randomUUID() };
+  const [firstSplit, replay] = await Promise.all([appendPayrollEntry(firstPayout), appendPayrollEntry(firstPayout)]);
+  assert.equal(firstSplit.id, replay.id);
+  assert.equal(firstSplit.advanceDeductionMinor, 20000);
+  assert.deepEqual(firstSplit.advanceAllocations, [{ advanceId: advance.id, minor: 20000 }]);
   assert.equal((await getDoc(payoutLimit)).data().paidMinor, 60029);
+  assert.equal(advanceBalanceForStaff(await listPayrollEntries(clinicId), staff.id), 300);
   await assert.rejects(appendPayrollEntry({
     clinicId, actor: payrollActor, type: 'payout', direction: 'out', staff, amount: 100, periodId: payoutPeriod.id,
-    reviewedLimit: { approvedMinor: 283333, paidMinor: 0 }
+    reviewedLimit: review
   }), /payroll changed.*review/is, 'a still-affordable payout must reject a stale review');
   assert.equal((await getDoc(payoutLimit)).data().paidMinor, 60029);
   assert.equal((await getDoc(ledgerHead)).data().seq, 2);
+  await assert.rejects(appendPayrollEntry({ ...firstPayout, amount: 2533.05,
+    reviewedLimit: { approvedMinor: 313333, paidMinor: 60029 }, operationId: crypto.randomUUID() }), /exceeds/i);
+  assert.equal((await getDoc(ledgerHead)).data().seq, 2, 'a rejected payout changes neither the ledger nor the advance');
   await denied('an over-limit split payout and its balance change are rejected atomically', () =>
     pay(payoutEntry('over-limit-payment'), 2233.05, 3, 283334));
   await denied('a payout cannot use an understated balance change', () =>
@@ -722,22 +752,93 @@ try {
     clinicId, collection: 'payrollPeriods', id: payoutPeriod.id, expectedRevision: payoutPeriod.revision,
     expectedUid: editor.uid, action: 'save', data: { status: 'closed', closedAt: serverTimestamp() }
   }));
-  await appendPayrollEntry({
-    clinicId, actor: payrollActor, type: 'payout', direction: 'out', staff, amount: 2233.04, periodId: payoutPeriod.id,
-    reviewedLimit: { approvedMinor: 283333, paidMinor: 60029 }
+  const finalSplit = await appendPayrollEntry({
+    clinicId, actor: payrollActor, type: 'payout', direction: 'out', staff, amount: 2533.04, periodId: payoutPeriod.id,
+    reviewedLimit: { approvedMinor: 313333, paidMinor: 60029 }
   });
+  assert.equal(finalSplit.advanceDeductionMinor, 0);
+  assert.equal(advanceBalanceForStaff(await listPayrollEntries(clinicId), staff.id), 300);
   await closePayrollPeriod(clinicId, payoutPeriod.id, payoutPeriod.revision, payrollActor);
   await assert.rejects(appendPayrollEntry({
     clinicId, actor: payrollActor, type: 'payout', direction: 'out', staff, amount: 1, periodId: payoutPeriod.id,
-    reviewedLimit: { approvedMinor: 283333, paidMinor: 283333 }
+    reviewedLimit: { approvedMinor: 313333, paidMinor: 313333 }
   }), /period is closed/i);
-  assert.equal((await getDoc(payoutLimit)).data().paidMinor, 283333);
+  assert.equal((await getDoc(payoutLimit)).data().paidMinor, 313333);
+
+  const nextPeriod = await createPayrollPeriod(clinicId, '2026-11-23', '2026-11-29', payrollActor);
+  const overlap = await createPayrollPeriod(clinicId, '2026-11-27', '2026-11-29', payrollActor);
+  const nextReview = { ...review, advanceDeductionMinor: 30000, approvedMinor: 303333 };
+  const overlapReview = { ...nextReview, approvedMinor: 36667 };
+  const concurrent = await Promise.allSettled([
+    confirmPayrollPayoutLimit(clinicId, nextPeriod.id, staff.id, nextReview, payrollActor),
+    confirmPayrollPayoutLimit(clinicId, overlap.id, staff.id, overlapReview, payrollActor),
+  ]);
+  assert.equal(concurrent.filter(result => result.status === 'fulfilled').length, 1);
+  assert.match(concurrent.find(result => result.status === 'rejected').reason.message, /overlap/i);
+  const winningPeriod = concurrent[0].status === 'fulfilled' ? nextPeriod : overlap;
+  const winningReview = concurrent[0].status === 'fulfilled' ? nextReview : overlapReview;
+  const afterBoth = await createPayrollPeriod(clinicId, '2026-12-07', '2026-12-13', payrollActor);
+  await assert.rejects(confirmPayrollPayoutLimit(clinicId, afterBoth.id, staff.id, { ...nextReview, approvedMinor: 274348 }, payrollActor), /reservation/i);
+  const recovered = await appendPayrollEntry({ ...firstPayout, periodId: winningPeriod.id, amount: 100,
+    reviewedLimit: winningReview, operationId: crypto.randomUUID() });
+  assert.equal(recovered.advanceDeductionMinor, 30000);
+  assert.equal(advanceBalanceForStaff(await listPayrollEntries(clinicId), staff.id), 0);
+  const reverse = { action: 'reverse', entryId: recovered.id, note: 'Fictional returned cash and reversed withholding' };
+  await sendPayroll(clinicId, payrollActor, reverse);
+  await sendPayroll(clinicId, payrollActor, reverse);
+  assert.equal(advanceBalanceForStaff(await listPayrollEntries(clinicId), staff.id), 300);
+  const voidApproval = { action: 'void', staffId: staff.id, periodId: winningPeriod.id, note: 'Fictional incorrect payroll coverage' };
+  await sendPayroll(clinicId, payrollActor, voidApproval);
+  await sendPayroll(clinicId, payrollActor, voidApproval);
+  const admin = adminFirestore(payrollAdmin);
+  const legacyLimit = admin.doc(`clinics/${clinicId}/payrollPeriods/${duplicatePeriod.id}/payoutLimits/${staff.id}`);
+  const legacySummary = admin.doc(`clinics/${clinicId}/payrollPeriods/${duplicatePeriod.id}/payoutState/summary`);
+  await legacyLimit.set({ approvedMinor: 313333, paidMinor: 0 });
+  await legacySummary.set({ unpaidCount: 1, lastStaffId: staff.id });
+  const conflicts = await loadPayrollCoverageConflicts(clinicId, payrollActor);
+  assert.equal(conflicts.length, 1);
+  assert.equal(conflicts[0].staffId, staff.id);
+  assert.deepEqual(new Set([conflicts[0].first.id, conflicts[0].second.id]), new Set([payoutPeriod.id, duplicatePeriod.id]));
+  await assert.rejects(appendPayrollEntry({ ...firstPayout, periodId: duplicatePeriod.id, operationId: crypto.randomUUID() }), /overlap/i);
+  await sendPayroll(clinicId, payrollActor, { ...voidApproval, periodId: duplicatePeriod.id });
+  assert.equal((await legacyLimit.get()).get('voided'), true);
+  assert.deepEqual(await loadPayrollCoverageConflicts(clinicId, payrollActor), []);
+  await assert.rejects(confirmPayrollPayoutLimit(clinicId, duplicatePeriod.id, staff.id, review, payrollActor), /already exists/i);
+  assert.deepEqual(await verifyPayrollChain(await listPayrollEntries(clinicId), await getPayrollHead(clinicId)), { ok: true, count: 5 });
+  const otherStaff = await saveStaffMember(clinicId, { ...staffPayload, name: 'Fictional deduction-only employee' },
+    { payBasis: 'daily', rate: 100 }, payrollActor);
+  const otherAdvance = await appendPayrollEntry({ clinicId, actor: payrollActor, staff: otherStaff, type: 'advance', direction: 'out', amount: 500 });
+  const deductionOnlyReview = { ...review, approvedMinor: 0, advanceDeductionMinor: 50000 };
+  await confirmPayrollPayoutLimit(clinicId, afterBoth.id, otherStaff.id, deductionOnlyReview, payrollActor);
+  await assert.rejects(closePayrollPeriod(clinicId, afterBoth.id, afterBoth.revision, payrollActor), /finish confirmed payouts/i);
+  const deductionOnly = await appendPayrollEntry({ ...firstPayout, staff: otherStaff, periodId: afterBoth.id, amount: 0,
+    reviewedLimit: deductionOnlyReview, operationId: crypto.randomUUID() });
+  assert.deepEqual(deductionOnly.advanceAllocations, [{ advanceId: otherAdvance.id, minor: 50000 }]);
+  assert.equal(advanceBalanceForStaff(await listPayrollEntries(clinicId), otherStaff.id), 0);
+  await closePayrollPeriod(clinicId, afterBoth.id, afterBoth.revision, payrollActor);
+  const oldOtherLimit = admin.doc(`clinics/${clinicId}/payrollPeriods/${duplicatePeriod.id}/payoutLimits/${otherStaff.id}`);
+  await oldOtherLimit.set({ approvedMinor: 50000, paidMinor: 0 });
+  await legacySummary.set({ unpaidCount: 1, lastStaffId: otherStaff.id });
+  await appendPayrollEntry({ clinicId, actor: payrollActor, staff: otherStaff, type: 'advance', direction: 'out', amount: 100 });
+  const oldOtherPayout = { ...firstPayout, staff: otherStaff, periodId: duplicatePeriod.id, amount: 100,
+    reviewedLimit: { approvedMinor: 50000, paidMinor: 0 }, operationId: crypto.randomUUID() };
+  await assert.rejects(appendPayrollEntry(oldOtherPayout), /reconcile historical/i);
+  const historicalReview = { action: 'reconcile-advances', staffId: otherStaff.id, amountMinor: 2000, note: 'Fictional historical payroll evidence' };
+  await assert.rejects(sendPayroll(clinicId, payrollActor, historicalReview), /payroll access/i);
 
   // Both roles can read payroll.
   await signOut(auth);
   await signInWithEmailAndPassword(auth, emails.owner, password);
-  assert.equal((await getDocs(collection(db, 'clinics', clinicId, 'payrollPeriods'))).size, 2);
-  assert.equal((await getDoc(payoutLimit)).data().approvedMinor, 283333);
+  const ownerActor = { uid: owner.uid, isCurrent: () => true };
+  const reconciliation = await sendPayroll(clinicId, ownerActor, historicalReview);
+  assert.equal((await sendPayroll(clinicId, ownerActor, historicalReview)).id, reconciliation.id);
+  assert.equal(advanceBalanceForStaff(await listPayrollEntries(clinicId), otherStaff.id), 80);
+  await appendPayrollEntry({ ...oldOtherPayout, actor: ownerActor });
+  assert.equal((await oldOtherLimit.get()).get('approvedMinor'), 50000);
+  assert.equal((await oldOtherLimit.get()).get('paidMinor'), 10000);
+  assert.equal((await verifyPayrollChain(await listPayrollEntries(clinicId), await getPayrollHead(clinicId))).ok, true);
+  assert.equal((await getDocs(collection(db, 'clinics', clinicId, 'payrollPeriods'))).size, 6);
+  assert.equal((await getDoc(payoutLimit)).data().approvedMinor, 313333);
   assert.equal((await getDoc(profileRef)).data().rate, 14000);
   await denied('Owner cannot delete payroll audit events', () => deleteDoc(payrollEvents[0].ref));
 
@@ -749,6 +850,7 @@ try {
   await denied('outsider cannot append ledger entries', () =>
     appendLedgerEntry(clinicId, { id: staffRef.id, name: staffPayload.name })
   );
+  await assert.rejects(sendPayroll(clinicId, { uid: auth.currentUser.uid, isCurrent: () => true }, reverse), /payroll access/i);
 
   await verifyCurrentEmail();
   const legacyViewer = await seedLegacyInvite(clinicId, 'Member Renamed Clinic', emails.outsider, 'viewer', owner);
@@ -779,6 +881,8 @@ try {
   });
   console.log('\nAll Firestore rule scenarios passed.');
 } finally {
+  await payrollService?.close();
+  if (payrollAdmin) await deleteAdmin(payrollAdmin);
   await signOut(auth).catch(() => {});
   await deleteApp(app);
 }

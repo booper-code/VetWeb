@@ -248,7 +248,7 @@ export type PayrollPeriod = {
   closedAt?: { toMillis: () => number } | null;
 };
 
-export type PayrollEntryType = 'advance' | 'repayment' | 'payout' | 'adjustment';
+export type PayrollEntryType = 'advance' | 'repayment' | 'payout' | 'adjustment' | 'payout-reversal' | 'advance-reconciliation';
 
 /** Append-only payroll ledger entry. `hash` covers the entry plus `prevHash`,
  *  so any later edit or deletion breaks verification of every following entry. */
@@ -266,4 +266,7 @@ export type PayrollEntry = {
   createdAt?: { toMillis: () => number } | null;
   prevHash: string;
   hash: string;
+  advanceDeductionMinor?: number;
+  reversesEntryId?: string;
+  advanceAllocations?: { advanceId: string; minor: number }[];
 };

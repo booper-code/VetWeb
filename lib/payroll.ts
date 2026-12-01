@@ -13,9 +13,9 @@ import type { ClinicalMutation } from '@/lib/clinical-mutations';
 
 type FirestoreModule = typeof import('firebase/firestore');
 type FirebaseHandles = { db: Firestore; fs: FirestoreModule; uid?: string };
-type PayrollActor = { uid: string; isCurrent: () => boolean };
+export type PayrollActor = { uid: string; isCurrent: () => boolean };
 
-const GENESIS = 'GENESIS';
+export const GENESIS = 'GENESIS';
 
 const getHandles = async (): Promise<FirebaseHandles> => {
   const { db: initializedDb, firestore: initializedModule, auth } = await initializeFirebase();
@@ -32,7 +32,7 @@ const getWriteHandles = async (actor: PayrollActor) => {
   return { ...handles, uid: actor.uid };
 };
 
-const payProfileFromData = (data: DocumentData): StaffPayProfile => ({
+export const payProfileFromData = (data: DocumentData): StaffPayProfile => ({
   revision: data.revision ?? 0,
   payBasis: data.payBasis === 'monthly' ? 'monthly' : 'daily',
   rate: Number(data.rate) || 0
@@ -51,7 +51,7 @@ const staffFromData = (id: string, data: DocumentData): StaffMember => ({
   notes: typeof data.notes === 'string' ? data.notes : ''
 });
 
-const periodFromData = (id: string, data: DocumentData): PayrollPeriod => ({
+export const periodFromData = (id: string, data: DocumentData): PayrollPeriod => ({
   id,
   revision: data.revision ?? 0,
   startDate: typeof data.startDate === 'string' ? data.startDate : '',
@@ -61,7 +61,7 @@ const periodFromData = (id: string, data: DocumentData): PayrollPeriod => ({
   closedAt: data.closedAt ?? null
 });
 
-const entryFromData = (id: string, data: DocumentData): PayrollEntry => ({
+export const entryFromData = (id: string, data: DocumentData): PayrollEntry => ({
   id,
   seq: Number(data.seq) || 0,
   type: (data.type as PayrollEntryType) || 'adjustment',
@@ -74,7 +74,10 @@ const entryFromData = (id: string, data: DocumentData): PayrollEntry => ({
   createdBy: typeof data.createdBy === 'string' ? data.createdBy : '',
   createdAt: data.createdAt ?? null,
   prevHash: typeof data.prevHash === 'string' ? data.prevHash : '',
-  hash: typeof data.hash === 'string' ? data.hash : ''
+  hash: typeof data.hash === 'string' ? data.hash : '',
+  ...(typeof data.advanceDeductionMinor === 'number' ? { advanceDeductionMinor: data.advanceDeductionMinor } : {}),
+  ...(typeof data.reversesEntryId === 'string' ? { reversesEntryId: data.reversesEntryId } : {}),
+  ...(Array.isArray(data.advanceAllocations) ? { advanceAllocations: data.advanceAllocations } : {}),
 });
 
 export const listStaff = async (clinicId: string): Promise<StaffMember[]> => {
@@ -194,18 +197,7 @@ const sha256 = async (value: string): Promise<string> => {
 
 /** Deterministic string for hashing. Server timestamps are excluded because
  *  they are only resolved after the write completes. */
-const canonicalEntry = (entry: {
-  seq: number;
-  type: string;
-  direction: string;
-  staffId: string;
-  staffName: string;
-  amount: number;
-  periodId?: string;
-  note?: string;
-  createdBy: string;
-  prevHash: string;
-}) =>
+export const canonicalEntry = (entry: Omit<PayrollEntry, 'id' | 'hash' | 'createdAt'>) =>
   JSON.stringify([
     entry.seq,
     entry.type,
@@ -216,29 +208,64 @@ const canonicalEntry = (entry: {
     entry.periodId ?? '',
     entry.note ?? '',
     entry.createdBy,
-    entry.prevHash
+    entry.prevHash,
+    ...(entry.advanceDeductionMinor !== undefined || entry.reversesEntryId
+      ? [entry.advanceDeductionMinor ?? 0, entry.reversesEntryId ?? ''] : []),
+    ...(entry.advanceAllocations ? [entry.advanceAllocations.map(({ advanceId, minor }) => [advanceId, minor])] : []),
   ]);
 
 export class PayrollPayoutLimitError extends Error {}
 
-export type PayrollPayoutLimit = { approvedMinor: number; paidMinor: number };
+export type PayrollPayoutLimit = {
+  approvedMinor: number; paidMinor: number; advanceDeductionMinor?: number; deductionPosted?: boolean; voided?: boolean;
+  unassignedPaidMinor?: number; voidReason?: string;
+};
+export type ReviewedPayrollApproval = PayrollPayoutLimit & { unassignedPaidMinor: number; availableMinor: number };
+type ManualPayrollType = 'advance' | 'repayment' | 'adjustment';
+export type PayrollCommand =
+  | { action: 'approve'; staffId: string; periodId: string; operationId: string; reviewed: ReviewedPayrollApproval }
+  | { action: 'payout'; staffId: string; periodId: string; operationId: string; amountMinor: number; reviewed: PayrollPayoutLimit; note: string }
+  | { action: 'entry'; staffId: string; periodId: string; operationId: string; type: ManualPayrollType; direction: 'in' | 'out'; amountMinor: number; note: string }
+  | { action: 'reverse'; entryId: string; note: string }
+  | { action: 'void'; staffId: string; periodId: string; note: string }
+  | { action: 'reconcile-advances'; staffId: string; amountMinor: number; note: string };
 
-export const loadReconciledPayrollAmount = async (clinicId: string, staffId: string, actor: PayrollActor): Promise<number> => {
+export function pendingPayrollDeduction(limit: PayrollPayoutLimit) {
+  return limit.voided || limit.deductionPosted ? 0 : limit.advanceDeductionMinor ?? 0;
+}
+
+export const payrollPeriodsOverlap = (a: PayrollPeriod, b: PayrollPeriod) =>
+  a.startDate <= b.endDate && b.startDate <= a.endDate;
+
+export async function loadPayrollCoverageConflicts(clinicId: string, actor: PayrollActor) {
+  const { db, fs } = await getWriteHandles(actor);
+  const periodRows = await fs.getDocsFromServer(fs.collection(db, 'clinics', clinicId, 'payrollPeriods'));
+  const coverage = new Map<string, PayrollPeriod[]>();
+  const conflicts: { staffId: string; first: PayrollPeriod; second: PayrollPeriod }[] = [];
+  for (const row of periodRows.docs) {
+    if (!actor.isCurrent()) throw new Error('The payroll workspace changed.');
+    const period = periodFromData(row.id, row.data());
+    const approvals = await fs.getDocsFromServer(fs.collection(row.ref, 'payoutLimits'));
+    for (const approval of approvals.docs) {
+      if (approval.data().voided) continue;
+      const earlier = coverage.get(approval.id) ?? [];
+      for (const other of earlier) {
+        if (payrollPeriodsOverlap(other, period)) conflicts.push({ staffId: approval.id, first: other, second: period });
+      }
+      earlier.push(period);
+      coverage.set(approval.id, earlier);
+    }
+  }
+  if (!actor.isCurrent()) throw new Error('The payroll workspace changed.');
+  return conflicts;
+}
+
+export const loadPayrollReservations = async (clinicId: string, staffId: string, actor: PayrollActor) => {
   const { db, fs } = await getWriteHandles(actor);
   const snapshot = await fs.getDocFromServer(fs.doc(db, 'clinics', clinicId, 'payrollReconciliations', staffId));
   if (!actor.isCurrent()) throw new Error('The clinic workspace changed. Reopen Staff & Payroll.');
-  return snapshot.data()?.appliedMinor ?? 0;
-};
-
-const assertPayable = (period: DocumentData | undefined, limit: DocumentData | undefined, amountMinor: number) => {
-  if (period?.status !== 'open') throw new PayrollPayoutLimitError('This payroll period is closed or unavailable.');
-  if (!limit) throw new PayrollPayoutLimitError('Confirm the payout limit for this staff member first.');
-  const remainingMinor = limit.approvedMinor - limit.paidMinor;
-  if (remainingMinor <= 0) throw new PayrollPayoutLimitError('No pay remains for this staff member in this period.');
-  if (amountMinor > remainingMinor) {
-    const remaining = (remainingMinor / 100).toLocaleString('en-PH', { style: 'currency', currency: 'PHP' });
-    throw new PayrollPayoutLimitError(`Only ${remaining} remains payable for this staff member in this period.`);
-  }
+  const data = snapshot.data();
+  return { appliedMinor: data?.appliedMinor ?? 0, reservedAdvanceMinor: data?.reservedAdvanceMinor ?? 0 };
 };
 
 export const watchPayrollPayoutLimits = async (
@@ -256,8 +283,8 @@ export const watchPayrollPayoutLimits = async (
     }
     if (snapshot.metadata.hasPendingWrites) return;
     onLimits(Object.fromEntries(snapshot.docs.map(row => {
-      const { approvedMinor, paidMinor } = row.data();
-      return [row.id, { approvedMinor, paidMinor }];
+      const { approvedMinor, paidMinor, advanceDeductionMinor, deductionPosted, voided, unassignedPaidMinor, voidReason } = row.data();
+      return [row.id, { approvedMinor, paidMinor, advanceDeductionMinor, deductionPosted, voided, unassignedPaidMinor, voidReason }];
     })));
   }, onError);
 };
@@ -266,65 +293,10 @@ export const confirmPayrollPayoutLimit = async (
   clinicId: string,
   periodId: string,
   staffId: string,
-  reviewed: PayrollPayoutLimit & { unassignedPaidMinor: number; availableMinor: number },
-  actor: PayrollActor
-): Promise<void> => {
-  const { db, fs, uid } = await getWriteHandles(actor);
-  const periodRef = fs.doc(db, 'clinics', clinicId, 'payrollPeriods', periodId);
-  const limitRef = fs.doc(periodRef, 'payoutLimits', staffId);
-  const summaryRef = fs.doc(periodRef, 'payoutState', 'summary');
-  const reconciliationRef = fs.doc(db, 'clinics', clinicId, 'payrollReconciliations', staffId);
-  const profileRef = fs.doc(db, 'clinics', clinicId, 'payProfiles', staffId);
-  const headRef = fs.doc(db, 'clinics', clinicId, 'payrollMeta', 'ledger');
-  const ledger = fs.collection(db, 'clinics', clinicId, 'payrollLedger');
-
-  await fs.runTransaction(db, async transaction => {
-    const [periodSnapshot, limitSnapshot, profileSnapshot] = await Promise.all([
-      transaction.get(periodRef), transaction.get(limitRef), transaction.get(profileRef)
-    ]);
-    const period = periodSnapshot.data();
-    if (!period || period.status !== 'open') throw new PayrollPayoutLimitError('This payroll period is closed or unavailable.');
-    if (limitSnapshot.exists()) throw new PayrollPayoutLimitError('The payout limit has already been confirmed.');
-    const profile = profileSnapshot.data();
-    if (!profile) throw new PayrollPayoutLimitError('Set a pay rate before confirming the payout limit.');
-
-    // Read the ledger head before the query so an intervening append invalidates
-    // the transaction and the reviewed amounts are checked against fresh data.
-    await transaction.get(headRef);
-    const history = await fs.getDocsFromServer(fs.query(ledger, fs.where('staffId', '==', staffId)));
-    const { approvedMinor, paidMinor, unassignedMinor } = payrollBalanceForPeriod(
-      payProfileFromData(profile), periodFromData(periodId, period),
-      history.docs.map(row => entryFromData(row.id, row.data())), staffId
-    );
-    const { unassignedPaidMinor } = reviewed;
-    if (!Number.isSafeInteger(unassignedPaidMinor) || unassignedPaidMinor < 0 || unassignedPaidMinor > unassignedMinor) {
-      throw new PayrollPayoutLimitError('The reconciled amount must come from this staff member’s older unassigned payouts.');
-    }
-    const reconciliation = unassignedMinor > 0 ? await transaction.get(reconciliationRef) : null;
-    const previouslyAppliedMinor = reconciliation?.data()?.appliedMinor ?? 0;
-    const availableMinor = Math.max(unassignedMinor - previouslyAppliedMinor, 0);
-    if (unassignedPaidMinor > availableMinor) {
-      throw new PayrollPayoutLimitError('Some of those older payouts were already applied to another period. Review the remaining amount.');
-    }
-    const appliedMinor = previouslyAppliedMinor + unassignedPaidMinor;
-    const reconciledPaidMinor = paidMinor + unassignedPaidMinor;
-    if (approvedMinor !== reviewed.approvedMinor || reconciledPaidMinor !== reviewed.paidMinor || availableMinor !== reviewed.availableMinor) {
-      throw new PayrollPayoutLimitError('Payroll changed. Reopen Staff & Payroll and review the current amounts before confirming again.');
-    }
-    if (!Number.isSafeInteger(approvedMinor) || !Number.isSafeInteger(reconciledPaidMinor)
-      || reconciledPaidMinor < 0 || approvedMinor <= 0 || reconciledPaidMinor > approvedMinor) {
-      throw new PayrollPayoutLimitError('The already-paid amount exceeds the calculated payout limit or cannot be confirmed.');
-    }
-    const summary = reconciledPaidMinor < approvedMinor ? await transaction.get(summaryRef) : null;
-    if (!actor.isCurrent()) throw new Error('The clinic workspace changed. Reopen Staff & Payroll.');
-    if (unassignedPaidMinor > 0) transaction.set(reconciliationRef, { appliedMinor, lastPeriodId: periodId });
-    if (summary) transaction.set(summaryRef, { unpaidCount: (summary.data()?.unpaidCount ?? 0) + 1, lastStaffId: staffId });
-    transaction.set(limitRef, {
-      approvedMinor, paidMinor: reconciledPaidMinor, unassignedPaidMinor,
-      lastEntryId: '', confirmedBy: uid, confirmedAt: fs.serverTimestamp()
-    });
-  });
-};
+  reviewed: ReviewedPayrollApproval,
+  actor: PayrollActor,
+  operationId = crypto.randomUUID()
+): Promise<void> => sendPayroll(clinicId, actor, { action: 'approve', staffId, periodId, reviewed, operationId });
 
 export const appendPayrollEntry = async ({
   clinicId,
@@ -335,7 +307,8 @@ export const appendPayrollEntry = async ({
   amount,
   periodId,
   note,
-  reviewedLimit
+  reviewedLimit,
+  operationId = crypto.randomUUID()
 }: {
   clinicId: string;
   actor: PayrollActor;
@@ -343,99 +316,41 @@ export const appendPayrollEntry = async ({
   staff: Pick<StaffMember, 'id' | 'name'>;
   amount: number;
   note?: string;
+  operationId?: string;
 } & (
   | { type: 'payout'; periodId: string; reviewedLimit: PayrollPayoutLimit }
-  | { type: Exclude<PayrollEntryType, 'payout'>; periodId?: string; reviewedLimit?: never }
+  | { type: ManualPayrollType; periodId?: string; reviewedLimit?: never }
 )): Promise<PayrollEntry> => {
-  if (!Number.isFinite(amount) || amount <= 0) throw new Error('Enter an amount greater than zero.');
   const amountMinor = payrollMinor(amount);
-  if (type === 'payout') {
-    if (!periodId) throw new Error('Choose a payroll period before recording a salary payout.');
-    if (!reviewedLimit) throw new PayrollPayoutLimitError('Review the current payout amounts before recording a salary payout.');
-    if (direction !== 'out') throw new Error('Salary payouts must be recorded as cash out.');
-    if (!Number.isSafeInteger(amountMinor) || amount !== amountMinor / 100) {
-      throw new Error('Enter a payout amount with up to two decimal places.');
-    }
+  if (!Number.isSafeInteger(amountMinor) || amount !== amountMinor / 100 || amount < 0) {
+    throw new PayrollPayoutLimitError('Enter an amount with up to two decimal places.');
   }
-
-  const { db, fs, uid } = await getWriteHandles(actor);
-  const ledger = fs.collection(db, 'clinics', clinicId, 'payrollLedger');
-  const metaRef = fs.doc(db, 'clinics', clinicId, 'payrollMeta', 'ledger');
-  const ref = fs.doc(ledger);
-  const periodRef = type === 'payout' && periodId ? fs.doc(db, 'clinics', clinicId, 'payrollPeriods', periodId) : null;
-  const limitRef = periodRef ? fs.doc(periodRef, 'payoutLimits', staff.id) : null;
-  const assertReviewedPayout = (period: DocumentData | undefined, limit: DocumentData | undefined) => {
-    assertPayable(period, limit, amountMinor);
-    if (limit?.approvedMinor !== reviewedLimit?.approvedMinor || limit?.paidMinor !== reviewedLimit?.paidMinor) {
-      throw new PayrollPayoutLimitError('Payroll changed. Review the current amounts and confirm again.');
-    }
-  };
-
-  // Reading and updating the head keeps concurrent appends in ledger order.
-  return fs.runTransaction(db, async transaction => {
-    if (!actor.isCurrent()) throw new Error('The clinic workspace changed. Reopen Staff & Payroll.');
-    const metaSnapshot = await transaction.get(metaRef);
-    const meta = metaSnapshot.data();
-    const previousSeq = meta ? Number(meta.seq) : 0;
-    const seq = Number.isFinite(previousSeq) && previousSeq > 0 ? previousSeq + 1 : 1;
-    const prevHash = meta && typeof meta.hash === 'string' && meta.hash ? meta.hash : GENESIS;
-
-    if (periodRef && limitRef) {
-      const [periodSnapshot, limitSnapshot] = await Promise.all([
-        transaction.get(periodRef), transaction.get(limitRef)
-      ]);
-      const limit = limitSnapshot.data();
-      assertReviewedPayout(periodSnapshot.data(), limit);
-      if (limit && limit.paidMinor + amountMinor === limit.approvedMinor) {
-        const summaryRef = fs.doc(periodRef, 'payoutState', 'summary');
-        const summary = (await transaction.get(summaryRef)).data();
-        if (!summary || summary.unpaidCount < 1) throw new PayrollPayoutLimitError('The confirmed payroll balance could not be verified.');
-        transaction.set(summaryRef, { unpaidCount: summary.unpaidCount - 1, lastStaffId: staff.id });
-      }
-      transaction.update(limitRef, { paidMinor: fs.increment(amountMinor), lastEntryId: ref.id });
-    }
-
-    const payload = {
-      seq,
-      type,
-      direction,
-      staffId: staff.id,
-      staffName: staff.name,
-      amount,
-      periodId: periodId ?? '',
-      note: note?.trim() ?? '',
-      createdBy: uid,
-      prevHash
-    };
-
-    const hash = await sha256(canonicalEntry(payload));
-    if (!actor.isCurrent()) throw new Error('The clinic workspace changed. Reopen Staff & Payroll.');
-
-    transaction.set(ref, {
-      ...payload,
-      hash,
-      createdAt: fs.serverTimestamp()
-    });
-    transaction.set(
-      metaRef,
-      { seq, hash, updatedAt: fs.serverTimestamp() },
-      { merge: true }
-    );
-
-    return { id: ref.id, ...payload, hash };
-  }).catch(async (error: unknown) => {
-    if (periodRef && limitRef && actor.isCurrent() && error instanceof Error
-      && 'code' in error && error.code === 'permission-denied') {
-      // Rules can reject a stale payout before Firestore retries the transaction.
-      // Re-read the balance to explain the conflict without submitting again.
-      const snapshots = await Promise.all([
-        fs.getDocFromServer(periodRef), fs.getDocFromServer(limitRef)
-      ]).catch(() => null);
-      if (snapshots && actor.isCurrent()) assertReviewedPayout(snapshots[0].data(), snapshots[1].data());
-    }
-    throw error;
-  });
+  const fields = { staffId: staff.id, operationId, amountMinor, note: note?.trim() ?? '' };
+  return sendPayroll(clinicId, actor, type === 'payout'
+    ? { ...fields, action: 'payout', periodId, reviewed: reviewedLimit }
+    : { ...fields, action: 'entry', periodId: periodId ?? '', type, direction });
 };
+
+export async function sendPayroll<T>(clinicId: string, actor: PayrollActor, command: PayrollCommand): Promise<T> {
+  const endpoint = process.env.NEXT_PUBLIC_PAYROLL_ENDPOINT;
+  if (!endpoint) throw new PayrollPayoutLimitError('The trusted payroll service is not configured.');
+  const { auth } = await initializeFirebase();
+  const current = () => {
+    if (!actor.isCurrent() || auth.currentUser?.uid !== actor.uid) throw new PayrollPayoutLimitError('The payroll workspace changed.');
+    return auth.currentUser;
+  };
+  const token = await current().getIdToken();
+  current();
+  const response = await fetch(endpoint, {
+    method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ clinicId, command }), redirect: 'error', signal: AbortSignal.timeout(25_000),
+  });
+  current();
+  const result = await response.json();
+  if (response.status >= 500) throw new Error('The payroll result could not be confirmed.');
+  if (!response.ok) throw new PayrollPayoutLimitError(result.message ?? 'Payroll changes are unavailable.');
+  return result;
+}
 
 export type PayrollHead = { seq: number; hash: string };
 
@@ -541,29 +456,61 @@ export const advanceBalanceForStaff = (entries: PayrollEntry[], staffId: string)
   entries
     .filter(entry => entry.staffId === staffId)
     .reduce((balance, entry) => {
-      if (entry.type === 'advance') return balance + entry.amount;
-      if (entry.type === 'repayment') return balance - entry.amount;
-      return balance;
-    }, 0);
+      if (entry.type === 'advance') return balance + payrollMinor(entry.amount);
+      if (entry.type === 'repayment') return balance - payrollMinor(entry.amount);
+      return balance - (entry.advanceDeductionMinor ?? 0);
+    }, 0) / 100;
 
-const payrollMinor = (amount: number): number => Math.round((amount + Math.abs(amount) * Number.EPSILON) * 100);
+export const payrollMinor = (amount: number): number => Math.round((amount + Math.abs(amount) * Number.EPSILON) * 100);
+
+type AdvanceAllocation = NonNullable<PayrollEntry['advanceAllocations']>[number];
+
+export function allocatePayrollAdvances(obligations: AdvanceAllocation[], amountMinor: number) {
+  const allocated: AdvanceAllocation[] = [];
+  for (const { advanceId, minor } of obligations) {
+    if (amountMinor <= 0) break;
+    const applied = Math.min(minor, amountMinor);
+    if (applied > 0) allocated.push({ advanceId, minor: applied });
+    amountMinor -= applied;
+  }
+  return allocated;
+}
+
+export function payrollAdvanceObligations(entries: PayrollEntry[], staffId: string) {
+  const obligations = new Map<string, AdvanceAllocation>();
+  for (const entry of entries.filter(row => row.staffId === staffId).sort((a, b) => a.seq - b.seq)) {
+    if (entry.type === 'advance') {
+      obligations.set(entry.id, { advanceId: entry.id, minor: payrollMinor(entry.amount) });
+      continue;
+    }
+    const amount = entry.type === 'repayment' ? payrollMinor(entry.amount) : entry.advanceDeductionMinor ?? 0;
+    const allocations = entry.advanceAllocations
+      ?? (amount > 0 ? allocatePayrollAdvances([...obligations.values()], amount) : []);
+    for (const { advanceId, minor } of allocations) {
+      const obligation = obligations.get(advanceId);
+      if (obligation) obligation.minor -= minor;
+    }
+  }
+  return [...obligations.values()].filter(obligation => obligation.minor > 0);
+}
 
 export const payrollBalanceForPeriod = (
   profile: StaffPayProfile | undefined,
   period: Pick<PayrollPeriod, 'id' | 'startDate' | 'endDate'>,
   entries: PayrollEntry[],
-  staffId: string
+  staffId: string,
+  deductionMinor = 0
 ) => {
   const base = basePayForPeriod(profile, period);
   const advance = advanceBalanceForStaff(entries, staffId);
   let paidMinor = 0;
   let unassignedMinor = 0;
   for (const entry of entries) {
-    if (entry.type !== 'payout' || entry.staffId !== staffId) continue;
-    if (entry.periodId === period.id) paidMinor += payrollMinor(entry.amount);
+    if (entry.staffId !== staffId || (entry.type !== 'payout' && entry.type !== 'payout-reversal')) continue;
+    if (entry.periodId === period.id) paidMinor += (entry.type === 'payout' ? 1 : -1) * payrollMinor(entry.amount);
     else if (!entry.periodId) unassignedMinor += payrollMinor(entry.amount);
   }
-  const approvedMinor = payrollMinor(base - advance);
+  const approvedMinor = payrollMinor(base) - deductionMinor;
   return { base, advance, paidMinor, unassignedMinor, approvedMinor, remaining: Math.max(approvedMinor - paidMinor, 0) / 100 };
 };
 
