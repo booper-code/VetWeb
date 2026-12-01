@@ -16,6 +16,8 @@ export type HistoryItem = (
   | { kind: 'labs'; lab: LabResult }
 ) & { target: string; time: number | null };
 export const billingVisitTarget = (visit: Consultation) => `dossier-billing-${visit.id}`;
+export const pendingVisitCharges = (visits: Consultation[], patientId: string) => visits.flatMap(visit =>
+  visit.patientId === patientId && visit.visitBilling?.status === 'pending' ? [{ visit, charge: visit.visitBilling }] : []);
 
 function labHistoryTime(date?: string) {
   // The lab editor labels slash dates MM/DD/YYYY. Also accept ISO dates and
@@ -48,8 +50,7 @@ export function patientDossierHistory(
   const labItems: HistoryItem[] = (patient.labResults ?? []).map((lab, index) => ({
     kind: 'labs', lab, time: labHistoryTime(lab.date), target: `dossier-lab-${index}`,
   }));
-  const pending = visits.flatMap(visit => visit.patientId === patient.id && visit.visitBilling?.status === 'pending'
-    ? [{ visit, charge: visit.visitBilling }] : []);
+  const pending = pendingVisitCharges(visits, patient.id);
   return { items: [...visitItems, ...labItems].sort(byDate), pending, uncertain };
 }
 
@@ -149,10 +150,15 @@ function NextBooking({ clinicId, uid, patientId, demoBookings, online }: {
   </OverviewCard>;
 }
 
-export function PatientDossierOverview({ patient, history, partialHistory, onOpen, demoBookings, clinicId, uid, online }: {
+export function PatientDossierOverview({
+  patient, history, partialHistory, legacyHistoryNote, pending, partialPending, onOpen, demoBookings, clinicId, uid, online,
+}: {
   patient: PatientRecord;
   history: ReturnType<typeof patientDossierHistory>;
   partialHistory: boolean;
+  legacyHistoryNote?: string;
+  pending: ReturnType<typeof pendingVisitCharges>;
+  partialPending: boolean;
   onOpen: (view: DossierView, target: string) => void;
   demoBookings: Appointment[];
   clinicId: string | null;
@@ -167,12 +173,14 @@ export function PatientDossierOverview({ patient, history, partialHistory, onOpe
   const soleLab = history.items.filter(item => item.kind === 'labs');
   const loneLab = soleLab.length === 1 ? soleLab[0] : undefined;
   const sourceLab = lab ?? loneLab;
+  const uncertainHistory = partialHistory || history.uncertain || !!legacyHistoryNote;
 
   return <>
     {partialHistory && <p role="status" className="text-sm text-content-hint">Visit history is incomplete. More records may be available.</p>}
+    {legacyHistoryNote && <p className="text-sm text-content-hint">{legacyHistoryNote}</p>}
     {history.uncertain && <p role="status" className="text-sm text-content-hint">Unverified legacy notes are excluded from this chart. Review them in the clinic’s Consultation history.</p>}
     <div className="grid gap-3 sm:grid-cols-2">
-      <OverviewCard title={partialHistory || history.uncertain ? 'Most recent confirmed visit or note' : 'Most recent visit or note'}>
+      <OverviewCard title={uncertainHistory ? 'Most recent confirmed visit or note' : 'Most recent visit or note'}>
         {visit ? <>
           <p className="text-sm font-semibold text-content-title">{visitLabel(visit.visit)} <span className="font-normal text-content-hint">· {visit.visit.status}</span></p>
           <p className="text-sm text-content-copy">{visitDateLabel(visit.visit)}</p>
@@ -182,7 +190,7 @@ export function PatientDossierOverview({ patient, history, partialHistory, onOpe
           <p className="text-sm text-content-hint">Visit dates aren’t available for these records.</p>
           <button type="button" className="vc-btn vc-btn-sm" onClick={() => onOpen('History', 'dossier-history-title')}>Open visit history</button>
         </> : patient.notes?.trim() ? <p className="text-sm text-content-hint">See the patient notes below.</p>
-          : <p className="text-sm text-content-hint">{partialHistory || history.uncertain
+          : <p className="text-sm text-content-hint">{uncertainHistory
             ? 'No visits or clinical notes could be confirmed from the available history.' : 'No visits or clinical notes recorded.'}</p>}
       </OverviewCard>
       <OverviewCard title={sourceLab && lab ? 'Latest lab result' : 'Lab results'}>
@@ -198,8 +206,9 @@ export function PatientDossierOverview({ patient, history, partialHistory, onOpe
       <NextBooking key={JSON.stringify([clinicId, uid, patient.id])}
         clinicId={clinicId} uid={uid} patientId={patient.id} demoBookings={demoBookings} online={online} />
       <OverviewCard title="Billing attention">
-        {history.pending.length ? <ul className="space-y-2">
-          {history.pending.map(({ visit, charge }) => (
+        {partialPending && <p role="status" className="text-sm text-content-hint">Pending visit charges may be incomplete.</p>}
+        {pending.length ? <ul className="space-y-2">
+          {pending.map(({ visit, charge }) => (
             <li key={visit.id}>
               <button type="button" className="vc-btn vc-btn-sm max-w-full whitespace-normal text-left"
                 onClick={() => onOpen('Billing', billingVisitTarget(visit))}>
@@ -207,8 +216,7 @@ export function PatientDossierOverview({ patient, history, partialHistory, onOpe
               </button>
             </li>
           ))}
-        </ul> : <p className="text-sm text-content-hint">{partialHistory
-          ? 'Pending visit charges could not be confirmed from the available history.' : 'No pending visit charges.'}</p>}
+        </ul> : !partialPending && <p className="text-sm text-content-hint">No pending visit charges.</p>}
         <button type="button" className="vc-btn vc-btn-sm" onClick={() => onOpen('Billing', 'dossier-billing-title')}>Open billing</button>
       </OverviewCard>
     </div>

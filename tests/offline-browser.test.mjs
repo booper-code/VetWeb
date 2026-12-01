@@ -571,6 +571,100 @@ test('an open dossier confirms upcoming bookings only in the selected clinic', {
   }
 });
 
+test('patient billing finds an older pending charge outside the loaded consultation history', { timeout: 90000 }, async () => {
+  const app = await financeFixture();
+  const documents = `projects/${projectId}/databases/(default)/documents`;
+  const clinic = `clinics/${app.clinics.first[0]}`;
+  const write = (path, fields) => ({ update: { name: `${documents}/${clinic}/${path}`, fields } });
+  const text = stringValue => ({ stringValue });
+  const integer = value => ({ integerValue: String(value) });
+  const commit = async writes => {
+    const seed = await fetch(`http://${host}/v1/${documents}:commit`, {
+      method: 'POST', headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ writes }),
+    });
+    assert.equal(seed.status, 200, await seed.text());
+  };
+  const visit = (id, patientId, day, notes) => ({
+    id: text(id), ...(patientId ? { patientId: text(patientId) } : {}),
+    patient: text('Fictional Milo'), notes: text(notes),
+    status: text('Completed'), type: text('Consultation'), revision: integer(1),
+    historySortAt: { timestampValue: day }, occurredAt: { timestampValue: day },
+  });
+  const pending = (id, patientId, notes) => write(`consultations/${id}`, {
+    ...visit(id, patientId, '2024-01-01T00:00:00Z', notes),
+    visitBilling: { mapValue: { fields: { status: text('pending') } } },
+    treatments: { arrayValue: { values: [{ mapValue: { fields: {
+      itemCode: text(id), itemName: text(notes), category: text('Service'), quantity: integer(2), unitPriceMinor: integer(37550),
+    } } }] } },
+    treatmentDetails: { arrayValue: { values: [{ mapValue: { fields: {
+      itemCode: text(id), id: text(id), unitPrice: { doubleValue: 375.5 },
+    } } }] } },
+  });
+  const audit = {
+    seq: integer(1), entityType: text('consultations'), entityId: text('old-pending'),
+    eventId: text('old-pending-created'), action: text('create'), actorUid: text(app.accounts.owner.uid),
+    time: { timestampValue: '2024-01-01T00:00:00Z' },
+  };
+  try {
+    await commit([
+      { ...write('patients/fictional-patient', { name: text('Fictional Milo') }), updateMask: { fieldPaths: ['name'] } },
+      write('workspaceConfig/consultationHistory', { state: text('ready') }),
+      ...Array.from({ length: 51 }, (_, index) => {
+        const id = `recent-${String(index).padStart(2, '0')}`;
+        return write(`consultations/${id}`, visit(id, 'fictional-patient', '2025-01-01T00:00:00Z', `Newer visit ${id}`));
+      }),
+      write('consultations/legacy-milo', visit('legacy-milo', null, '2026-01-01T00:00:00Z', 'Fictional Milo’s unlinked legacy note')),
+      pending('old-pending', 'fictional-patient', 'Older pending service'),
+      pending('other-pending', 'other-patient', 'Another patient’s pending service'),
+      write('auditHeads/consultations_old-pending', audit),
+      write('auditEvents/old-pending-created', audit),
+    ]);
+    const page = await app.open(await app.newContext());
+    await app.signIn(page, 'member');
+    await page.getByRole('button', { name: 'Patients', exact: true }).click();
+    await page.getByRole('row').filter({ hasText: 'Fictional Milo' }).click();
+    const overview = page.getByRole('region', { name: 'Overview', exact: true });
+    const billing = page.getByRole('region', { name: 'Billing', exact: true });
+    const history = page.getByRole('region', { name: 'History', exact: true });
+    await overview.getByText('Fictional Milo’s unlinked legacy note', { exact: true }).waitFor();
+    await overview.getByRole('button', { name: /Older pending service.*PHP 751\.00 pending/ }).click({ timeout: 6000 });
+    const charge = billing.getByRole('group', { name: 'Older pending service' });
+    await charge.getByText('Billing pending · PHP 751.00').waitFor();
+    assert.equal(await billing.getByText('Another patient’s pending service').count(), 0);
+    await charge.getByRole('button', { name: 'Open visit' }).click();
+    await history.getByRole('heading', { name: 'Older pending service' }).waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'dossier-visit-old-pending');
+    assert.equal(await history.locator('article').last().getAttribute('id'), 'dossier-visit-old-pending');
+    await history.getByRole('button', { name: 'Load more visits' }).click();
+    await history.getByText('Newer visit recent-00', { exact: true }).waitFor();
+    assert.equal(await history.getByRole('heading', { name: 'Older pending service' }).count(), 1);
+    await openDossierView(page, 'Billing');
+    await charge.getByRole('button', { name: 'Review billing' }).click();
+    await charge.getByText('PHP 751.00 at the saved visit prices').waitFor();
+    await charge.getByRole('button', { name: 'Close without charging' }).click();
+    await charge.getByLabel('Reason for closing without a charge').fill('Already included in verified records');
+    await charge.getByRole('button', { name: 'Confirm no charge' }).click();
+    await billing.getByText('No pending visit charges.', { exact: true }).waitFor({ timeout: 6000 })
+      .catch(async error => { throw new Error(`${error.message}\n${await billing.innerText()}`); });
+    await openDossierView(page, 'History');
+    await history.getByText('Closed without charging · Already included in verified records').waitFor();
+    assert.equal((await app.rows('billingEntries')).length, 0);
+
+    await commit([write('patients/duplicate-milo', { name: text(' fictional MILO '), status: text('Discharged') })]);
+    await history.getByText(/Legacy notes can’t be verified/).waitFor();
+    assert.equal(await history.getByText('Fictional Milo’s unlinked legacy note', { exact: true }).count(), 0);
+    await page.getByRole('button', { name: 'Close dossier', exact: true }).click();
+    await page.getByRole('navigation', { name: 'Everyday work' }).getByRole('button', { name: 'Overview', exact: true }).click();
+    await page.getByText('Consultation history', { exact: true }).click();
+    const legacy = page.getByRole('listitem').filter({ hasText: 'legacy-milo' });
+    await legacy.getByText('View unlinked note', { exact: true }).click();
+    await legacy.getByText('Fictional Milo’s unlinked legacy note', { exact: true }).waitFor();
+  } finally {
+    await app.close();
+  }
+});
+
 test('a disconnect after acknowledgement keeps a posted payment confirmed and recoverable', { timeout: 120000 }, async () => {
   const app = await financeFixture();
   try {

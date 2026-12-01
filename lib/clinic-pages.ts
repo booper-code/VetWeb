@@ -231,6 +231,7 @@ export type ConsultationPrefix = { records: Consultation[]; hasMore: boolean; ch
 export async function subscribeClinicConsultations(
   clinicId: string, uid: string, size: number, initiallyChronological: boolean,
   onServer: (page: ConsultationPrefix) => void, onError: (error: Error) => void, onDenied: (error: Error) => void,
+  patientScope?: { id: string; onUnconfirmed: () => void },
 ): Promise<() => void> {
   if (!clinicId || clinicId === 'demo-clinic') throw new Error('Consultation sync requires a real clinic.');
   const { db, auth, firestore: fs } = await initializeFirebase();
@@ -242,6 +243,7 @@ export async function subscribeClinicConsultations(
   let denied = false;
   let version = 0;
   let chronological = initiallyChronological;
+  let markerReady: boolean | undefined;
   let stopRows: (() => void) | undefined;
   let stopMarker: (() => void) | undefined;
   const isCurrent = () => active && !denied && auth.currentUser?.uid === uid;
@@ -264,13 +266,24 @@ export async function subscribeClinicConsultations(
     const order = ordered
       ? [fs.orderBy('historySortAt', 'desc'), fs.orderBy(fs.documentId(), 'desc')]
       : [fs.orderBy(fs.documentId())];
-    stopRows = fs.onSnapshot(fs.query(records, ...order, fs.limit(size + 1)), options, snapshot => {
-      if (!isCurrent() || version !== watch || snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
+    const scope = patientScope ? [fs.where('patientId', '==', patientScope.id)] : [];
+    stopRows = fs.onSnapshot(fs.query(records, ...scope, ...order, fs.limit(size + 1)), options, snapshot => {
+      if (!isCurrent() || version !== watch) return;
+      if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) {
+        patientScope?.onUnconfirmed();
+        return;
+      }
       onServer({
         records: snapshot.docs.slice(0, size).map(row => consultationFromDocument(row.id, row.data())),
         hasMore: snapshot.size > size, chronological: ordered,
       });
-    }, error => { if (version === watch) fail(error); });
+    }, error => {
+      if (!isCurrent() || version !== watch) return;
+      // The patient-ID/date index may still be building. ID order includes
+      // records with missing dates and remains safe to page in the meantime.
+      if (patientScope && ordered && error.code === 'failed-precondition') watchRows(false);
+      else fail(error);
+    });
   };
   const stopAuth = auth.onAuthStateChanged(user => {
     if (!active || denied) return;
@@ -280,14 +293,38 @@ export async function subscribeClinicConsultations(
     }
     if (started) return;
     started = true;
-    watchRows(chronological);
+    if (!patientScope) watchRows(chronological);
     stopMarker = fs.onSnapshot(marker, options, snapshot => {
       if (!isCurrent() || snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
       const ready = snapshot.data()?.state === 'ready';
-      if (ready !== chronological) watchRows(ready);
+      if (patientScope ? ready !== markerReady : ready !== chronological) watchRows(ready);
+      markerReady = ready;
     }, fail);
   });
   return () => { active = false; stopAuth(); stopRows?.(); stopMarker?.(); };
+}
+
+export function subscribeDossierConsultations(
+  clinicId: string, uid: string, patientId: string, kind: 'linked' | 'pending' | 'legacy' | 'visit',
+  match: string, size: number,
+  onServer: (page: ConsultationPrefix) => void, onError: (error: Error) => void, onDenied: (error: Error) => void,
+  onUnconfirmed: () => void,
+) {
+  if (kind === 'linked') {
+    return subscribeClinicConsultations(clinicId, uid, size, false, onServer, onError, onDenied, { id: patientId, onUnconfirmed });
+  }
+  return subscribeConfirmedClinicQuery(uid, (db, fs) => {
+    const collection = fs.collection(db, 'clinics', clinicId, 'consultations');
+    if (kind === 'legacy') return fs.query(collection, fs.where('patient', '==', match), fs.limit(size + 1));
+
+    const patient = fs.where('patientId', '==', patientId);
+    return kind === 'pending'
+      ? fs.query(collection, patient, fs.where('visitBilling.status', '==', 'pending'), fs.limit(size + 1))
+      : fs.query(collection, patient, fs.where(fs.documentId(), '==', match), fs.limit(1));
+  }, snapshot => onServer({
+    records: snapshot.docs.slice(0, size).map(row => consultationFromDocument(row.id, row.data())),
+    hasMore: snapshot.size > size, chronological: false,
+  }), onError, onDenied, onUnconfirmed);
 }
 
 /**

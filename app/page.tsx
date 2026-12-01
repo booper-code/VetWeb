@@ -1341,9 +1341,7 @@ export default function App() {
               discharged: clinicPages.state.dischargedPatients,
               load: kind => void clinicPages.load(kind === 'Active' ? 'activePatients' : 'dischargedPatients')
             }}
-            consultationPaging={currentClinicId === 'demo-clinic' ? undefined : {
-              status: clinicPages.state.consultations, load: () => void clinicPages.load('consultations')
-            }}
+            consultationPageStatus={currentClinicId === 'demo-clinic' ? undefined : clinicPages.state.consultations}
             canEdit={canChangeRecords}
             staffUid={sessionUser?.uid ?? 'demo-user'}
             staffName={sessionUser?.displayName || 'Clinic staff'}

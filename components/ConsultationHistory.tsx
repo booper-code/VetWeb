@@ -25,6 +25,10 @@ export function ConsultationHistory({ rows, status, onLoad, canEdit, onToggleSta
         <div className="vc-clean-item">
           <strong>{row.patient || 'Unnamed patient'} · {row.type || 'Consultation'}</strong>
           <p>{row.occurredAt ? new Date(row.occurredAt).toLocaleString() : row.date || 'No visit date recorded'} · {row.id}</p>
+          {!row.patientId?.trim() && row.notes && <details className="mt-1 text-sm">
+            <summary className="cursor-pointer">View unlinked note</summary>
+            <p className="whitespace-pre-wrap break-words">{row.notes}</p>
+          </details>}
         </div>
         <div className="vc-clean-actions">
           <span className={row.status === 'Draft' ? 'vc-badge vc-badge-amber' : 'vc-badge vc-badge-teal'}>{row.status}</span>

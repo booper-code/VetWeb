@@ -9,11 +9,12 @@ import { StoredImage } from '@/components/StoredImage';
 import { exportPatientsPdf } from '@/lib/pdf';
 import { patientBalanceDisplay } from '@/lib/end-of-day-values';
 import { CLINIC_PAGE_SIZE, isClinicInventoryAccessDenied, subscribeClinicPatient, subscribePatientAttributionDirectory } from '@/lib/clinic-pages';
-import { indexPatientNames } from '@/lib/consultation-values';
+import { canAttributeLegacyConsultations, compareConsultationHistory, indexPatientNames } from '@/lib/consultation-values';
+import { useDossierConsultations } from '@/lib/useDossierConsultations';
 import { PageControls } from '@/components/PageControls';
 import { VisitHistoryCard, VisitRecorder, visitDateLabel, visitLabel } from '@/components/ClinicalActivity';
 import { ConsultationActions } from '@/components/ConsultationActions';
-import { billingVisitTarget, DossierLabCard, dossierViews, patientDossierHistory, PatientDossierOverview, type DossierView } from '@/components/PatientDossierActivity';
+import { billingVisitTarget, DossierLabCard, dossierViews, patientDossierHistory, PatientDossierOverview, pendingVisitCharges, type DossierView } from '@/components/PatientDossierActivity';
 import { localDate } from '@/lib/appointment-values';
 import { WorkspacePatientBilling } from '@/components/PatientBilling';
 import { ClinicPatientSearch, type ClinicPatientSearchProps } from '@/components/ClinicPatientSearch';
@@ -50,7 +51,7 @@ export const PatientRecordsView = ({
   onDeletePatient,
   triggerToast,
   paging,
-  consultationPaging,
+  consultationPageStatus,
   patientSearch,
   canEdit = true,
   staffUid = '',
@@ -82,7 +83,7 @@ export const PatientRecordsView = ({
   onToggleStatus: (id: string) => void;
   triggerToast: (msg: string) => void;
   paging?: { active: PageStatus; discharged: PageStatus; load: (kind: 'Active' | 'Discharged') => void };
-  consultationPaging?: { status: PageStatus; load: () => void };
+  consultationPageStatus?: PageStatus;
   patientSearch?: Omit<ClinicPatientSearchProps, 'onOpenPatient'> & {
     scopeKey: string;
     loadPatient: (id: string, stillOpen: () => boolean, forVisit?: boolean) => Promise<PatientRecord | null>;
@@ -139,7 +140,7 @@ export const PatientRecordsView = ({
   const demoPatientNames = useMemo(() => clinicId === 'demo-clinic' ? indexPatientNames(patients) : undefined, [clinicId, patients]);
   const patientNames = clinicId === 'demo-clinic' ? demoPatientNames
     : online && verifiedDirectory?.scope === directoryScope ? verifiedDirectory.names : undefined;
-  const partialHistory = clinicId !== 'demo-clinic' && (!online || !consultationPaging || incomplete(consultationPaging.status));
+  const isDemo = clinicId === 'demo-clinic';
 
   const handleExportPdf = async () => {
     setIsExporting(true);
@@ -147,7 +148,7 @@ export const PatientRecordsView = ({
       await exportPatientsPdf({
         clinicName, patients, consultations,
         patientsLimited: !!paging && (!online || incomplete(paging.active) || incomplete(paging.discharged)),
-        consultationsLimited: partialHistory,
+        consultationsLimited: !isDemo && (!online || !consultationPageStatus || incomplete(consultationPageStatus)),
         patientNames: patientNames ?? null,
       });
       triggerToast('Patient records PDF exported.');
@@ -208,6 +209,7 @@ export const PatientRecordsView = ({
   const [recordingVisit, setRecordingVisit] = useState(Boolean(initialTreatmentLink));
   const [dossierView, setDossierView] = useState<DossierView>(initialTreatmentLink ? 'History' : 'Overview');
   const [historyFilter, setHistoryFilter] = useState<'all' | 'visits' | 'labs'>('all');
+  const dossierGeneration = useRef(0);
   const dossierBody = useRef<HTMLDivElement>(null);
   const dossierDialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
@@ -255,13 +257,62 @@ export const PatientRecordsView = ({
   }
   // History and billing see the current patient; a profile edit keeps its starting revision.
   const selectedPatient = isEditing && currentDossierPatient ? selectedPatientSnapshot : currentDossierPatient;
-  const chronological = consultationPaging?.status.chronological;
+  const dossierPatientId = currentDossierPatient?.id;
+  const [focusedConsultation, setFocusedConsultation] = useState<{ selection: string; id: string; view: 'History' | 'Billing' }>();
+  const focusVisitId = focusedConsultation?.selection === selection ? focusedConsultation.id : '';
+  const legacyName = currentDossierPatient && canAttributeLegacyConsultations(currentDossierPatient, patientNames)
+    ? currentDossierPatient.name : '';
+  const linkedVisits = useDossierConsultations(clinicId, staffUid, dossierPatientId, 'linked');
+  const legacyVisits = useDossierConsultations(clinicId, staffUid, dossierPatientId, 'legacy', legacyName);
+  const pendingVisits = useDossierConsultations(clinicId, staffUid, dossierPatientId, 'pending');
+  const focusedVisit = useDossierConsultations(clinicId, staffUid, dossierPatientId, 'visit', focusVisitId);
+  const partialHistory = !isDemo && (!online || incomplete(linkedVisits.status) || (!!legacyName && incomplete(legacyVisits.status)));
+  const partialPending = !isDemo && (!online || incomplete(pendingVisits.status));
+  const legacyHistoryNote = isDemo ? undefined : legacyName
+    ? 'Legacy notes saved under a different name or spelling may only appear in the clinic’s Consultation history.'
+    : 'Legacy notes can’t be verified for this chart. Review them in the clinic’s Consultation history.';
+
   const history = useMemo(() => currentDossierPatient
-    ? patientDossierHistory(currentDossierPatient, consultations, chronological, patientNames)
-    : { items: [], pending: [], uncertain: false }, [currentDossierPatient, consultations, chronological, patientNames]);
-  const moreConsultations = consultationPaging && (consultationPaging.status.hasMore || consultationPaging.status.error);
+    ? patientDossierHistory(currentDossierPatient, isDemo ? consultations : [
+      ...linkedVisits.records, ...legacyVisits.records.filter(visit => !visit.patientId?.trim()).sort(compareConsultationHistory),
+    ], !isDemo && linkedVisits.status.chronological, patientNames)
+    : { items: [], pending: [], uncertain: false },
+  [currentDossierPatient, isDemo, consultations, linkedVisits.records, linkedVisits.status.chronological, legacyVisits.records, patientNames]);
+  const focusedRecord = focusedVisit.records.find(visit => visit.patientId === dossierPatientId);
+  const extraHistory = currentDossierPatient && focusedRecord && !history.items.some(item =>
+    item.kind === 'visits' && item.visit.id === focusedRecord.id)
+    ? patientDossierHistory(currentDossierPatient, [focusedRecord]).items.find(item => item.kind === 'visits') : undefined;
+  const pending = isDemo ? history.pending : dossierPatientId
+    ? pendingVisitCharges([...pendingVisits.records].sort(compareConsultationHistory), dossierPatientId) : [];
+  const extraPending = focusedRecord && dossierPatientId && !pending.some(({ visit }) => visit.id === focusedRecord.id)
+    && pendingVisits.status.hasMore ? pendingVisitCharges([focusedRecord], dossierPatientId) : [];
+  const historyItems = extraHistory ? [...history.items, extraHistory].sort((a, b) =>
+    a.time === b.time ? 0 : (b.time ?? -Infinity) - (a.time ?? -Infinity)) : history.items;
+  const billingItems = [...extraPending, ...pending];
+  const focusedVisitStatus = focusVisitId && (focusedVisit.status.error
+    ? online ? <PageControls label="selected visit" status={focusedVisit.status} onLoad={focusedVisit.load} />
+      : <p role="alert" className="vc-note">{focusedVisit.status.error}</p>
+    : focusedVisit.status.loaded ? <p className="vc-note">
+      {focusedRecord ? 'No pending charge for the selected visit.' : 'The selected visit is no longer available.'}
+    </p> : <p role="status" className="vc-note">{online ? 'Checking the selected visit…' : 'Could not confirm the selected visit offline.'}</p>);
+  const pendingDossierFocus = useRef('');
+  useLayoutEffect(() => {
+    const target = pendingDossierFocus.current;
+    if (!target || !focusedRecord) return;
+    const expected = dossierView === 'History' ? `dossier-visit-${focusedRecord.id}`
+      : dossierView === 'Billing' ? billingVisitTarget(focusedRecord) : '';
+    if (target !== expected) return;
+    const element = dossierDialog.current?.querySelector<HTMLElement>(`#${CSS.escape(target)}`);
+    if (element) {
+      pendingDossierFocus.current = '';
+      element.focus();
+    }
+  });
 
   function openDossier(patient: PatientRecord, forVisit = false) {
+    dossierGeneration.current++;
+    setFocusedConsultation(undefined);
+    pendingDossierFocus.current = '';
     setLastDossierPatient(null);
     setSelectedPatient(patient);
     setIsEditing(false);
@@ -277,9 +328,12 @@ export const PatientRecordsView = ({
 
   function closeDossier() {
     if (isSavingPatient || pendingImages > 0) return;
+    dossierGeneration.current++;
     deleteDialog.current?.close();
     dossierDialog.current?.close();
     setShowFullReport(false);
+    setFocusedConsultation(undefined);
+    pendingDossierFocus.current = '';
     setIsEditing(false);
     setEditForm(null);
     setSelectedPatient(null);
@@ -307,10 +361,19 @@ export const PatientRecordsView = ({
   }
 
   function changeDossierView(view: DossierView, target?: string) {
+    pendingDossierFocus.current = '';
     setDossierView(view);
     if (view === 'History' && target && target !== 'dossier-visit-notes') setHistoryFilter('all');
     if (!target) dossierBody.current?.scrollTo({ top: 0 });
     else requestAnimationFrame(() => dossierDialog.current?.querySelector<HTMLElement>(`#${CSS.escape(target)}`)?.focus());
+  }
+  function openConsultationView(view: 'History' | 'Billing', visit: Consultation) {
+    const target = view === 'History' ? `dossier-visit-${visit.id}` : billingVisitTarget(visit);
+    changeDossierView(view, target);
+    if (!isDemo && visit.patientId === dossierPatientId) {
+      setFocusedConsultation({ selection, id: visit.id, view });
+      pendingDossierFocus.current = target;
+    }
   }
   const sanitizePhoneNumber = (value: string) => {
     return value.replace(/\D/g, '').slice(0, 15);
@@ -1032,6 +1095,7 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
               <section aria-labelledby="dossier-overview-title" hidden={dossierView !== 'Overview'} className="space-y-3 print:hidden">
                 <h3 id="dossier-overview-title" className="text-lg font-bold">Overview</h3>
                 <PatientDossierOverview patient={currentDossierPatient} history={history} partialHistory={partialHistory}
+                  legacyHistoryNote={legacyHistoryNote} pending={pending} partialPending={partialPending}
                   onOpen={changeDossierView} demoBookings={demoBookings} clinicId={clinicId} uid={staffUid} online={online} />
               </section>
 
@@ -1044,7 +1108,13 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                   appointmentId={linkedVisit?.patientId === currentDossierPatient.id ? linkedVisit.appointmentId : null}
                   initialOccurredAt={linkedVisit?.patientId === currentDossierPatient.id ? linkedVisit.occurredAt : undefined}
                   useClinicClock={!!clinicId && clinicId !== 'demo-clinic'}
-                  onSave={draft => onSaveConsultation(currentDossierPatient, draft)}
+                  onSave={async draft => {
+                    const generation = dossierGeneration.current;
+                    const saved = await onSaveConsultation(currentDossierPatient, draft);
+                    if (dossierGeneration.current !== generation) return false;
+                    if (saved && !isDemo && draft.operationId) setFocusedConsultation({ selection, id: draft.operationId, view: 'History' });
+                    return saved;
+                  }}
                   onClose={saved => {
                     if (!saved && visitPicker && pickerResult.current) {
                       closeDossier();
@@ -1075,43 +1145,54 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                 </div>
                 {historyFilter !== 'labs' && partialHistory &&
                   <p role="status" className="vc-note">Visit history is incomplete. More records may be available.</p>}
+                {historyFilter !== 'labs' && legacyHistoryNote && <p className="vc-note">{legacyHistoryNote}</p>}
                 {historyFilter !== 'labs' && history.uncertain &&
                   <p role="status" className="vc-note">Unverified legacy notes are excluded from this chart. Review them in the clinic’s Consultation history.</p>}
+                {historyFilter !== 'labs' && focusedConsultation?.view === 'History' &&
+                  !historyItems.some(item => item.kind === 'visits' && item.visit.id === focusVisitId) && focusedVisitStatus}
                 {(historyFilter === 'labs' || (!partialHistory && !history.uncertain)) &&
-                  !history.items.some(item => historyFilter === 'all' || item.kind === historyFilter) &&
-                  <p className={`vc-note ${history.items.length ? 'print:hidden' : ''}`}>No records in this view.</p>}
-                {history.items.map(item => (
+                  !historyItems.some(item => historyFilter === 'all' || item.kind === historyFilter) &&
+                  <p className={`vc-note ${historyItems.length ? 'print:hidden' : ''}`}>
+                    {legacyHistoryNote && historyFilter !== 'labs' ? 'No records found in the confirmed history.' : 'No records in this view.'}
+                  </p>}
+                {historyItems.map(item => (
                   <div key={item.target} className={historyFilter !== 'all' && item.kind !== historyFilter ? 'hidden print:block' : undefined}>
                     {item.kind === 'visits'
                        ? <VisitHistoryCard entry={item.visit} id={item.target} patient={currentDossierPatient}
                            onChangeVisit={canEdit ? (visit, change) => onChangeConsultation(currentDossierPatient, visit, change) : undefined}
                            onReturnStock={canEdit && onReturnVisitStock ? visit => onReturnVisitStock(currentDossierPatient, visit) : undefined}
-                           onReviewBilling={() => changeDossierView('Billing', billingVisitTarget(item.visit))} />
+                            onReviewBilling={() => openConsultationView('Billing', item.visit)} />
                       : <DossierLabCard lab={item.lab} id={item.target} triggerToast={triggerToast} />}
                   </div>
                 ))}
-                {moreConsultations && historyFilter !== 'labs' && <PageControls label="consultations"
-                  status={consultationPaging.status} onLoad={consultationPaging.load} />}
+                {online && historyFilter !== 'labs' && !isDemo && <>
+                  {(linkedVisits.status.hasMore || linkedVisits.status.error) && <PageControls label="visits"
+                    status={linkedVisits.status} onLoad={linkedVisits.load} />}
+                  {legacyName && (legacyVisits.status.hasMore || legacyVisits.status.error) && <PageControls label="legacy notes"
+                    status={legacyVisits.status} onLoad={legacyVisits.load} />}
+                </>}
               </section>
 
               <section aria-labelledby="dossier-billing-title" className={`space-y-4 ${dossierView !== 'Billing' ? 'hidden print:block' : ''}`}>
                 <h3 id="dossier-billing-title" tabIndex={-1} className="text-lg font-bold">Billing</h3>
                 <section aria-labelledby="dossier-pending-title" className="space-y-3 rounded-xl border border-outline-soft bg-panel p-4">
                   <h4 id="dossier-pending-title" className="text-sm font-bold">Pending visit charges</h4>
-                  {partialHistory && <p role="status" className="text-sm text-content-hint">Pending visit charges are based on incomplete history.</p>}
-                  {!history.pending.length && !partialHistory && <p className="text-sm text-content-hint">No pending visit charges.</p>}
-                  {history.pending.map(({ visit }) => (
+                  {focusedConsultation?.view === 'Billing' && !billingItems.some(({ visit }) => visit.id === focusVisitId) && focusedVisitStatus}
+                  {partialPending && <p role="status" className="text-sm text-content-hint">Pending visit charges may be incomplete.</p>}
+                  {!billingItems.length && !partialPending && <p className="text-sm text-content-hint">No pending visit charges.</p>}
+                  {billingItems.map(({ visit }) => (
                     <div key={visit.id} id={billingVisitTarget(visit)} tabIndex={-1} role="group" aria-labelledby={`${billingVisitTarget(visit)}-title`}
                       className="rounded-xl border border-outline-soft p-3">
                       <h5 id={`${billingVisitTarget(visit)}-title`} className="text-sm font-bold">{visitLabel(visit)}</h5>
                       <p className="text-xs text-content-hint">{visitDateLabel(visit)}</p>
                       <button type="button" className="vc-btn vc-btn-sm mt-2"
-                        onClick={() => changeDossierView('History', `dossier-visit-${visit.id}`)}>Open visit</button>
+                         onClick={() => openConsultationView('History', visit)}>Open visit</button>
                        <ConsultationActions patient={currentDossierPatient} visit={visit} billingOnly
                          onChangeVisit={canEdit ? (entry, change) => onChangeConsultation(currentDossierPatient, entry, change) : undefined} />
                     </div>
                   ))}
-                  {moreConsultations && <PageControls label="consultations" status={consultationPaging.status} onLoad={consultationPaging.load} />}
+                  {online && !isDemo && (pendingVisits.status.hasMore || pendingVisits.status.error) &&
+                    <PageControls label="pending charges" status={pendingVisits.status} onLoad={pendingVisits.load} />}
                 </section>
                 <WorkspacePatientBilling key={currentDossierPatient.id} patient={currentDossierPatient}
                   inventory={inventory} canEdit={canEdit} gateway={billingGateway} />

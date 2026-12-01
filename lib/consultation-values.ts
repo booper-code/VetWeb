@@ -100,13 +100,17 @@ export function indexPatientNames(patients: readonly Pick<PatientRecord, 'id' | 
   return names;
 }
 
+export function canAttributeLegacyConsultations(patient: PatientRecord, names?: ReadonlyMap<string, string | null>) {
+  return names?.get(patientNameKey(patient.name)) === patient.id;
+}
+
 export function consultationAttribution(
   consultation: Consultation, patient: PatientRecord, patientNames?: ReadonlyMap<string, string | null>,
 ) {
   if (consultation.patientId?.trim()) return consultation.patientId === patient.id ? 'linked' : 'other';
   const name = patientNameKey(patient.name);
   if (!name || patientNameKey(consultation.patient) !== name) return 'other';
-  return consultation.patientId == null && patientNames?.get(name) === patient.id ? 'legacy' : 'uncertain';
+  return consultation.patientId == null && canAttributeLegacyConsultations(patient, patientNames) ? 'legacy' : 'uncertain';
 }
 
 /**
