@@ -54,7 +54,6 @@ async function mountApp({ readPatient = async () => ({ exists: () => false }),
       mutateClinicalRecord: input => { calls.push(input); return pending.promise; },
     },
     '@/lib/consultations': { saveConsultation: consultationSave },
-    ...(consultationSave && { '@/lib/consultation-values': { consultationValidationError: () => null } }),
     '@/lib/billing': {
       commitBilling: input => { calls.push(input); return billingCommit ? billingCommit(input) : pending.promise; },
       acknowledgeBillingPayment: (operation, actor) => {
@@ -187,11 +186,23 @@ test('payment acknowledgement follows acceptance with the original operation and
 test('a delayed treatment result cannot overwrite newer confirmed stock', async () => {
   const pending = deferred();
   const newer = { ...item, revision: 5, stock: 7 };
+  const draft = {
+    patientId: patient.id,
+    occurredAt: '2026-11-25T12:00:00Z',
+    type: 'Consultation',
+    notes: 'Fictional stock visit',
+    staffUid: 'owner',
+    staffName: 'Fixture',
+    treatments: [{
+      id: item.itemCode, itemCode: item.itemCode, itemName: item.itemName,
+      category: 'Medicine', quantity: 2, unitPrice: item.sellingPrice, dose: '', notes: '',
+    }],
+  };
   const app = await mountApp({ inventorySeed: [newer], consultationSave: () => pending.promise });
   try {
     await app.tab('patients');
     let saving;
-    await act(async () => { saving = app.props.PatientRecordsView.onSaveConsultation(patient, {}); });
+    await act(async () => { saving = app.props.PatientRecordsView.onSaveConsultation(patient, draft); });
     await act(async () => {
       pending.resolve({ consultation, inventory: [{ ...item, revision: 4, stock: 8 }] });
       assert.equal(await saving, true);
