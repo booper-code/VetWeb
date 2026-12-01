@@ -52,33 +52,46 @@ Staging uses the **shared existing Firebase backend**. It is not an isolated
 data environment; use fictional records only. The ordinary Next build remains
 the default and `build:staging` is an opt-in static export.
 
-## Dependency review
+## Dependency review (updated 2026-12-01)
 
-The current audit is unchanged: 11 affected-package entries, 4 high and 7
-moderate, with 0 critical findings. These represent two underlying dependency
-chains, not eleven independently demonstrated application exploits. Re-run the
-audit (`npm audit`, `npm audit --omit=dev`) after dependency changes; the counts
-stayed the same through the latest install and build.
+`npm audit --omit=dev` reports **0 vulnerabilities**. The full `npm audit`
+still reports development-tooling findings (ESLint's `minimatch` and
+`cross-spawn` chains), which are not in the production dependency tree and are
+tracked separately from the override below.
 
-- **Runtime dependency tree:** Firebase 12.19.0 → Firestore 4.17.2 →
-  `@grpc/grpc-js` 1.9.16. The advisories concern gRPC server certificate
-  authorization and server error disclosure:
+- **Runtime dependency tree:** Firebase 12.19.0 → Firestore 4.17.2 normally
+  resolves `@grpc/grpc-js` 1.9.16. The advisories concern gRPC server
+  certificate authorization and server error disclosure:
   [GHSA-m9gg-hp2v-232j](https://github.com/advisories/GHSA-m9gg-hp2v-232j)
   and [GHSA-f596-whhp-79r4](https://github.com/advisories/GHSA-f596-whhp-79r4).
   The reviewed application uses browser Firebase imports and runs no gRPC
   server. The emulator test uses the Node Firestore build as a client.
   No exploitable application path was identified in this review; this is not
   proof of zero exposure. Reassess if server-side Firestore usage is added.
+- **Temporary override:** `package.json` overrides `@grpc/grpc-js` to 1.14.7
+  and `@grpc/proto-loader` to 0.8.1. Firestore 4.17.2 pins `@grpc/grpc-js` to
+  `~1.9.0`, which excludes every patched release, and no published Firebase
+  version contains the fix yet. These are the versions chosen upstream in
+  [firebase-js-sdk#10412](https://github.com/firebase/firebase-js-sdk/pull/10412).
+  This is a temporary transitive pin, not a blanket suppression: remove both
+  overrides once a published Firebase release depends on `@grpc/grpc-js`
+  >= 1.13.6 natively (the upstream fix was scheduled for 2026-12-09), then
+  reinstall and rerun both audit scopes. The Node Firestore path was verified
+  against the emulator, including `terminate()` with an active listener; the
+  browser path uses WebChannel and is unaffected.
 - **Development tree:** ESLint's TypeScript tooling → `minimatch` 10.2.6:
   [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249).
   The reported amplification path uses optimization level 2; the inspected
   tooling call uses the default level and trusted configuration. This reduces
-  demonstrated exposure but does not remove the vulnerable dependency.
+  demonstrated exposure but does not remove the vulnerable dependency. ESLint
+  also pulls `cross-spawn` 7.0.6
+  ([GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m)),
+  a Windows batch-file command-injection advisory confined to dev tooling.
 
 Do not run `npm audit fix --force`: its proposed Firebase downgrade to 9.14.0
-is not an acceptable remediation. No blanket audit suppression or untested
-transitive dependency override has been introduced. Track upstream fixes and
-rerun both audit scopes after dependency changes:
+is not an acceptable remediation. No blanket audit suppression has been
+introduced. Track upstream fixes and rerun both audit scopes after dependency
+changes:
 
 ```sh
 npm audit
