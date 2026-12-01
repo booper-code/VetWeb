@@ -546,10 +546,9 @@ service cloud.firestore {
         allow update: if auditedMutation('patients', patientId)
           && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['balance', 'billableItems', 'billing'])
             || patientBillingAdvanced(patientId));
-        allow delete: if auditedMutation('patients', patientId)
-          && !resource.data.keys().hasAny(['billing'])
-          && !existsAfter(/databases/$(database)/documents/clinics/$(clinicId)/patientVisitBilling/$(patientId))
-          && resource.data.get('balance', 0) == 0 && resource.data.get('billableItems', []) == [];
+        // Discharge retains the patient identity for clinical and financial history.
+        // Rules cannot check every linked record, including historical imports.
+        allow delete: if false;
       }
 
       match /patientVisitBilling/{patientId} {

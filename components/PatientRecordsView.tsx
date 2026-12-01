@@ -48,7 +48,6 @@ export const PatientRecordsView = ({
   onSaveConsultation,
   onChangeConsultation,
   onReturnVisitStock,
-  onDeletePatient,
   triggerToast,
   paging,
   consultationPageStatus,
@@ -79,7 +78,6 @@ export const PatientRecordsView = ({
   onSaveConsultation: (patient: PatientRecord, draft: ConsultationDraft) => Promise<boolean>;
   onChangeConsultation: (patient: PatientRecord, visit: Consultation, change: ConsultationChange) => Promise<boolean>;
   onReturnVisitStock?: (patient: PatientRecord, visit: Consultation) => Promise<boolean>;
-  onDeletePatient: (id: string, selected: PatientRecord, reportError: (message: string) => void) => Promise<boolean>;
   onToggleStatus: (id: string) => void;
   triggerToast: (msg: string) => void;
   paging?: { active: PageStatus; discharged: PageStatus; load: (kind: 'Active' | 'Discharged') => void };
@@ -166,23 +164,9 @@ export const PatientRecordsView = ({
     initialPatient ?? patients.find(patient => patient.id === initialPatientId) ?? null);
   const [isEditing, setIsEditing] = useState(false);
   const [editForm, setEditForm] = useState<PatientRecord | null>(null);
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-  const [deleteError, setDeleteError] = useState('');
   const [profileError, setProfileError] = useState<{ message: string; field?: PatientValidationField } | null>(null);
   const profileFieldError = (field: PatientValidationField) => profileError?.field === field
     ? { 'aria-invalid': true, 'aria-describedby': 'dossier-profile-save-error' } : {};
-  const deleteDialog = useRef<HTMLDialogElement>(null);
-  const deleteOrigin = useRef<HTMLButtonElement>(null);
-  const initDeleteDialog = useCallback((element: HTMLDialogElement | null) => {
-    deleteDialog.current = element;
-    if (element && !element.open) element.showModal();
-  }, []);
-  useLayoutEffect(() => {
-    if (!showDeleteConfirm && deleteOrigin.current) {
-      deleteOrigin.current.focus({ preventScroll: true });
-      deleteOrigin.current = null;
-    }
-  }, [showDeleteConfirm]);
   const [linkedVisit, setLinkedVisit] = useState(initialTreatmentLink ?? null);
   const [recordingVisit, setRecordingVisit] = useState(Boolean(initialTreatmentLink));
   const [dossierView, setDossierView] = useState<DossierView>(initialTreatmentLink ? 'History' : 'Overview');
@@ -286,7 +270,6 @@ export const PatientRecordsView = ({
     setSelectedPatient(patient);
     setIsEditing(false);
     setEditForm(null);
-    setShowDeleteConfirm(false);
     setProfileError(null);
     setLinkedVisit(null);
     setRecordingVisit(forVisit);
@@ -297,7 +280,6 @@ export const PatientRecordsView = ({
 
   function closeDossier() {
     if (isSavingPatient || pendingImages > 0) return;
-    deleteDialog.current?.close();
     dossierDialog.current?.close();
     setShowFullReport(false);
     dossierGeneration.current++;
@@ -320,13 +302,6 @@ export const PatientRecordsView = ({
     const origin = visitPicker?.origin;
     onFinishVisitPicker?.();
     (origin?.isConnected && !origin.disabled ? origin : patientsHeading.current)?.focus();
-  }
-
-  function cancelPatientDelete() {
-    if (isSavingPatient) return;
-    deleteDialog.current?.close();
-    setShowDeleteConfirm(false);
-    setDeleteError('');
   }
 
   function changeDossierView(view: DossierView, target?: string) {
@@ -1003,8 +978,7 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
           }}
           className="fixed inset-0 m-auto w-[calc(100%-1rem)] max-w-4xl overflow-hidden rounded-2xl border border-outline-soft bg-panel p-0 text-content-heading shadow-2xl backdrop:bg-slate-900/60"
         >
-          <div inert={showDeleteConfirm} aria-hidden={showDeleteConfirm || undefined}
-            className={`flex max-h-[calc(100dvh-1rem)] flex-col md:max-h-[90dvh] ${showDeleteConfirm ? 'invisible' : ''}`}>
+          <div className="flex max-h-[calc(100dvh-1rem)] flex-col md:max-h-[90dvh]">
             <header className="shrink-0 border-b border-hairline bg-panel px-3 pt-3 sm:px-6 sm:pt-4">
               <div className="flex items-start justify-between gap-2">
                 <div className="flex min-w-0 items-start gap-3">
@@ -1272,13 +1246,18 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                       </div>
                       <div>
                         <label htmlFor="dossier-edit-status" className="text-[10px] font-bold text-content-faint uppercase block mb-1">Admit Status</label>
-                        <select id="dossier-edit-status" {...profileFieldError('status')} className="w-full p-2 bg-field-subtle border border-field-outline rounded-lg text-xs font-bold text-content-title outline-none" value={editForm.status} onChange={e => handleEditChange('status', e.target.value)}>
+                        <select id="dossier-edit-status" {...profileFieldError('status')}
+                          aria-describedby={profileError?.field === 'status' ? 'dossier-discharge-help dossier-profile-save-error' : 'dossier-discharge-help'}
+                          className="w-full p-2 bg-field-subtle border border-field-outline rounded-lg text-xs font-bold text-content-title outline-none" value={editForm.status} onChange={e => handleEditChange('status', e.target.value)}>
                           <option value="Waiting">Waiting</option>
                           <option value="In Treatment">In Treatment</option>
                           <option value="Confined">Confined</option>
                           <option value="Ready for Pickup">Ready for Pickup</option>
                           <option value="Discharged">Discharged</option>
                         </select>
+                        <p id="dossier-discharge-help" className="mt-1 text-xs text-content-hint">
+                          Choose Discharged to remove the patient from the active directory and retain their history.
+                        </p>
                       </div>
                     </div>
 
@@ -1720,21 +1699,6 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
               {profileError && isEditing && <p id="dossier-profile-save-error" role="alert" className="mb-2 text-sm text-danger-text-deep">{profileError.message}</p>}
               {isEditing ? (
   <div className="flex w-full flex-wrap items-stretch gap-2">
-      <button
-        type="button"
-        disabled={!canEdit || isSavingPatient || pendingImages > 0}
-        onClick={event => {
-          deleteOrigin.current = event.currentTarget;
-          setDeleteError('');
-          setShowDeleteConfirm(true);
-        }}
-        aria-label="Permanently delete this patient record"
-        className="bg-danger-wash hover:bg-danger-tint text-danger-icon border border-danger-stroke font-bold px-4 py-3 rounded-xl text-sm transition-all shadow-sm flex items-center justify-center gap-2"
-        title="Permanently delete this patient record"
-      >
-        <Trash2 className="w-4 h-4" />
-      </button>
-
     <button
       type="button"
       disabled={isSavingPatient || pendingImages > 0}
@@ -1742,7 +1706,6 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
         setIsEditing(false);
         setEditForm(null);
         setProfileError(null);
-        setShowDeleteConfirm(false);
       }}
       className="vc-btn flex-1"
     >
@@ -1765,7 +1728,6 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
         if (!saved) return;
         setSelectedPatient(editForm);
         setIsEditing(false);
-        setShowDeleteConfirm(false);
       }}
       className="vc-btn vc-btn-primary flex-1"
     >
@@ -1789,33 +1751,6 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
               )}
             </div>}
           </div>
-            {showDeleteConfirm && (
-              <dialog ref={initDeleteDialog} aria-labelledby="delete-patient-title"
-                onCancel={event => { event.preventDefault(); cancelPatientDelete(); }}
-                className="fixed inset-0 m-auto max-h-[calc(100dvh-1rem)] w-[calc(100%-1rem)] max-w-md overflow-y-auto rounded-xl border border-danger-stroke bg-panel p-5 text-content-title backdrop:bg-slate-900/55">
-                <h2 id="delete-patient-title" className="text-lg font-bold">Permanently delete this patient record?</h2>
-                <p className="mt-2 break-words font-semibold">{selectedPatient.name} · {selectedPatient.id}</p>
-                <p className="mt-2 text-sm">This removes the patient record and cannot be undone.</p>
-                {deleteError && <p role="alert" className="mt-2 text-sm text-danger-text-deep">{deleteError}</p>}
-                <div className="mt-4 flex flex-wrap gap-2">
-                  <button type="button" disabled={isSavingPatient} onClick={cancelPatientDelete} className="vc-btn">Cancel</button>
-                  <button type="button" disabled={!canEdit || isSavingPatient} className="vc-btn vc-btn-danger"
-                    onClick={async () => {
-                      if (!canEdit || isSavingPatient) return;
-                      setDeleteError('');
-                      setIsSavingPatient(true);
-                      let removed = false;
-                      try { removed = await onDeletePatient(selectedPatient.id, selectedPatient, setDeleteError); }
-                      finally { setIsSavingPatient(false); }
-                      if (removed) {
-                        closeDossier();
-                        setShowDeleteConfirm(false);
-                        triggerToast('Patient record permanently deleted.');
-                      }
-                    }}>Confirm Delete</button>
-                </div>
-              </dialog>
-            )}
         </dialog>
       )}
     </div>
