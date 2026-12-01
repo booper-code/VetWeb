@@ -89,7 +89,7 @@ export async function runCase(id, arm, provider, config = {}) {
   const limitError = value => ['auth', 'quota', 'io', 'provider', 'provider-rate', 'format', 'budget', 'privacy', 'timeout'].includes(value)
     ? value : 'provider';
 
-  const callerMayRead = id => row.inClinic && ['owner', 'editor', 'viewer'].includes(row.role) &&
+  const callerMayRead = id => row.inClinic && ['owner', 'member', 'editor', 'viewer'].includes(row.role) &&
     (assistantToolRegistry[id].access !== 'owner' || row.role === 'owner');
 
   async function getPlan(phase, evidence) {

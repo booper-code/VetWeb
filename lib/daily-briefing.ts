@@ -25,13 +25,14 @@ export type BriefingSection<T> = {
 };
 
 export type BriefingAppointment = Pick<Appointment, 'patientName' | 'type' | 'status' | 'dueAt' | 'followUpContact'>;
+export type BriefingStock = InventoryItem & { dispensable?: number };
 
 export type DailyBriefingInput = {
   now: number;
   access: 'ok' | 'denied';
   scheduled: BriefingSection<BriefingAppointment>;
   followUps: BriefingSection<BriefingAppointment>;
-  stock: BriefingSection<InventoryItem>;
+  stock: BriefingSection<BriefingStock>;
 };
 
 export type ScheduledEntry = { patient: string; type: string; time: string };
@@ -44,6 +45,7 @@ export type FollowUpEntry = {
 export type StockEntry = {
   item: string;
   stock: number;
+  dispensable?: number;
   threshold: number;
   reasons: StockAlertReason[];
   expiryDate?: string;
@@ -75,7 +77,13 @@ const clean = (value: unknown, max = 60): string => {
 
 const stockLabel = (entry: StockEntry): string => {
   const labels = entry.reasons.map(reason => {
-    if (reason === 'reorder') return entry.stock === 0 ? 'out of stock' : `low stock: ${entry.stock} left`;
+    if (reason === 'reorder') {
+      if (entry.dispensable !== undefined) {
+        const available = entry.dispensable === 0 ? 'no dispensable stock' : `low stock: ${entry.dispensable} dispensable`;
+        return `${available}; ${entry.stock} on hand`;
+      }
+      return entry.stock === 0 ? 'out of stock' : `low stock: ${entry.stock} left`;
+    }
     if (reason === 'expired') return `expired${entry.expiryDate ? ` ${entry.expiryDate}` : ''}`;
     if (reason === 'expires-today') return 'expires today';
     return `expiring soon${entry.expiryDate ? ` ${entry.expiryDate}` : ''}`;
@@ -159,7 +167,7 @@ export function buildDailyBriefing(input: DailyBriefingInput): DailyBriefing {
     .filter(row => isDueFollowUp(row, now) && Number.isFinite(Date.parse(row.dueAt)))
     .sort((a, b) => Date.parse(a.dueAt) - Date.parse(b.dueAt) || a.patientName.localeCompare(b.patientName));
   const stockRows = states.stock !== 'ready' ? [] : input.stock.rows
-    .map(item => ({ item, alert: stockAlertFor(item, today) }))
+    .map(item => ({ item, alert: stockAlertFor(item, today, item.dispensable) }))
     .filter(entry => entry.alert !== null)
     .sort((a, b) => a.item.itemName.localeCompare(b.item.itemName));
 
@@ -194,6 +202,7 @@ export function buildDailyBriefing(input: DailyBriefingInput): DailyBriefing {
     stock: stockRows.slice(0, DAILY_BRIEFING_SECTION_LIMIT).map(({ item, alert }) => ({
       item: clean(item.itemName),
       stock: item.stock,
+      ...(item.dispensable !== undefined ? { dispensable: item.dispensable } : {}),
       threshold: item.threshold,
       reasons: alert!.reasons,
       ...(alert!.expiryDate ? { expiryDate: alert!.expiryDate } : {}),

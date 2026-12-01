@@ -29,6 +29,17 @@ const item = (overrides = {}) => ({
   stock: 10, threshold: 5, buyingPrice: 1, sellingPrice: 2, ...overrides,
 });
 
+test('lot-tracked stock alerts use dispensable units and distinguish them from stock on hand', () => {
+  const briefing = buildDailyBriefing(input({
+    stock: section([
+      item({ itemName: 'Held', inventoryLotVersion: 1, stock: 10, dispensable: 0 }),
+      item({ itemName: 'Some held', inventoryLotVersion: 1, stock: 10, dispensable: 3 }),
+    ]),
+  }));
+  assert.match(briefing.text, /Held \(no dispensable stock; 10 on hand\)/);
+  assert.match(briefing.text, /Some held \(low stock: 3 dispensable; 10 on hand\)/);
+});
+
 test('Manila day boundary decides today, due today and overdue', () => {
   const briefing = buildDailyBriefing(input({
     scheduled: section([

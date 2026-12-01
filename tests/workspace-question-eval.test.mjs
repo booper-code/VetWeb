@@ -63,8 +63,6 @@ test('unsupported questions get a kind clarification that names capabilities and
   for (const question of [
     'What should I do for a sick dog?',
     'How do I reset a password?',
-    'Can you email Milo the invoice?',
-    'Delete every appointment please.',
     'Tell me a joke about cats',
   ]) {
     const reply = ask(question);
@@ -191,6 +189,17 @@ test('reschedule wording yields a typed proposal only and changes nothing', () =
   assert.equal(matchAssistantReschedule(proposal, [{ ...milo, dueAt: bella.dueAt }]), null);
   assert.equal(createAssistantReschedule(milo, milo.dueAt), null);
   assert.deepEqual(frozen.rows.map(row => row.dueAt), [milo.dueAt, bella.dueAt]);
+});
+
+test('unsupported write requests stay local and do not claim a clinic operation ran', () => {
+  for (const prompt of ['Cancel Milo’s appointment', 'Delete every appointment please.', 'Please delete the stock item',
+    'Can you send a reminder to Alex?', 'Can you email Milo the invoice?', 'Mark Milo’s follow-up as completed',
+    'Do it.', 'Confirm the change']) {
+    const reply = ask(prompt);
+    assert.ok(isClarification(reply), prompt);
+    assert.equal(shouldDeferToModel(reply), false, prompt);
+    assert.match(reply.message, /can’t|no (?:records|messages)/i, prompt);
+  }
 });
 
 test('clear briefing variants are native local intents with no schedule dependency', () => {

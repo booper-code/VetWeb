@@ -11,6 +11,7 @@
 import { billingLocalTime } from '@/lib/billing-values';
 import { normalizeClinicRole } from '@/lib/clinic-role';
 import { isExpiryDate, isReorderDue, isStockedCategory } from '@/lib/stock-alert-values';
+import { consultationFromDocument, inventoryFromDocument } from '@/lib/clinic-pages';
 
 export type FieldType = 'string' | 'number' | 'boolean' | 'date' | 'enum';
 export type RequiredRole = 'member';
@@ -326,10 +327,11 @@ function timestampMs(raw: unknown): number {
 /** Convert one Firestore-like document into a projected, allowlisted row. */
 export function projectQueryRow(table: TableId, id: string, data: Record<string, unknown>): QueryRow {
   const spec = CLINIC_TABLES[table];
+  const values: Record<string, unknown> = table === 'inventory' ? { ...inventoryFromDocument(id, data) } : data;
   const row: QueryRow = {};
   for (const [field, type] of Object.entries(spec.fields)) {
-    if (field === 'id') continue;
-    const raw = data[field];
+    if (field === 'id' || (table === 'billingEntries' && field === 'reversed')) continue;
+    const raw = values[field];
     switch (type) {
       case 'number':
         // Mirror patientFromDocument: modern balances live in billing.balanceMinor.
@@ -359,9 +361,15 @@ export function projectQueryRow(table: TableId, id: string, data: Record<string,
   }
   if (Object.hasOwn(spec.fields, 'id')) row.id = id;
   if (spec.derived?.includes('treatmentCount')) {
-    row.treatmentCount = Array.isArray(data.treatments) ? data.treatments.length : 0;
+    const visit = consultationFromDocument(id, data);
+    row.status = visit.status;
+    row.treatmentCount = visit.treatments?.length ?? 0;
+  }
+  if (table === 'billingEntries' && row.kind === 'reversal' && typeof data.originalEntryId === 'string') {
+    row.originalEntryId = data.originalEntryId;
   }
   if (table === 'inventory') {
+    if (data.inventoryRetired === true) row.inventoryRetired = true;
     if (!isExpiryDate(row.expiryDate)) row.expiryDate = '';
     row.reorderDue = isStockedCategory(row.category) && typeof row.stock === 'number' &&
       typeof row.threshold === 'number' && isReorderDue(row.stock, row.threshold);
@@ -395,11 +403,14 @@ function compare(a: QueryRow, b: QueryRow, sort: SortKey): number {
   else if (typeof av === 'boolean' && typeof bv === 'boolean') result = Number(av) - Number(bv);
   else {
     const as = String(av), bs = String(bv);
-    if (sort.field.endsWith('At') || sort.field.endsWith('Date')) result = Date.parse(as) - Date.parse(bs);
-    else result = as.localeCompare(bs);
+    if (fieldEndsInDate(sort.field)) {
+      const left = Date.parse(as), right = Date.parse(bs);
+      if (!Number.isFinite(left) || !Number.isFinite(right)) {
+        return Number(!Number.isFinite(left)) - Number(!Number.isFinite(right));
+      }
+      result = left - right;
+    } else result = as.localeCompare(bs);
   }
-  // Deterministic ascending id tie-break; direction applies to the metric only.
-  if (result === 0) return String(a.id ?? '').localeCompare(String(b.id ?? ''));
   return sort.direction === 'asc' ? result : -result;
 }
 
@@ -412,6 +423,7 @@ function speciesKey(value: Scalar): Scalar {
 }
 
 function matches(table: TableId, row: QueryRow, filter: Filter): boolean {
+  if (table === 'billingEntries' && filter.field === 'reversed' && typeof row.reversed !== 'boolean') return false;
   const value = row[filter.field] ?? '';
   const same = (candidate: Scalar | undefined) => candidate !== undefined &&
     (table === 'patients' && filter.field === 'species'
@@ -451,21 +463,22 @@ function rankMessage(plan: QueryPlan, rows: QueryRow[], complete: boolean): stri
   if (!top) return `No ${CLINIC_TABLES[plan.table].label} matched${complete ? '' : ' among the records checked'}.`;
   if (plan.table === 'inventory' && field === 'stock') {
     const limit = plan.limit ?? 1;
-    return `${rows.length} stocked items with the ${sort?.direction === 'asc' ? 'lowest' : 'highest'} stock` +
+    return `${rows.length} stocked items with the ${sort?.direction === 'asc' ? 'lowest' : 'highest'} stock on hand` +
       (complete ? '.' : ' among the records checked.') +
       (rows.length < limit ? ` Fewer than ${limit} matched.` : rows.length > limit ? ' Ties at the cutoff are included.' : '');
   }
   const value = top[field];
+  const shared = rows.filter(row => metric(row, sort) === metric(top, sort)).length;
   let statement: string;
   if (isLength) {
     const length = String(value).length;
     const adjective = sort?.direction === 'asc' ? 'shortest' : 'longest';
     statement = `The ${adjective} ${fieldLabel(field)} is "${String(value)}" (${length} characters).`;
-    if (rows.length > 1) statement += ` ${rows.length} ${fieldLabel(field)}s share this length.`;
+    if (shared > 1) statement += ` ${shared} shown ${fieldLabel(field)}s share this length.`;
   } else {
     const adjective = sort?.direction === 'asc' ? 'lowest' : 'highest';
     statement = `The ${adjective} ${fieldLabel(field)} is ${String(value)}.`;
-    if (rows.length > 1) statement += ` ${rows.length} records share it.`;
+    if (shared > 1) statement += ` ${shared} shown records share it.`;
   }
   return statement + (complete ? '' : ' Only the first records were checked, so this is not necessarily the clinic-wide extreme.');
 }
@@ -477,8 +490,8 @@ function resultMessage(plan: QueryPlan, outcome: Omit<QueryOutcome, 'message'>, 
     : plan.table === 'consultations' && hasFilter('treatmentCount', 'gt', 0) ? 'consultations with treatment entries'
     : plan.table === 'appointments' && hasFilter('type', 'eq', 'Follow-up') && plan.fields?.includes('outreachStatus') ? 'overdue follow-ups'
     : plan.table === 'appointments' && plan.fields?.includes('manilaDueTime') ? 'scheduled appointments (Manila time)'
-    : plan.table === 'inventory' && hasFilter('expiryDate', 'lt') ? 'expired stocked items with recorded expiry dates'
-    : plan.table === 'inventory' && hasFilter('expiryDate', 'gte') ? 'stocked items expiring in the requested Manila date window with recorded expiry dates'
+    : plan.table === 'inventory' && hasFilter('expiryDate', 'lt') ? 'stocked items with an expired catalog expiry date'
+    : plan.table === 'inventory' && hasFilter('expiryDate', 'gte') ? 'stocked items with a catalog expiry date in the requested Manila date window'
     : CLINIC_TABLES[plan.table].label;
   const scope = outcome.complete ? '' : ' among the records checked';
   switch (plan.op) {
@@ -491,7 +504,7 @@ function resultMessage(plan: QueryPlan, outcome: Omit<QueryOutcome, 'message'>, 
         : `No matching ${label} found${scope}.`) + (outcome.complete ? '' : incompleteNote);
     case 'sum':
       if (plan.table === 'inventory' && plan.sumField === 'stock') {
-        return `${(outcome.sum ?? 0).toLocaleString('en-PH')} stock units across ${matched} stocked entries${scope}; non-stock services and grooming are excluded.` +
+        return `${(outcome.sum ?? 0).toLocaleString('en-PH')} stock units on hand across ${matched} stocked entries${scope}; retired items, services and grooming are excluded.` +
           (outcome.complete ? '' : incompleteNote);
       }
       return `The total ${fieldLabel(plan.sumField ?? '')} across ${matched} ${label}${scope} is ${(outcome.sum ?? 0).toLocaleString('en-PH')}.` +
@@ -509,18 +522,32 @@ function resultMessage(plan: QueryPlan, outcome: Omit<QueryOutcome, 'message'>, 
 export function executeClinicQuery(plan: QueryPlan, source: QuerySource): QueryOutcome {
   const base = { table: plan.table, op: plan.op, rows: [] as QueryRow[], count: 0, scanned: 0, complete: false, truncated: false };
   if (source.status === 'denied') {
-    return { ...base, status: 'denied', message: 'That area is not available to your clinic role. No records were read.' };
+    return { ...base, status: 'denied', message: 'That area is not available to your clinic role. No records are shown.' };
   }
   if (source.status === 'unavailable') {
     return { ...base, status: 'unavailable', message: 'Clinic records could not be verified right now. This does not mean there were no results.' };
   }
 
-  const stockScoped = plan.table === 'inventory' && (plan.sumField === 'stock' ||
-    plan.sort?.some(sort => sort.field === 'stock') || plan.filter?.some(filter => filter.field === 'stock'));
-  const filtered = source.rows.filter(row => (!stockScoped || isStockedCategory(row.category)) &&
+  const usesField = (field: FieldId) => plan.sumField === field || plan.groupBy === field ||
+    plan.sort?.some(sort => sort.field === field) || plan.filter?.some(filter => filter.field === field);
+  const fields = plan.fields ?? Object.keys(CLINIC_TABLES[plan.table].fields);
+  let sourceRows = source.rows;
+  if (plan.table === 'billingEntries' && (usesField('reversed') ||
+    ((plan.op === 'list' || plan.op === 'rank') && fields.includes('reversed')))) {
+    const reversedIds = new Set(source.rows.filter(row => row.kind === 'reversal').map(row => row.originalEntryId));
+    sourceRows = source.rows.map(row => reversedIds.has(row.id) ? { ...row, reversed: true }
+      : source.complete ? { ...row, reversed: false } : row);
+  }
+  const stockScoped = plan.table === 'inventory' && ['stock', 'reorderDue', 'expiryDate'].some(usesField);
+  const filtered = sourceRows.filter(row => (!stockScoped || (row.inventoryRetired !== true && isStockedCategory(row.category))) &&
     (plan.filter ?? []).every(filter => matches(plan.table, row, filter)));
-  const sorted = [...filtered];
-  for (const key of [...(plan.sort ?? [])].reverse()) sorted.sort((a, b) => compare(a, b, key));
+  const sorted = plan.sort?.length ? filtered.sort((a, b) => {
+    for (const key of plan.sort ?? []) {
+      const result = compare(a, b, key);
+      if (result !== 0) return result;
+    }
+    return String(a.id ?? '').localeCompare(String(b.id ?? ''));
+  }) : filtered;
   const complete = source.complete;
   let truncated = !complete;
 
@@ -533,7 +560,6 @@ export function executeClinicQuery(plan: QueryPlan, source: QuerySource): QueryO
       break;
     }
     case 'list': {
-      const fields = plan.fields ?? Object.keys(CLINIC_TABLES[plan.table].fields);
       rows = sorted.slice(0, plan.limit ?? 20).map(row =>
         Object.fromEntries(fields.map(field => [field, row[field] ?? ''])) as QueryRow);
       break;
@@ -584,9 +610,14 @@ export function executeClinicQuery(plan: QueryPlan, source: QuerySource): QueryO
     truncated,
     ...(sumTotal !== undefined ? { sum: sumTotal } : {}),
   };
-  const message = resultMessage(plan, outcome, filtered.length);
-  return { ...outcome, rows: plan.op === 'rank' && plan.fields
-    ? rows.map(row => Object.fromEntries(plan.fields!.map(field => [field, row[field] ?? ''])))
+  const inventoryNote = plan.table !== 'inventory' ? ''
+    : (usesField('expiryDate') || plan.fields?.includes('expiryDate'))
+      ? ' The catalog shows the earliest recorded expiry or legacy warning. Check Stock alerts for individual lots.'
+      : usesField('reorderDue') ? ' Reorder here uses stock on hand. Check Stock alerts for dispensable stock.'
+      : plan.op === 'count' && !stockScoped ? ' Catalog counts include retained retired entries.' : '';
+  const message = resultMessage(plan, outcome, filtered.length) + inventoryNote;
+  return { ...outcome, rows: plan.op === 'rank'
+    ? rows.map(row => Object.fromEntries(fields.map(field => [field, row[field] ?? ''])))
     : rows, message };
 }
 

@@ -148,9 +148,17 @@ export function evaluateWorkspaceQuestion(input: string, schedule: AssistantSche
   if (isDailyBriefingQuestion(input)) return { kind: 'daily-briefing' };
   if (input.length <= MAX_INPUT && !/[\r\n]/.test(input.trim())) {
     const text = normalize(input).replace(/[?.!]+$/, '').trim().replace(/,? please$/, '');
-    if (/^(?:(?:can|could|would) you |please )?(?:(?:text|sms|email|call|message|contact|notify)\b|send (?:an? |the )?(?:text|sms|email|message|reminder)\b)/.test(text) &&
-        /\b(?:owners?|clients?)\b/.test(text)) {
+    const command = text.replace(/^(?:(?:can|could|would) you )?(?:please )?/, '');
+    if (/^send (?:an? |the )?(?:text|sms|email|message|reminder|invoice|receipt)\b/.test(command) ||
+      (/^(?:text|sms|email|call|message|contact|notify)\b/.test(command) && /\b(?:owners?|clients?|invoices?|receipts?|reminders?)\b/.test(command))) {
       return clarify('I can’t send messages or log outreach. Use Appointments to review the visit and record outreach manually where available.');
+    }
+    if (/^(?:do it|(?:confirm|approve|apply|save)(?: (?:it|(?:the )?(?:draft|change)))?)$/.test(command)) {
+      return clarify('Each question is independent. No records were changed. Review and confirm any draft in the appointment editor.');
+    }
+    if (/^(?:cancel|delete|remove|book|schedule|create|edit|update|mark|save|record|post)\b/.test(command) &&
+      /\b(?:appointments?|visits?|checkups?|follow[- ]?ups?|patients?|stock|inventory|payments?|charges?)\b/.test(command)) {
+      return clarify('I can’t make that change from chat. No records were changed. Use the relevant clinic screen to review and confirm it.');
     }
     if (/^(?:what (?:were|are|was|is)|(?:show|give|tell) me|(?:can|could) you (?:show|give|tell) me|read|list)\b/.test(text) &&
         /\b(?:lab (?:findings|results)|soap notes?|clinical notes?)\b/.test(text)) {

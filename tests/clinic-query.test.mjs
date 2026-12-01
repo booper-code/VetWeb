@@ -25,9 +25,77 @@ const plan = value => {
 const run = (value, source) => executeClinicQuery(plan(value), source);
 const ok = rows => ({ status: 'ok', rows, complete: true });
 
+test('inventory queries exclude retired items and label stock as on hand', () => {
+  const source = ok([
+    projectQueryRow('inventory', 'retired', { itemName: 'Retired', category: 'Medicine', stock: 50, inventoryRetired: true }),
+    projectQueryRow('inventory', 'active', { itemName: 'Active', category: 'Medicine', stock: 12, inventoryLotVersion: 1 }),
+  ]);
+  const result = run({ table: 'inventory', op: 'sum', sumField: 'stock' }, source);
+  assert.equal(result.sum, 12);
+  assert.match(result.message, /on hand/);
+  assert.equal(run({ table: 'inventory', op: 'count' }, source).count, 2, 'catalog count includes retained entries');
+});
+
+test('inventory results use the catalog document ID and normalize legacy categories', () => {
+  const source = ok([projectQueryRow('inventory', 'MED-1', { itemCode: 'STALE', itemName: 'Sample', stock: 4 })]);
+  assert.deepEqual(run({ table: 'inventory', op: 'list', fields: ['itemCode', 'category', 'stock'] }, source).rows,
+    [{ itemCode: 'MED-1', category: 'Supplies', stock: 4 }]);
+});
+
+test('multi-key sorting uses the secondary key before the document ID', () => {
+  const source = ok([
+    projectQueryRow('patients', 'A', { name: 'Zebra', species: 'Canine' }),
+    projectQueryRow('patients', 'B', { name: 'Alfie', species: 'Canine' }),
+    projectQueryRow('patients', 'C', { name: 'Fido', species: 'Canine' }),
+  ]);
+  const result = run({ table: 'patients', op: 'list', fields: ['name'],
+    sort: [{ field: 'species', direction: 'asc' }, { field: 'name', direction: 'asc' }] }, source);
+  assert.deepEqual(result.rows.map(row => row.name), ['Alfie', 'Fido', 'Zebra']);
+});
+
+test('a rank result does not describe distinct values as ties', () => {
+  const source = ok([
+    projectQueryRow('patients', 'A', { name: 'Alfie' }),
+    projectQueryRow('patients', 'B', { name: 'Milo' }),
+  ]);
+  const result = run({ table: 'patients', op: 'rank', limit: 2,
+    sort: [{ field: 'name', transform: 'length', direction: 'desc' }] }, source);
+  assert.equal(result.rows.length, 2);
+  assert.doesNotMatch(result.message, /share this length/);
+});
+
+test('date sorting orders known dates and leaves missing dates last', () => {
+  const source = ok(['2026-04-01', '', '2026-02-01'].map((expiryDate, i) =>
+    projectQueryRow('inventory', String(i), { itemCode: String(i), category: 'Medicine', expiryDate })));
+  const result = run({ table: 'inventory', op: 'list', fields: ['itemCode'],
+    sort: [{ field: 'expiryDate', direction: 'asc' }] }, source);
+  assert.deepEqual(result.rows.map(row => row.itemCode), ['2', '0', '1']);
+});
+
+test('billing queries verify reversal state from ledger entries and do not assume an incomplete read is unreversed', () => {
+  const rows = [
+    projectQueryRow('billingEntries', 'charge-a', { kind: 'charge' }),
+    projectQueryRow('billingEntries', 'charge-b', { kind: 'charge' }),
+    projectQueryRow('billingEntries', 'reversal-a', { kind: 'reversal', originalEntryId: 'charge-a' }),
+  ];
+  const filter = value => ({ table: 'billingEntries', op: 'list', fields: ['id', 'reversed'],
+    filter: [{ field: 'reversed', op: 'eq', value }] });
+  assert.deepEqual(run(filter(true), ok(rows)).rows, [{ id: 'charge-a', reversed: true }]);
+  assert.deepEqual(run(filter(false), { status: 'ok', rows, complete: false }).rows, []);
+});
+
+test('consultation query counts recorded treatment details before catalog aggregation', () => {
+  const source = ok([projectQueryRow('consultations', 'visit', {
+    treatments: [{ itemCode: 'MED-1', quantity: 2 }],
+    treatmentDetails: [{ id: 'one', itemCode: 'MED-1' }, { id: 'two', itemCode: 'MED-1' }],
+  })]);
+  assert.deepEqual(run({ table: 'consultations', op: 'list', fields: ['treatmentCount'] }, source).rows,
+    [{ treatmentCount: 2 }]);
+});
+
 test('expiry and overdue comparisons exclude missing or invalid dates', () => {
   const source = ok(['', '2026-02-30', '2026-02-01', '2026-03-05'].map((expiryDate, i) =>
-    projectQueryRow('inventory', String(i), { itemCode: String(i), expiryDate })));
+    projectQueryRow('inventory', String(i), { itemCode: String(i), category: 'Medicine', expiryDate })));
   const result = run({ table: 'inventory', op: 'list', fields: ['itemCode'],
     filter: [{ field: 'expiryDate', op: 'lt', value: '2026-03-01' }] }, source);
   assert.deepEqual(result.rows, [{ itemCode: '2' }]);
@@ -88,7 +156,7 @@ test('projection drops notes, owner contact, clinical and financial payload fiel
   for (const secret of ['ownerContact', 'ownerEmail', 'notes', 'labResults', 'billing', 'reason', 'pictures']) {
     assert.equal(row[secret], undefined);
   }
-  const visit = projectQueryRow('consultations', 'C-1', { patient: 'Milo', treatments: [{ id: 'a' }, { id: 'b' }], notes: 'secret' });
+  const visit = projectQueryRow('consultations', 'C-1', { patient: 'Milo', treatments: [{ itemCode: 'a' }, { itemCode: 'b' }], notes: 'secret' });
   assert.equal(visit.treatmentCount, 2);
   assert.equal(visit.notes, undefined);
 
@@ -119,7 +187,7 @@ test('four-patient longest and shortest name over the full directory, with rank 
   const tieResult = run({ table: 'patients', op: 'rank',
     sort: [{ field: 'name', transform: 'length', direction: 'desc' }], limit: 1, includeTies: true }, ok(tied));
   assert.deepEqual(tieResult.rows.map(row => row.name), ['BB Mango', 'QA Mango']);
-  assert.match(tieResult.message, /2 names share this length/);
+  assert.match(tieResult.message, /2 shown names share this length/);
 });
 
 test('generic operations: count, filter, list, sort/limit, sum and group', () => {

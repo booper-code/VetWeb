@@ -48,7 +48,8 @@ function ClinicQueryOutcome({ outcome }: { outcome: QueryOutcome }) {
         <table className="vc-table w-full text-left text-xs">
           <thead><tr>{columns.map(key => <th key={key} scope="col" className="px-2 py-1">{key}</th>)}</tr></thead>
           <tbody>{outcome.rows.slice(0, 12).map((row, index) => <tr key={index}>
-            {columns.map(key => <td key={key} className="px-2 py-1">{String(row[key] ?? '')}</td>)}
+            {columns.map(key => <td key={key} className="px-2 py-1">{key === 'reversed' && row[key] === ''
+              ? 'Could not verify' : String(row[key] ?? '')}</td>)}
           </tr>)}</tbody>
         </table>
       </div>
@@ -345,7 +346,7 @@ export function WorkspaceAssistant({ schedule, canEdit, onNavigate, onReview, on
           {lookup && ('error' in lookup ? <p role="status">{toolErrors[lookup.error]}</p>
             : lookup.tool === 'inventory-count' ? <>
               <p role="status">{inventoryCountMessage(lookup.count)}</p>
-              <p className="vc-note">Counts medicines, supplies, services, and grooming entries. It does not add up stock quantities.</p>
+              <p className="vc-note">Counts catalog entries, including retained retired items. It does not add up stock quantities.</p>
               <button type="button" className="vc-btn vc-btn-sm" onClick={() => go('inventory')}>Open Inventory</button>
             </>
             : lookup.tool === 'inventory_import_history' ? <>

@@ -41,6 +41,20 @@ const longestPlan = {
 };
 const planReply = plan => Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(plan) }] } }] });
 
+test('DeepSeek single-filter plans validate without discarding the filter or retrying', async t => {
+  useConfig(t, { provider: 'deepseek', model: 'deepseek-flash', apiKey: 'fictional-key', baseUrl: 'https://api.deepseek.com/v1' });
+  const filter = { field: 'category', op: 'in', value: ['Medicine', 'Supplies'] };
+  const plan = { table: 'inventory', op: 'sum', sumField: 'stock', filter };
+  const calls = captureFetch(t, () => Response.json({
+    choices: [{ message: { content: JSON.stringify({ kind: 'query', plan }) } }],
+  }));
+
+  const result = await planWorkspaceClinicQuery(
+    'I-total mo ang stock units on hand: gamot at supplies lang, huwag isama ang services.', [], signal);
+  assert.deepEqual(result, { kind: 'query', plan: { ...plan, filter: [filter] } });
+  assert.equal(calls.length, 1);
+});
+
 test('Manila schedule and its next-day refinement work without a saved provider', async t => {
   useConfig(t, null);
   t.mock.method(Date, 'now', () => Date.parse('2026-11-22T17:00:00Z'));

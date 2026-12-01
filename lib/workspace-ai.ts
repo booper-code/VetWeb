@@ -339,8 +339,8 @@ const PLAN_INSTRUCTIONS = [
   'For one query, reply {"kind":"query","plan":{"table":"patients","op":"count"}} using only exact schema identifiers and literals the user supplied. Every plan must have "table" and "op".',
   `For multiple independent queries, use {"kind":"query","plans":[...]} with 1-${MAX_QUERY_PLANS} complete plans in the order asked. Do not drop an answerable clause or ask the user to split it. Use separate plans even on the same table if filters or rankings differ.`,
   'Example: “How many patients and inventory items?” → {"kind":"query","plans":[{"table":"patients","op":"count"},{"table":"inventory","op":"count"}]}. Inventory count means catalog entries, not stock units.',
-  'For inventory units on hand, use inventory sum with sumField "stock", never a price, threshold, or count. The executor excludes non-stock categories from stock sums, filters and rankings.',
-  'For items at or below their own reorder threshold, use inventory list filtered by {"field":"reorderDue","op":"eq","value":true}. Do not substitute a fixed stock cutoff.',
+  'For inventory units on hand, use inventory sum with sumField "stock", never a price, threshold, or count. The executor excludes retired items and non-stock categories. Stock on hand is not a dispensable quantity; decline questions that require dispensable units or individual lots.',
+  'For items whose on-hand stock is at or below their own reorder threshold, filter inventory by {"field":"reorderDue","op":"eq","value":true}. Do not substitute a fixed cutoff.',
   'For species filters, use recorded labels (dog → Canine, cat → Feline). A species-only follow-up to patient and inventory counts changes the patient plan only; keep the inventory count unchanged.',
   'Treat named patients, patient details, current patient lists, and follow-up name corrections as clinic data requests even when the wording is informal or omits a query keyword. To look up a patient by a partial name, list from "patients" using a case-insensitive "contains" filter on "name" with the name as typed, and request useful directory fields (name, species, breed, status, weight). Use all matches, not limit 1. For a name correction, reuse the previous table and replace the name filter.',
   'For patients currently here, use a list from "patients" with status in ["Waiting","In Treatment","Confined","Ready for Pickup"], returning name, status, and species. That is recorded active status, not verified physical presence. Do not apply that filter to a request for the entire directory.',
@@ -363,6 +363,11 @@ function normalizePlan(value: unknown): QueryPlan | null {
     if (Object.hasOwn(plan, key) && plan[key] !== plan[alias]) return null;
     plan[key] = plan[alias];
     delete plan[alias];
+  }
+  // Some providers return a single filter object. Validate it as one filter
+  // under the same allowlist and exact-key checks as an array.
+  if (plan.filter && typeof plan.filter === 'object' && !Array.isArray(plan.filter)) {
+    plan.filter = [plan.filter];
   }
   // Structured output can include known optional fields that this op doesn't use.
   if (plan.op !== 'sum' && plan.op !== 'group') delete plan.sumField;

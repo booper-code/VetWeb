@@ -7,7 +7,8 @@ key, billing operation, general Firestore route, or deploy target configured.
 
 The request envelope is `{ clinicId, tool, input }`; clinic scope is supplied
 by the signed-in app, never by an interpreter. Live Firestore membership and the
-clinic AI switch are required before a query. Import history is Owner-only.
+clinic AI switch are required before a query. Clinic members can read tracked
+import history; historical data from before tracking is not reconstructed.
 Name lookup projects only the names and gives the user record links; clicking
 one revalidates access and opens the ordinary patient view outside the assistant.
 Recorded owner names are matched exactly, including capitalization.
@@ -25,7 +26,7 @@ npm run test:offline:browser
 The browser/emulator test opens the app with fictional accounts, the same Worker
 handler, and loopback Firebase services. It imports the sample, checks the
 count and evidence in the popup, verifies a partial import and a repeat, checks
-Viewer denial for history, and confirms private fields appear only after
+membership checks for history, and confirms private fields appear only after
 opening the normal record. The gateway's test transport uses emulator tokens;
 the running Worker never accepts an unsigned production token.
 

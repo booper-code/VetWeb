@@ -5,13 +5,16 @@
 // after the reads. The three sections are independent: one failing read does
 // not hide the others or invent an empty result.
 
-import type { ClinicRole, InventoryItem } from '@/types';
+import type { ClinicRole } from '@/types';
 import { BILLING_DAY_MS, billingDayStartMs } from '@/lib/billing-values';
 import { appointmentFromDocument } from '@/lib/appointments';
 import { loadClinicScanPage } from '@/lib/clinic-pages';
 import { initializeFirebase } from '@/lib/firebase';
-import { buildDailyBriefing, type BriefingAppointment, type BriefingSection, type DailyBriefingOutcome } from '@/lib/daily-briefing';
+import { buildDailyBriefing, type BriefingAppointment, type BriefingSection, type BriefingStock, type DailyBriefingOutcome } from '@/lib/daily-briefing';
 import { readAssistantRole } from '@/lib/workspace-assistant-access';
+import { readInventoryLots, usesTrustedInventory } from '@/lib/inventory-lot-client';
+import { dispensableStock, summarizeLots } from '@/lib/inventory-lots';
+import { isStockedCategory, manilaStockDay } from '@/lib/stock-alert-values';
 
 const APPOINTMENT_READ_LIMIT = 50;
 const STOCK_PAGE_LIMIT = 2;
@@ -88,14 +91,27 @@ export async function loadDailyBriefing(request: DailyBriefingRequest): Promise<
         return { state: 'ready', complete: snapshot.size < APPOINTMENT_READ_LIMIT,
           rows: snapshot.docs.map(doc => appointmentFromDocument(doc.id, doc.data())) };
       }),
-      readSection<InventoryItem>(async () => {
-        const rows: InventoryItem[] = [];
+      readSection<BriefingStock>(async () => {
+        const rows: BriefingStock[] = [];
+        const today = manilaStockDay(new Date(now));
+        const actor = { uid, assertWorkspace: guard };
+        const trackLegacy = await usesTrustedInventory(clinicId, actor);
         let cursor: string | null = null;
         for (let page = 0; page < STOCK_PAGE_LIMIT; page++) {
           guard();
-          const result: { rows: InventoryItem[]; next: string | null } = await loadClinicScanPage(clinicId, 'inventory', cursor);
-          guard();
-          rows.push(...result.rows);
+          const result: { rows: BriefingStock[]; next: string | null } = await loadClinicScanPage(clinicId, 'inventory', cursor);
+          for (let index = 0; index < result.rows.length; index += 8) {
+            guard();
+            rows.push(...await Promise.all(result.rows.slice(index, index + 8).map(async item => {
+              if (item.inventoryRetired || !isStockedCategory(item.category) || item.threshold <= 0) return item;
+              if (item.inventoryLotVersion === 1) {
+                const lots = await readInventoryLots(clinicId, item.itemCode, actor, true);
+                if (summarizeLots(lots).stock !== item.stock) throw new Error('Inventory totals could not be reconciled.');
+                return { ...item, dispensable: dispensableStock(lots, today) };
+              }
+              return trackLegacy && item.expiryDate && item.expiryDate < today ? { ...item, dispensable: 0 } : item;
+            })));
+          }
           cursor = result.next;
           if (!cursor) return { state: 'ready', complete: true, rows };
         }

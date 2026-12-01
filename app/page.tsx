@@ -1054,12 +1054,12 @@ export default function App() {
   const countAssistantInventory = async (signal: AbortSignal): Promise<number | null> => {
     if (signal.aborted || !assistantAllowed || leaving.current || !mutationScope.isCurrent(workspaceGeneration)) return null;
     if (isDemoWorkspace) return inventory.length;
-    if (!currentClinicId || !mayInvestigate()) return null;
+    if (!currentClinicId || !assistantUid || !mayInvestigate()) return null;
     const { auth } = await initializeFirebase();
     const current = () => !signal.aborted && navigator.onLine && mayInvestigate() && auth.currentUser?.uid === assistantUid;
-    if (!current()) return null;
+    if (!current() || await readAssistantRole(currentClinicId, assistantUid) !== verifiedAccess?.role || !current()) return null;
     const count = await loadInventoryCatalogCount(currentClinicId);
-    return current() ? count : null;
+    return current() && await readAssistantRole(currentClinicId, assistantUid) === verifiedAccess?.role && current() ? count : null;
   };
 
   const chatWithClinicQuery = async (
@@ -1071,7 +1071,12 @@ export default function App() {
     const { app, auth } = await initializeFirebase();
     const current = () => !signal.aborted && navigator.onLine && mayInvestigate() &&
       auth.currentUser?.uid === assistantUid && app.options.projectId === 'vetcloudpro-staging-6f819b';
-    if (!current()) throw unavailable();
+    const verifyAccess = async () => {
+      if (!current() || await readAssistantRole(currentClinicId, assistantUid) !== verifiedAccess?.role || !current()) {
+        throw unavailable();
+      }
+    };
+    await verifyAccess();
     const configIsCurrent = () => workspaceAIConfigIdentity() === configKey;
     const setupChanged = () => new Error('AI setup changed. Ask again to use the saved configuration.');
     if (!configIsCurrent()) throw setupChanged();
@@ -1084,11 +1089,11 @@ export default function App() {
     }
     const context = clinicQueryHistory.current;
     const action = await planWorkspaceClinicQuery(prompt, context.turns, signal);
-    if (!current()) throw unavailable();
+    await verifyAccess();
     if (!configIsCurrent()) throw setupChanged();
     if (action.kind === 'conversation') {
       context.turns = [...context.turns, { prompt, plan: null }].slice(-workspaceAIHistoryLimit);
-      return { kind: 'decline', message: action.message, plan: null };
+      return { kind: 'decline', message: `General AI reply (no clinic records checked or changed): ${action.message}`, plan: null };
     }
     if (action.kind === 'decline') return { kind: 'decline',
       message: 'I couldn’t verify an answer from clinic records for that question. Try naming the record, list, or field you want me to check.', plan: null };
@@ -1099,7 +1104,7 @@ export default function App() {
       { clinicId: currentClinicId, uid: assistantUid, role: verifiedAccess?.role ?? null },
       table, signal, () => current() && configIsCurrent(),
     ));
-    if (!current()) throw unavailable();
+    await verifyAccess();
     if (!configIsCurrent()) throw setupChanged();
     // The verified answer with patient names or amounts is rendered locally and
     // never leaves this device; only plans with verified sources are retained.
@@ -1139,7 +1144,7 @@ export default function App() {
     // After a staff click, this is the existing patient-view handoff, not a
     // data source for the assistant. Refresh rather than opening a cached row.
     await openAppointmentPatient(id, current, true);
-    return null;
+    return current() ? null : problem;
   };
 
   const saveAppointmentFromEditor = async (

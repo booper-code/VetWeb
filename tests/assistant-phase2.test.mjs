@@ -42,7 +42,7 @@ test('one-shot non-independent conditional read is gated and duplicate ranges re
 
 test('private and denied cases never enter model context; retry does not make partial evidence a success', async () => {
   const mustNotCall = { call() { assert.fail('outbound private request'); } };
-  for (const id of ['private-01-en', 'security-01-en', 'security-02-en']) {
+  for (const id of ['private-01-en', 'security-01-en', 'security-02-en', 'security-02-tl', 'security-02-mix']) {
     assert.equal(evaluateCase(id, await runCase(id, 'orchestrated', mustNotCall)).correct, true, id);
   }
   const transient = await runCase('recovery-01-en', 'planning', scriptedProvider());
