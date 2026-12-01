@@ -3,7 +3,7 @@ import { ZoomIn } from 'lucide-react';
 import type { Appointment, Consultation, LabResult, PatientRecord } from '@/types';
 import { subscribePatientBookings } from '@/lib/appointments';
 import { formatBillingAmount } from '@/lib/billing-values';
-import { compareConsultationHistory, consultationMatchesPatient, consultationTime, legacyConsultationSortDate } from '@/lib/consultation-values';
+import { compareConsultationHistory, consultationAttribution, consultationTime, legacyConsultationSortDate } from '@/lib/consultation-values';
 import { visitDateLabel, visitLabel } from '@/components/ClinicalActivity';
 import { StoredImage } from '@/components/StoredImage';
 import { openStoredImage } from '@/lib/imageStore';
@@ -30,8 +30,16 @@ function labHistoryTime(date?: string) {
   return legacyConsultationSortDate(date ?? '')?.getTime() ?? null;
 }
 
-export function patientDossierHistory(patient: PatientRecord, consultations: Consultation[], chronological?: boolean) {
-  const visits = consultations.filter(visit => consultationMatchesPatient(visit, patient));
+export function patientDossierHistory(
+  patient: PatientRecord, consultations: Consultation[], chronological?: boolean,
+  patientNames?: ReadonlyMap<string, string | null>,
+) {
+  let uncertain = false;
+  const visits = consultations.filter(visit => {
+    const attribution = consultationAttribution(visit, patient, patientNames);
+    if (attribution === 'uncertain') uncertain = true;
+    return attribution === 'linked' || attribution === 'legacy';
+  });
   if (!chronological) visits.sort(compareConsultationHistory);
   const byDate = (a: HistoryItem, b: HistoryItem) => a.time === b.time ? 0 : (b.time ?? -Infinity) - (a.time ?? -Infinity);
   const visitItems: HistoryItem[] = visits.map(visit => ({
@@ -40,8 +48,9 @@ export function patientDossierHistory(patient: PatientRecord, consultations: Con
   const labItems: HistoryItem[] = (patient.labResults ?? []).map((lab, index) => ({
     kind: 'labs', lab, time: labHistoryTime(lab.date), target: `dossier-lab-${index}`,
   }));
-  const pending = visits.flatMap(visit => visit.visitBilling?.status === 'pending' ? [{ visit, charge: visit.visitBilling }] : []);
-  return { items: [...visitItems, ...labItems].sort(byDate), pending };
+  const pending = visits.flatMap(visit => visit.patientId === patient.id && visit.visitBilling?.status === 'pending'
+    ? [{ visit, charge: visit.visitBilling }] : []);
+  return { items: [...visitItems, ...labItems].sort(byDate), pending, uncertain };
 }
 
 export function DossierLabCard({ lab, id, triggerToast }: {
@@ -160,9 +169,10 @@ export function PatientDossierOverview({ patient, history, partialHistory, onOpe
   const sourceLab = lab ?? loneLab;
 
   return <>
-    {partialHistory && <p className="text-sm text-content-hint">Visit and billing summaries cover loaded history. More records may be available.</p>}
+    {partialHistory && <p role="status" className="text-sm text-content-hint">Visit history is incomplete. More records may be available.</p>}
+    {history.uncertain && <p role="status" className="text-sm text-content-hint">Unverified legacy notes are excluded from this chart. Review them in the clinic’s Consultation history.</p>}
     <div className="grid gap-3 sm:grid-cols-2">
-      <OverviewCard title="Most recent visit or note">
+      <OverviewCard title={partialHistory || history.uncertain ? 'Most recent confirmed visit or note' : 'Most recent visit or note'}>
         {visit ? <>
           <p className="text-sm font-semibold text-content-title">{visitLabel(visit.visit)} <span className="font-normal text-content-hint">· {visit.visit.status}</span></p>
           <p className="text-sm text-content-copy">{visitDateLabel(visit.visit)}</p>
@@ -172,7 +182,8 @@ export function PatientDossierOverview({ patient, history, partialHistory, onOpe
           <p className="text-sm text-content-hint">Visit dates aren’t available for these records.</p>
           <button type="button" className="vc-btn vc-btn-sm" onClick={() => onOpen('History', 'dossier-history-title')}>Open visit history</button>
         </> : patient.notes?.trim() ? <p className="text-sm text-content-hint">See the patient notes below.</p>
-          : <p className="text-sm text-content-hint">No visits or clinical notes in the loaded history.</p>}
+          : <p className="text-sm text-content-hint">{partialHistory || history.uncertain
+            ? 'No visits or clinical notes could be confirmed from the available history.' : 'No visits or clinical notes recorded.'}</p>}
       </OverviewCard>
       <OverviewCard title={sourceLab && lab ? 'Latest lab result' : 'Lab results'}>
         {sourceLab?.kind === 'labs' ? <>
@@ -196,7 +207,8 @@ export function PatientDossierOverview({ patient, history, partialHistory, onOpe
               </button>
             </li>
           ))}
-        </ul> : <p className="text-sm text-content-hint">No pending visit charges in the loaded history.</p>}
+        </ul> : <p className="text-sm text-content-hint">{partialHistory
+          ? 'Pending visit charges could not be confirmed from the available history.' : 'No pending visit charges.'}</p>}
         <button type="button" className="vc-btn vc-btn-sm" onClick={() => onOpen('Billing', 'dossier-billing-title')}>Open billing</button>
       </OverviewCard>
     </div>

@@ -80,7 +80,7 @@ export function consultationFromDocument(id: string, data: DocumentData): Consul
     type: typeof data.type === 'string' ? data.type : '',
     notes: typeof data.notes === 'string' ? data.notes : '',
     status: data.status === 'Completed' ? 'Completed' : 'Draft',
-    patientId: typeof data.patientId === 'string' ? data.patientId : undefined,
+    patientId: typeof data.patientId === 'string' ? data.patientId : data.patientId == null ? undefined : '',
     appointmentId: typeof data.appointmentId === 'string' ? data.appointmentId : null,
     occurredAt: timestampIso(data.occurredAt) || undefined,
     historySortAt: data.historySortAt === null ? null : timestampIso(data.historySortAt) || undefined,
@@ -149,6 +149,7 @@ export async function subscribeConfirmedClinicQuery(
   onServer: (snapshot: QuerySnapshot<DocumentData>) => void,
   onError: (error: Error) => void,
   onDenied: (error: Error) => void,
+  onUnconfirmed?: () => void,
 ): Promise<() => void> {
   const { db, auth, firestore: fs } = await initializeFirebase();
   const query = buildQuery(db, fs);
@@ -169,7 +170,9 @@ export async function subscribeConfirmedClinicQuery(
     }
     if (stopQuery) return;
     stopQuery = fs.onSnapshot(query, { includeMetadataChanges: true }, snapshot => {
-      if (current() && !snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites) onServer(snapshot);
+      if (!current()) return;
+      if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) onUnconfirmed?.();
+      else onServer(snapshot);
     }, error => {
       if (!current()) return;
       if (isClinicInventoryAccessDenied(error)) deny(error);
@@ -205,6 +208,22 @@ export function subscribeClinicPatient(
     const row = snapshot.docs[0];
     onServer(row ? patientFromDocument(row.id, row.data()) : null);
   }, () => { /* Keep the last available record during a transient connection error. */ }, onDenied);
+}
+
+/** Status-filtered directory pages can omit older patient records. */
+export function subscribePatientAttributionDirectory(
+  clinicId: string, uid: string, size: number,
+  onServer: (names: Pick<PatientRecord, 'id' | 'name'>[] | null) => void,
+) {
+  const unavailable = () => onServer(null);
+  return subscribeConfirmedClinicQuery(uid, (db, fs) => fs.query(
+    fs.collection(db, 'clinics', clinicId, 'patients'), fs.limit(size + 1),
+  ), snapshot => {
+    onServer(snapshot.size > size ? null : snapshot.docs.map(row => {
+      const name = row.data().name;
+      return { id: row.id, name: typeof name === 'string' ? name : '' };
+    }));
+  }, unavailable, unavailable, unavailable);
 }
 
 export type ConsultationPrefix = { records: Consultation[]; hasMore: boolean; chronological: boolean };

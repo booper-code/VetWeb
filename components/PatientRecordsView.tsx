@@ -8,7 +8,8 @@ import { imageStorageConfigured, uploadPatientImage } from '@/lib/imageStore';
 import { StoredImage } from '@/components/StoredImage';
 import { exportPatientsPdf } from '@/lib/pdf';
 import { patientBalanceDisplay } from '@/lib/end-of-day-values';
-import { isClinicInventoryAccessDenied, subscribeClinicPatient } from '@/lib/clinic-pages';
+import { CLINIC_PAGE_SIZE, isClinicInventoryAccessDenied, subscribeClinicPatient, subscribePatientAttributionDirectory } from '@/lib/clinic-pages';
+import { indexPatientNames } from '@/lib/consultation-values';
 import { PageControls } from '@/components/PageControls';
 import { VisitHistoryCard, VisitRecorder, visitDateLabel, visitLabel } from '@/components/ClinicalActivity';
 import { ConsultationActions } from '@/components/ConsultationActions';
@@ -21,6 +22,7 @@ import type { PageStatus } from '@/lib/useClinicPages';
 import type { PatientValidationField } from '@/lib/record-validation';
 
 type PendingImage = { blob: Blob; previewUrl: string };
+const incomplete = (status: PageStatus) => !status.loaded || status.busy || status.hasMore || !!status.error;
 
 export const PatientRecordsView = ({
   initialPatientId,
@@ -116,15 +118,37 @@ export const PatientRecordsView = ({
     if (savedAdmission) admissionResult.current?.focus();
   }, [savedAdmission]);
   const demoLabExtraction = aiEnabled && clinicId === 'demo-clinic';
+  const directorySize = Math.max(CLINIC_PAGE_SIZE, patients.length);
+  const directoryScope = JSON.stringify([clinicId, staffUid, directorySize]);
+  const [verifiedDirectory, setVerifiedDirectory] = useState<{
+    scope: string; names: ReturnType<typeof indexPatientNames> | undefined;
+  }>();
+  useEffect(() => {
+    if (!clinicId || clinicId === 'demo-clinic' || !staffUid) return;
+    let active = true;
+    let release: (() => void) | undefined;
+    const accept = (rows: Pick<PatientRecord, 'id' | 'name'>[] | null) => {
+      if (active) setVerifiedDirectory({ scope: directoryScope, names: rows ? indexPatientNames(rows) : undefined });
+    };
+    void subscribePatientAttributionDirectory(clinicId, staffUid, directorySize, accept).then(unsubscribe => {
+      if (active) release = unsubscribe;
+      else unsubscribe();
+    }).catch(() => accept(null));
+    return () => { active = false; release?.(); };
+  }, [clinicId, staffUid, directorySize, directoryScope]);
+  const demoPatientNames = useMemo(() => clinicId === 'demo-clinic' ? indexPatientNames(patients) : undefined, [clinicId, patients]);
+  const patientNames = clinicId === 'demo-clinic' ? demoPatientNames
+    : online && verifiedDirectory?.scope === directoryScope ? verifiedDirectory.names : undefined;
+  const partialHistory = clinicId !== 'demo-clinic' && (!online || !consultationPaging || incomplete(consultationPaging.status));
 
   const handleExportPdf = async () => {
     setIsExporting(true);
     try {
-      const incomplete = (status: PageStatus) => !status.loaded || status.busy || status.hasMore || !!status.error;
       await exportPatientsPdf({
         clinicName, patients, consultations,
         patientsLimited: !!paging && (!online || incomplete(paging.active) || incomplete(paging.discharged)),
-        consultationsLimited: !!consultationPaging && (!online || incomplete(consultationPaging.status)),
+        consultationsLimited: partialHistory,
+        patientNames: patientNames ?? null,
       });
       triggerToast('Patient records PDF exported.');
     } catch (error) {
@@ -233,8 +257,8 @@ export const PatientRecordsView = ({
   const selectedPatient = isEditing && currentDossierPatient ? selectedPatientSnapshot : currentDossierPatient;
   const chronological = consultationPaging?.status.chronological;
   const history = useMemo(() => currentDossierPatient
-    ? patientDossierHistory(currentDossierPatient, consultations, chronological)
-    : { items: [], pending: [] }, [currentDossierPatient, consultations, chronological]);
+    ? patientDossierHistory(currentDossierPatient, consultations, chronological, patientNames)
+    : { items: [], pending: [], uncertain: false }, [currentDossierPatient, consultations, chronological, patientNames]);
   const moreConsultations = consultationPaging && (consultationPaging.status.hasMore || consultationPaging.status.error);
 
   function openDossier(patient: PatientRecord, forVisit = false) {
@@ -1007,7 +1031,7 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
 
               <section aria-labelledby="dossier-overview-title" hidden={dossierView !== 'Overview'} className="space-y-3 print:hidden">
                 <h3 id="dossier-overview-title" className="text-lg font-bold">Overview</h3>
-                <PatientDossierOverview patient={currentDossierPatient} history={history} partialHistory={!!moreConsultations}
+                <PatientDossierOverview patient={currentDossierPatient} history={history} partialHistory={partialHistory}
                   onOpen={changeDossierView} demoBookings={demoBookings} clinicId={clinicId} uid={staffUid} online={online} />
               </section>
 
@@ -1049,7 +1073,12 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                     dossierDialog.current?.querySelector<HTMLSelectElement>('#dossier-history-filter')?.focus();
                   }}>Show all</button>}
                 </div>
-                {!history.items.some(item => historyFilter === 'all' || item.kind === historyFilter) &&
+                {historyFilter !== 'labs' && partialHistory &&
+                  <p role="status" className="vc-note">Visit history is incomplete. More records may be available.</p>}
+                {historyFilter !== 'labs' && history.uncertain &&
+                  <p role="status" className="vc-note">Unverified legacy notes are excluded from this chart. Review them in the clinic’s Consultation history.</p>}
+                {(historyFilter === 'labs' || (!partialHistory && !history.uncertain)) &&
+                  !history.items.some(item => historyFilter === 'all' || item.kind === historyFilter) &&
                   <p className={`vc-note ${history.items.length ? 'print:hidden' : ''}`}>No records in this view.</p>}
                 {history.items.map(item => (
                   <div key={item.target} className={historyFilter !== 'all' && item.kind !== historyFilter ? 'hidden print:block' : undefined}>
@@ -1069,7 +1098,8 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                 <h3 id="dossier-billing-title" tabIndex={-1} className="text-lg font-bold">Billing</h3>
                 <section aria-labelledby="dossier-pending-title" className="space-y-3 rounded-xl border border-outline-soft bg-panel p-4">
                   <h4 id="dossier-pending-title" className="text-sm font-bold">Pending visit charges</h4>
-                  {!history.pending.length && <p className="text-sm text-content-hint">No pending visit charges in the loaded history.</p>}
+                  {partialHistory && <p role="status" className="text-sm text-content-hint">Pending visit charges are based on incomplete history.</p>}
+                  {!history.pending.length && !partialHistory && <p className="text-sm text-content-hint">No pending visit charges.</p>}
                   {history.pending.map(({ visit }) => (
                     <div key={visit.id} id={billingVisitTarget(visit)} tabIndex={-1} role="group" aria-labelledby={`${billingVisitTarget(visit)}-title`}
                       className="rounded-xl border border-outline-soft p-3">

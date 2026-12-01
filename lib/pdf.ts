@@ -1,7 +1,7 @@
 import type { Consultation, InventoryItem, PatientRecord } from '@/types';
 import type { PaymentReceipt } from '@/lib/billing';
 import { billingLocalTime, formatBillingAmount } from '@/lib/billing-values';
-import { consultationMatchesPatient } from '@/lib/consultation-values';
+import { consultationAttribution, indexPatientNames } from '@/lib/consultation-values';
 import { isStockedCategory } from '@/lib/stock-alert-values';
 import { formatCloseMinor, patientBalanceDisplay, patientBalanceRow, summarizeBalances } from '@/lib/end-of-day-values';
 
@@ -180,12 +180,14 @@ export const exportPatientsPdf = async ({
   consultations,
   patientsLimited = false,
   consultationsLimited = false,
+  patientNames = patientsLimited ? null : indexPatientNames(patients),
 }: {
   clinicName: string;
   patients: PatientRecord[];
   consultations: Consultation[];
   patientsLimited?: boolean;
   consultationsLimited?: boolean;
+  patientNames?: ReadonlyMap<string, string | null> | null;
 }) => {
   const [{ jsPDF }, { default: autoTable }] = await Promise.all([
     import('jspdf'),
@@ -236,22 +238,18 @@ export const exportPatientsPdf = async ({
     doc.text('Consultation history includes loaded records only.', 40, cursor - 5);
     cursor += 12;
   }
-  if (patientsLimited && consultations.some(consultation => !consultation.patientId)) {
+  if (!patientNames && consultations.some(consultation => !consultation.patientId)) {
     doc.text('Unlinked legacy visits were omitted because the patient list is incomplete.', 40, cursor - 5);
     cursor += 12;
   }
 
-  const names = new Map<string, number>();
-  for (const patient of patients) {
-    const name = patient.name.trim().toLowerCase();
-    names.set(name, (names.get(name) ?? 0) + 1);
-  }
-
   patients.forEach(patient => {
-    const allowLegacyNameMatch = !patientsLimited && names.get(patient.name.trim().toLowerCase()) === 1;
-    const patientConsultations = consultations.filter(
-      consultation => (consultation.patientId || allowLegacyNameMatch) && consultationMatchesPatient(consultation, patient)
-    );
+    let uncertain = false;
+    const patientConsultations = consultations.filter(consultation => {
+      const attribution = consultationAttribution(consultation, patient, patientNames ?? undefined);
+      if (attribution === 'uncertain') uncertain = true;
+      return attribution === 'linked' || attribution === 'legacy';
+    });
 
     if (cursor > 680) {
       doc.addPage();
@@ -280,6 +278,7 @@ export const exportPatientsPdf = async ({
     ];
 
     if (patient.notes) details.push(`Notes: ${patient.notes}`);
+    if (uncertain) details.push('Unverified legacy visits are excluded from this chart.');
     if (patient.labResults?.length) {
       details.push(
         `Labs: ${patient.labResults
