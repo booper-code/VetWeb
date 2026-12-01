@@ -55,9 +55,9 @@ the default and `build:staging` is an opt-in static export.
 ## Dependency review (updated 2026-12-01)
 
 `npm audit --omit=dev` reports **0 vulnerabilities**. The full `npm audit`
-still reports development-tooling findings (ESLint's `minimatch` and
-`cross-spawn` chains), which are not in the production dependency tree and are
-tracked separately from the override below.
+still reports development-tooling findings (ESLint's `minimatch` chain), which
+are not in the production dependency tree and are tracked separately from the
+override below.
 
 - **Runtime dependency tree:** Firebase 12.19.0 → Firestore 4.17.2 normally
   resolves `@grpc/grpc-js` 1.9.16. The advisories concern gRPC server
@@ -83,10 +83,9 @@ tracked separately from the override below.
   [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249).
   The reported amplification path uses optimization level 2; the inspected
   tooling call uses the default level and trusted configuration. This reduces
-  demonstrated exposure but does not remove the vulnerable dependency. ESLint
-  also pulls `cross-spawn` 7.0.6
-  ([GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m)),
-  a Windows batch-file command-injection advisory confined to dev tooling.
+  demonstrated exposure but does not remove the vulnerable dependency. The
+  separate critical `cross-spawn` advisory was cleared by updating that
+  transitive dev dependency from 7.0.6 to 7.1.2; no other package was upgraded.
 
 Do not run `npm audit fix --force`: its proposed Firebase downgrade to 9.14.0
 is not an acceptable remediation. No blanket audit suppression has been
