@@ -407,7 +407,11 @@ test('staff can receive, dispense, bill and physically return persistent lots', 
     await retryReceipt.waitFor({ timeout: 5000 });
     await retryReceipt.click();
     await retryReceipt.waitFor({ state: 'hidden' });
-    await reloaded.getByRole('button', { name: 'Receive stock', exact: true }).waitFor();
+    // The retry control hides when saving starts; wait for the receipt to be
+    // confirmed before the Escape below tears down the drawer.
+    const receiveAgain = reloaded.getByRole('button', { name: 'Receive stock', exact: true });
+    await receiveAgain.waitFor();
+    await page.waitForFunction(button => !button.disabled, await receiveAgain.elementHandle());
     assert.equal((await app.rows('inventory/fixture-stock/lots')).length, 4);
     await drawer.getByRole('alert').getByText('The stock changed.', { exact: false }).waitFor();
     assert.equal(await drawer.getByRole('button', { name: 'Save adjustment' }).isDisabled(), true);
