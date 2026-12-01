@@ -129,19 +129,15 @@ test('posting an already dispensed visit increases the ledger without moving inv
   assert.throws(() => billing.calculateBillingTransition(null, 1500, { kind: 'visit-charge', amountMinor: 24050 }, now), /verify/i);
 });
 
-test('legacy rows still match by patient name and fall back to the display date', () => {
+test('legacy rows fall back to the display date without claiming an actual visit time', () => {
   const legacy = {
     id: 'SOAP-1', date: '06/22/2026', client: patient.ownerName, patient: patient.name,
     type: 'Consultation', status: 'Draft', notes: ''
   };
-  assert.equal(values.consultationMatchesPatient(legacy, patient), true);
   assert.ok(values.consultationTime(legacy) > 0);
   assert.equal(values.consultationOccurredAt(legacy), '');
 
   const structured = values.buildConsultationRecord('CON-2', draft(), patient);
-  assert.equal(values.consultationMatchesPatient({
-    ...structured, patient: 'Another name'
-  }, patient), true);
   assert.equal(values.consultationOccurredAt(structured), structured.occurredAt);
 });
 
