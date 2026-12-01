@@ -217,6 +217,24 @@ test('appointments are bounded, clinic-scoped, audited and role-protected', asyn
       assert.equal(booking.value.patientId, record.id);
       assert.equal((await fs.getDoc(ref(owner, 'patients', record.id))).data().revision, 1);
     });
+    await t.test('a legacy appointment whose patient is missing can still be cancelled', async () => {
+      const patientId = 'legacy-deleted-patient';
+      await mutateClinicalRecord({ clinicId, collection: 'patients', id: patientId, expectedRevision: null,
+        action: 'save', data: patient });
+      const scheduled = await save('legacy-orphan', null, { patientId });
+      // Reproduce historical data using the emulator-only fixture credentials.
+      const seededOrphan = await fetch(`http://${host}/v1/projects/${projectId}/databases/(default)/documents:commit`, {
+        method: 'POST', headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ writes: [{
+          delete: `projects/${projectId}/databases/(default)/documents/clinics/${clinicId}/patients/${patientId}`,
+        }] }),
+      });
+      assert.equal(seededOrphan.status, 200);
+      const cancelled = await save(scheduled.id, scheduled.revision, { patientId, status: 'cancelled' });
+      assert.equal(cancelled.status, 'cancelled');
+      assert.equal(cancelled.patientId, patientId);
+      assert.equal(cancelled.patientName, patient.name);
+    });
     await t.test('bounded range pages handle equal timestamps without omissions or duplicates', async () => {
       const range = defaultAppointmentWindow(), bounds = appointmentWindowBounds(range);
       const due = new Date(new Date(bounds.start).getTime() + 12 * 3600000);

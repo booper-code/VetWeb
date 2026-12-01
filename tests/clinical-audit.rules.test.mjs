@@ -61,6 +61,16 @@ test('clinical writes require atomic immutable audits and reject stale revisions
       name: `projects/${projectId}/databases/(default)/documents/clinics/${clinicId}/patients/legacy`,
       fields: { name: { stringValue: 'Synthetic legacy' }, status: { stringValue: 'Waiting' } }
     } });
+    // Model the audit head left by a patient deletion before retention was enforced.
+    const retiredId = 'legacy-deleted';
+    writes.push({ update: {
+      name: `projects/${projectId}/databases/(default)/documents/clinics/${clinicId}/auditHeads/patients_${retiredId}`,
+      fields: {
+        entityType: { stringValue: 'patients' }, entityId: { stringValue: retiredId }, actorUid: { stringValue: uid },
+        action: { stringValue: 'delete' }, seq: { integerValue: '3' }, eventId: { stringValue: 'legacy-delete' },
+        time: { timestampValue: '2026-01-01T00:00:00Z' },
+      },
+    } });
     const seeded = await fetch(`http://${host}/v1/projects/${projectId}/databases/(default)/documents:commit`, {
       method: 'POST', headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' }, body: JSON.stringify({ writes })
     });
@@ -115,9 +125,10 @@ test('clinical writes require atomic immutable audits and reject stale revisions
     assert.equal((await fs.getDoc(ref(owner, 'auditHeads', 'patients_legacy'))).data().seq, 3);
     await denied(() => fs.deleteDoc(ref(owner, 'auditHeads', 'patients_legacy')));
     await assert.rejects(mutateClinicalRecord({
-      clinicId, collection: 'patients', id: 'legacy', expectedRevision: null,
+      clinicId, collection: 'patients', id: retiredId, expectedRevision: null,
       action: 'save', data: { name: 'Reused identity' }
     }), error => error.name === 'ClinicalConflictError');
+    assert.equal((await fs.getDoc(ref(owner, 'patients', retiredId))).exists(), false);
     assert.equal((await events()).size, 4);
     const initial = [
       { clinicId, collection: 'patients', id: 'billing', expectedRevision: null, action: 'save', data: { name: 'Billing fixture', balance: 0 } },
@@ -227,8 +238,8 @@ test('clinical writes require atomic immutable audits and reject stale revisions
       ['matching extra head/event fields', { metadata: { clinicalSnapshot: 'must not be accepted' } }],
       ['reuse of immutable existing event', { id: 'rest-patient', eventId: 'rest-audit-event',
         metadata: { action: 'update', seq: 3 }, skipEvent: true }],
-      ['retained patient recreation with null/create semantics', { id: 'legacy' }],
-      ['retained patient recreation with next sequence', { id: 'legacy', metadata: { seq: 4 } }],
+      ['deleted ID recreation with null/create semantics', { id: retiredId }],
+      ['deleted ID recreation with next sequence', { id: retiredId, metadata: { seq: 4 } }],
       ['head/event without an entity transition', { id: 'rest-patient', skipEntity: true, metadata: { action: 'update', seq: 3 } }],
       ['delete action without deleting the entity', { id: 'rest-patient', skipEntity: true, metadata: { action: 'delete', seq: 3 } }],
       ['mismatched action', { event: { action: 'delete' } }],
