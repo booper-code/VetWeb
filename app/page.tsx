@@ -718,65 +718,6 @@ export default function App() {
     }
   };
 
-  const deletePatientRecord = async (id: string, selected?: PatientRecord, reportError = triggerToast) => {
-    if (leaving.current || !mutationScope.isCurrent(workspaceGeneration)) return false;
-    const captured = mutationScope.capture();
-    if (!canChangeRecords) {
-      reportError('Clinical changes require an online clinic session.');
-      return false;
-    }
-    const existing = selected?.id === id ? selected : patients.find(patient => patient.id === id);
-    if (existing?.billing || existing?.balance || existing?.billableItems?.length
-      || (existing?.legacyBillingBalance !== undefined && existing.legacyBillingBalance !== 0)) {
-      reportError('This patient has financial history. Discharge the patient instead of deleting the record.');
-      return false;
-    }
-    if (currentClinicId === 'demo-clinic') {
-      if (consultations.some(visit => visit.patientId === id && visit.visitBilling)) {
-        reportError('This patient has visit billing history. Discharge the patient instead of deleting the record.');
-        return false;
-      }
-      setPatients(prev => prev.filter(p => p.id !== id));
-      triggerToast('Clinical record removed from the demo workspace.');
-      return true;
-    }
-
-    if (!dbRef || !firestore) {
-      reportError('Database unavailable. Nothing was deleted.');
-      return false;
-    }
-
-    try {
-      console.log(`[Firebase] Deleting patient document ${id} from cloud...`);
-      if (!currentClinicId) {
-        reportError('No clinic workspace detected. Please login again.');
-        return false;
-      }
-
-      if (!existing) throw new Error('Reload the patient before deleting.');
-      const guard = await firestore.getDocFromServer(firestore.doc(dbRef, 'clinics', currentClinicId, 'patientVisitBilling', id));
-      if (!mutationScope.isCurrent(captured)) return false;
-      if (guard.exists()) {
-        reportError('This patient has visit billing history. Discharge the patient instead of deleting the record.');
-        return false;
-      }
-      await mutateClinicalRecord({
-        clinicId: currentClinicId, collection: 'patients', id,
-        expectedRevision: existing.revision ?? 0, action: 'delete'
-      });
-
-      console.log(`[Firebase] Successfully deleted patient record ${id} from cloud.`);
-      if (!mutationScope.isCurrent(captured)) return false;
-      setPatients(prev => prev.filter(p => p.id !== id));
-      triggerToast('Clinical record purged from system ledger.');
-      return true;
-    } catch (e) {
-      if (!mutationScope.isCurrent(captured)) return false;
-      console.error('[Firebase Error] Failed to delete patient document:', e);
-      reportError('Failed to complete purge request from cloud server.');
-      return false;
-    }
-  };
   const activeBillingClinic = () => {
     if (leaving.current || !mutationScope.isCurrent(workspaceGeneration) || !canChangeRecords || !currentClinicId
       || (currentClinicId !== 'demo-clinic' && !navigator.onLine)) throw new Error('Open an editable clinic to use billing.');
@@ -1322,7 +1263,6 @@ export default function App() {
               publishConsultation(result);
               return true;
             } : undefined}
-            onDeletePatient={deletePatientRecord}
             onToggleStatus={toggleConsultationStatus}
             triggerToast={notifyCurrentWorkspace}
             patientSearch={currentClinicId && canReadClinic ? {

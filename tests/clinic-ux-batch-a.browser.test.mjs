@@ -127,23 +127,26 @@ test('overview identifies legacy balances as unverified', { timeout: 30000 }, ()
     }
   }));
 
-test('patient deletion isolates the decision and cancel restores the draft', { timeout: 30000 }, () =>
+test('discharge moves a patient out of the active directory and retains the dossier', { timeout: 30000 }, () =>
   withStaticDemoBrowser(async ({ page, button, go }) => {
     await go('Patients');
     await button(page, 'Dobby').click();
     await button(page, 'Profile').click();
     await button(page, 'Edit Dossier Details').click();
-    await page.getByLabel('Name', { exact: true }).fill('Fictional draft');
-    await button(page, 'Permanently delete this patient record').click();
-    await capture(page, 'patient-delete');
-    assert.equal(await button(page, 'Save Changes to Dossier').count(), 0);
+    const status = page.getByLabel('Admit Status', { exact: true });
+    assert.notEqual(await status.inputValue(), 'Discharged');
+    assert.equal(await page.getByRole('button', { name: /delete.*patient/i }).count(), 0);
+    await page.getByText(/remove.*active.*retain.*history/i).waitFor();
+    await status.selectOption('Discharged');
+    await button(page, 'Save Changes to Dossier').click();
+    await button(page, 'Edit Dossier Details').waitFor();
     await page.keyboard.press('Escape');
-    assert.equal(await page.getByLabel('Name', { exact: true }).inputValue(), 'Fictional draft');
-    await button(page, 'Permanently delete this patient record').click();
-    await button(page, 'Confirm Delete').click();
-    await page.getByRole('alert').filter({ hasText: 'financial history' }).waitFor();
-    await button(page, 'Cancel').click();
-    assert.equal(await page.getByLabel('Name', { exact: true }).inputValue(), 'Fictional draft');
+    assert.equal(await button(page, 'Dobby').count(), 0);
+    await page.getByRole('button', { name: /^Discharged \(/ }).click();
+    await button(page, 'Dobby').click();
+    await button(page, 'Profile').click();
+    await button(page, 'Edit Dossier Details').click();
+    assert.equal(await status.inputValue(), 'Discharged');
   }));
 
 test('a rejected profile edit retains its input and focuses the field with the error', { timeout: 30000 }, () =>

@@ -127,7 +127,6 @@ const operations = {
   updateInventoryItem: ['inventory', props => props.InventoryControlView.onUpdateInventoryItem(item)],
   deleteInventoryItem: ['inventory', props => props.InventoryControlView.onDeleteInventoryItem(item.itemCode)],
   updatePatientRecord: ['patients', props => props.PatientRecordsView.onUpdatePatient(patient)],
-  deletePatientRecord: ['patients', props => props.PatientRecordsView.onDeletePatient(patient.id)],
   commitBilling: ['patients', props => props.PatientRecordsView.billingGateway.submit('opening', {
     kind: 'opening', cutoffMs: 1795000000000, verifiedMinor: 0, source: 'Fixture ledger',
   }, patient.id, 0)],

@@ -105,8 +105,13 @@ test('clinical writes require atomic immutable audits and reject stale revisions
     assert.equal(concurrent.filter(result => result.status === 'fulfilled').length, 1);
     assert.equal(concurrent.filter(result => result.status === 'rejected').length, 1);
     assert.equal((await fs.getDoc(ref(owner, 'patients', 'legacy'))).data().revision, 2);
-    await mutateClinicalRecord({ clinicId, collection: 'patients', id: 'legacy', expectedRevision: 2, action: 'delete' });
-    assert.equal((await fs.getDoc(ref(owner, 'patients', 'legacy'))).exists(), false);
+    const current = (await fs.getDoc(ref(owner, 'patients', 'legacy'))).data();
+    const legacy = { clinicId, collection: 'patients', id: 'legacy', expectedRevision: 2 };
+    await denied(() => mutateClinicalRecord({ ...legacy, action: 'delete' }));
+    assert.deepEqual((await fs.getDoc(ref(owner, 'patients', 'legacy'))).data(), current);
+    assert.equal((await events()).size, 3);
+    await mutateClinicalRecord({ ...legacy, action: 'save', data: { ...current, status: 'Discharged' } });
+    assert.equal((await fs.getDoc(ref(owner, 'patients', 'legacy'))).data().status, 'Discharged');
     assert.equal((await fs.getDoc(ref(owner, 'auditHeads', 'patients_legacy'))).data().seq, 3);
     await denied(() => fs.deleteDoc(ref(owner, 'auditHeads', 'patients_legacy')));
     await assert.rejects(mutateClinicalRecord({
@@ -222,8 +227,8 @@ test('clinical writes require atomic immutable audits and reject stale revisions
       ['matching extra head/event fields', { metadata: { clinicalSnapshot: 'must not be accepted' } }],
       ['reuse of immutable existing event', { id: 'rest-patient', eventId: 'rest-audit-event',
         metadata: { action: 'update', seq: 3 }, skipEvent: true }],
-      ['deleted ID recreation with null/create semantics', { id: 'legacy' }],
-      ['deleted ID recreation with next sequence', { id: 'legacy', metadata: { seq: 4 } }],
+      ['retained patient recreation with null/create semantics', { id: 'legacy' }],
+      ['retained patient recreation with next sequence', { id: 'legacy', metadata: { seq: 4 } }],
       ['head/event without an entity transition', { id: 'rest-patient', skipEntity: true, metadata: { action: 'update', seq: 3 } }],
       ['delete action without deleting the entity', { id: 'rest-patient', skipEntity: true, metadata: { action: 'delete', seq: 3 } }],
       ['mismatched action', { event: { action: 'delete' } }],

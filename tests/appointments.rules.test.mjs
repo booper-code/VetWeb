@@ -193,12 +193,29 @@ test('appointments are bounded, clinic-scoped, audited and role-protected', asyn
     await t.test('missing or cross-clinic patients cannot create appointments', async () => {
       await assert.rejects(save('missing-patient', null, { patientId: 'foreign-patient' }), /Patient not found/);
     });
-    await t.test('cancellation keeps history and still works after a patient is deleted', async () => {
-      await mutateClinicalRecord({ clinicId, collection: 'patients', id: 'patient', expectedRevision: 0, action: 'delete' });
+    await t.test('an appointment prevents patient hard deletion and can still be cancelled after discharge', async () => {
+      const record = { clinicId, collection: 'patients', id: 'patient', expectedRevision: 0 };
+      await denied(() => mutateClinicalRecord({ ...record, action: 'delete' }));
+      await mutateClinicalRecord({ ...record, action: 'save', data: { ...patient, status: 'Discharged' } });
       const saved = await save('visit', 3, { status: 'cancelled' });
       assert.equal(saved.status, 'cancelled');
+      assert.equal(saved.patientId, 'patient');
       assert.equal(saved.patientName, patient.name);
       assert.equal(saved.revision, 4);
+      assert.equal((await fs.getDoc(ref(owner, 'patients', 'patient'))).data().status, 'Discharged');
+    });
+    await t.test('an appointment created concurrently with a delete attempt retains its patient', async () => {
+      const record = { clinicId, collection: 'patients', id: 'concurrent-patient' };
+      await mutateClinicalRecord({ ...record, expectedRevision: null, action: 'save', data: patient });
+      const [deletion, booking] = await Promise.allSettled([
+        mutateClinicalRecord({ ...record, expectedRevision: 1, action: 'delete' }),
+        save('concurrent-visit', null, { patientId: record.id }),
+      ]);
+      assert.equal(deletion.status, 'rejected');
+      assert.equal(deletion.reason.code, 'permission-denied');
+      assert.equal(booking.status, 'fulfilled', String(booking.reason));
+      assert.equal(booking.value.patientId, record.id);
+      assert.equal((await fs.getDoc(ref(owner, 'patients', record.id))).data().revision, 1);
     });
     await t.test('bounded range pages handle equal timestamps without omissions or duplicates', async () => {
       const range = defaultAppointmentWindow(), bounds = appointmentWindowBounds(range);

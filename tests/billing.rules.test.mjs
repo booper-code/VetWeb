@@ -141,6 +141,22 @@ test('billing commits and rules protect money, stock, receipt and clinic boundar
       return { clinicId, draft, inventory, ...actor() };
     };
 
+    await t.test('a notes-only visit protects its patient even without any billing records', async () => {
+      const input = await visitFixture('notes-only', 0, 0);
+      const { consultation } = await visits.saveConsultation(input);
+      const patientId = input.draft.patientId;
+      const record = await get('consultations', consultation.id);
+      assert.equal(record.patientId, patientId);
+      assert.equal(record.notes, input.draft.notes);
+      assert.equal(record.visitBilling, undefined);
+      assert.equal(await get('patientVisitBilling', patientId), undefined);
+      assert.equal((await get('patients', patientId)).billing, undefined);
+      await denied(() => mutateClinicalRecord({
+        clinicId, collection: 'patients', id: patientId, expectedRevision: 1, action: 'delete',
+      }));
+      assert.equal((await get('patients', patientId)).revision, 1);
+    });
+
     for (const [label, skew] of [['ahead', 180_000], ['behind', -180_000], ['in sync', 0]]) {
       await t.test(`a default mixed visit uses clinic time with the device clock ${label}`, async () => {
         const input = await visitFixture(`clock-${label.replaceAll(' ', '-')}`, 0, 2, 1);
