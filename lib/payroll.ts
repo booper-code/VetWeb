@@ -511,14 +511,6 @@ const countWorkingDays = (start: Date, end: Date): number => {
   return days;
 };
 
-const workingDaysInMonth = (date: Date): number => {
-  const first = new Date(date);
-  first.setUTCDate(1);
-  const last = new Date(first);
-  last.setUTCMonth(first.getUTCMonth() + 1, 0);
-  return countWorkingDays(first, last);
-};
-
 export const basePayForPeriod = (
   profile: StaffPayProfile | undefined,
   period: Pick<PayrollPeriod, 'startDate' | 'endDate'>
@@ -527,12 +519,20 @@ export const basePayForPeriod = (
   const start = payrollDate(period.startDate);
   const end = payrollDate(period.endDate);
   if (!start || !end || end < start) return 0;
-  const periodDays = countWorkingDays(start, end);
-  if (profile.payBasis === 'daily') return profile.rate * periodDays;
+  if (profile.payBasis === 'daily') return profile.rate * countWorkingDays(start, end);
 
-  // Monthly rates are pro-rated by working days so half-month cutoffs are fair.
-  const monthDays = workingDaysInMonth(start);
-  return monthDays > 0 ? (profile.rate * periodDays) / monthDays : profile.rate;
+  // Prorate each part of the period against the working days in its own month.
+  let base = 0;
+  const monthStart = new Date(start);
+  monthStart.setUTCDate(1);
+  for (; monthStart <= end; monthStart.setUTCMonth(monthStart.getUTCMonth() + 1)) {
+    const monthEnd = new Date(monthStart);
+    monthEnd.setUTCMonth(monthEnd.getUTCMonth() + 1, 0);
+    const coveredStart = start > monthStart ? start : monthStart;
+    const coveredEnd = end < monthEnd ? end : monthEnd;
+    base += (profile.rate * countWorkingDays(coveredStart, coveredEnd)) / countWorkingDays(monthStart, monthEnd);
+  }
+  return base;
 };
 
 /** Positive means the clinic has released more cash to the staff member than
