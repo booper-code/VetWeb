@@ -13,8 +13,9 @@ treatment and payroll acceptance evidence.
 Development freeze acceptance means the named source snapshot is accepted as a
 handoff baseline. It does not permanently freeze development, prohibit later
 changes, establish production readiness, or authorize production deployment. A
-later source change requires a new acceptance record for the new integrated
-commit.
+later change to the v1 release candidate before deployment approval requires a
+replacement record for its new integrated commit. This candidate-control rule
+does not freeze future development.
 
 **Production deployment approval is separate. This record does not authorize
 production deployment.** Deployment, rules/index
