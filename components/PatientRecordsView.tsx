@@ -11,6 +11,8 @@ import { patientBalanceDisplay } from '@/lib/end-of-day-values';
 import { isClinicInventoryAccessDenied, subscribeClinicPatient } from '@/lib/clinic-pages';
 import { compareConsultationHistory } from '@/lib/consultation-values';
 import { useDossierConsultations } from '@/lib/useDossierConsultations';
+import { useUnsavedDraftGuard } from '@/lib/useUnsavedDraft';
+import { removedLabPanels } from '@/lib/lab-values';
 import { PageControls } from '@/components/PageControls';
 import { VisitHistoryCard, VisitRecorder, visitDateLabel, visitLabel } from '@/components/ClinicalActivity';
 import { ConsultationActions } from '@/components/ConsultationActions';
@@ -234,6 +236,17 @@ export const PatientRecordsView = ({
   // History and billing see the current patient; a profile edit keeps its starting revision.
   const selectedPatient = isEditing && currentDossierPatient ? selectedPatientSnapshot : currentDossierPatient;
   const dossierPatientId = currentDossierPatient?.id;
+  const admissionDraftDirty = showAdmission && (
+    name !== '' || species !== 'Canine' || breed !== '' || gender !== 'Male'
+    || ownerName !== '' || ownerContact !== '' || weight !== '' || reason !== ''
+    || selectedAdmissions.length !== 1 || selectedAdmissions[0] !== 'Medical Checkup'
+    || newPatientImage !== null
+  );
+  const profileDraftDirty = isEditing && !!editForm && !!selectedPatientSnapshot
+    && JSON.stringify(editForm) !== JSON.stringify(selectedPatientSnapshot);
+  useUnsavedDraftGuard('patient-records',
+    visitDirty || profileDraftDirty || admissionDraftDirty,
+    visitDirty ? 'visit notes' : profileDraftDirty ? 'dossier profile changes' : 'patient admission draft');
   const [focusedConsultation, setFocusedConsultation] = useState<{ selection: string; id: string; view: 'History' | 'Billing' }>();
   const focusVisitId = focusedConsultation?.selection === selection ? focusedConsultation.id : '';
   const linkedVisits = useDossierConsultations(clinicId, staffUid, dossierPatientId, 'linked');
@@ -327,10 +340,12 @@ export const PatientRecordsView = ({
       setConfirmDiscardVisit(true);
       return;
     }
+    if (profileDraftDirty && !window.confirm('Discard unsaved dossier profile changes? Your edits will be lost.')) return;
     closeDossier();
   }
 
   function discardVisitAndClose() {
+    if (profileDraftDirty && !window.confirm('Discard unsaved dossier profile changes too? Your edits will be lost.')) return;
     setVisitDirty(false);
     setConfirmDiscardVisit(false);
     closeDossier();
@@ -541,6 +556,13 @@ const handleAdmitPatient = async (e: React.FormEvent) => {
     setIsSavingPatient(false);
   }
 };
+
+  const leaveAdmission = () => {
+    if (isSavingPatient || pendingImages > 0) return;
+    if (admissionDraftDirty && !window.confirm('Discard this unsaved patient admission? Your entries will be lost.')) return;
+    setAdding(false);
+    requestAnimationFrame(() => (addAction.current?.disabled ? patientsHeading.current : addAction.current)?.focus());
+  };
   
   const handleEditChange = (field: keyof PatientRecord, value: PatientRecord[keyof PatientRecord]) => {
     if (editForm) {
@@ -634,10 +656,8 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
 
       <div>
         {showAdmission && <div className="h-fit rounded-[14px] border border-line bg-panel p-6 shadow-[0_2px_10px_#243e5607]">
-          <button type="button" className="vc-btn mb-3" disabled={isSavingPatient || pendingImages > 0} onClick={() => {
-            setAdding(false);
-            requestAnimationFrame(() => (addAction.current?.disabled ? patientsHeading.current : addAction.current)?.focus());
-          }}>Back to patient directory</button>
+          <button type="button" className="vc-btn mb-3" disabled={isSavingPatient || pendingImages > 0}
+            onClick={leaveAdmission}>Back to patient directory</button>
           <h3 className="mb-4 flex items-center gap-2 text-lg font-bold text-ink">
             <Activity className="w-5 h-5 text-accent" />
             Add Patient
@@ -1777,6 +1797,12 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
       disabled={!canEdit || isSavingPatient || pendingImages > 0}
       onClick={async () => {
         if (!editForm) return;
+        const removedLabs = removedLabPanels(selectedPatientSnapshot?.labResults, editForm.labResults);
+        if (removedLabs.length > 0) {
+          const panel = removedLabs.length === 1 ? '1 saved lab panel' : `${removedLabs.length} saved lab panels`;
+          const pronoun = removedLabs.length === 1 ? 'it' : 'them';
+          if (!window.confirm(`Remove ${panel}? Saving permanently deletes ${pronoun} from the patient record.`)) return;
+        }
         setProfileError(null);
         setIsSavingPatient(true);
         let saved: boolean;

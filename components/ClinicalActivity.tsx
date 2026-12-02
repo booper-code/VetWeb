@@ -480,7 +480,10 @@ export const VisitRecorder = ({
               {stockEffect}.
             </p>
             <div className="flex flex-wrap justify-end gap-2">
-              <button type="button" onClick={() => onClose()} disabled={isSaving} className="vc-btn">Cancel</button>
+              <button type="button" disabled={isSaving} className="vc-btn" onClick={() => {
+                if (dirty && !window.confirm('Discard this unsaved visit? The clinical notes and items will be lost.')) return;
+                onClose();
+              }}>Cancel</button>
               <button type="button" onClick={handleSave} disabled={isSaving} className="vc-btn vc-btn-primary">
                 {isSaving && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
                 Save visit

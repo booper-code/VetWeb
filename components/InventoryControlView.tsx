@@ -7,7 +7,18 @@ import { exportInventoryPdf } from '@/lib/pdf';
 import { isStockedCategory } from '@/lib/stock-alert-values';
 import { InventoryBatchPreview, type LiveInventoryLots } from '@/components/InventoryBatchPreview';
 import { OfflineBannerMessage } from '@/components/OfflineStatus';
-import { inventoryValidationError } from '@/lib/record-validation';
+import { inventoryInputError, inventoryValidationError, parseInventoryInput, type InventoryNumberKind } from '@/lib/record-validation';
+import { useUnsavedDraftGuard } from '@/lib/useUnsavedDraft';
+
+type EditNumberField = 'stock' | 'buyingPrice' | 'sellingPrice' | 'threshold';
+const editNumberValues = (item: InventoryItem): Record<EditNumberField, string> => ({
+  stock: String(item.stock),
+  buyingPrice: String(item.buyingPrice),
+  sellingPrice: String(item.sellingPrice),
+  threshold: String(item.threshold),
+});
+const editNumberKind = (field: EditNumberField): InventoryNumberKind =>
+  field === 'stock' || field === 'threshold' ? 'quantity' : 'price';
 
 function ExpiryDateField({ value, onChange, disabled, errorId }: {
   value: string; onChange: (value: string) => void; disabled?: boolean; errorId?: string;
@@ -93,10 +104,10 @@ export const InventoryControlView = ({
   // Clean, dark-mode protected input form values
   const [itemName, setItemName] = useState('');
   const [category, setCategory] = useState<'Medicine' | 'Supplies' | 'Service' | 'Grooming'>('Medicine');
-  const [stock, setStock] = useState<number | ''>('');
-  const [buyingPrice, setBuyingPrice] = useState<number | ''>('');
-  const [sellingPrice, setSellingPrice] = useState<number | ''>('');
-  const [threshold, setThreshold] = useState<number | ''>('');
+  const [stock, setStock] = useState('');
+  const [buyingPrice, setBuyingPrice] = useState('');
+  const [sellingPrice, setSellingPrice] = useState('');
+  const [threshold, setThreshold] = useState('');
   const [expiryDate, setExpiryDate] = useState('');
   const createReview = useRef<{ details: string; itemCode: string } | null>(null);
 
@@ -107,6 +118,7 @@ export const InventoryControlView = ({
     !!initialItemCode && !inventory.some(item => item.itemCode === initialItemCode));
   const [isEditing, setIsEditing] = useState(false);
   const [editForm, setEditForm] = useState<InventoryItem | null>(null);
+  const [editNumbers, setEditNumbers] = useState<Record<EditNumberField, string> | null>(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -129,7 +141,17 @@ export const InventoryControlView = ({
   const staleEdit = !!selectedItemSnapshot && !!currentItem &&
     ((currentItem.revision ?? 0) !== (selectedItemSnapshot.revision ?? 0) ||
       (currentItem.revision === undefined && JSON.stringify(currentItem) !== JSON.stringify(selectedItemSnapshot)));
-  const dirty = isEditing && JSON.stringify(editForm) !== JSON.stringify(selectedItemSnapshot);
+  const numericDirty = !!editNumbers && !!selectedItemSnapshot &&
+    (Object.keys(editNumbers) as EditNumberField[]).some(field =>
+      editNumbers[field] !== String(selectedItemSnapshot[field]));
+  const dirty = isEditing && !!editForm &&
+    (JSON.stringify(editForm) !== JSON.stringify(selectedItemSnapshot) || numericDirty);
+  const newItemDirty = adding && (
+    itemName.trim() !== '' || category !== 'Medicine' || stock !== '' || buyingPrice !== ''
+    || sellingPrice !== '' || threshold !== '' || expiryDate !== ''
+  );
+  useUnsavedDraftGuard('inventory', newItemDirty || dirty,
+    newItemDirty ? 'new inventory item draft' : 'inventory item changes');
   const mode = !selectedItemSnapshot ? 'closed' : showDiscardConfirm ? 'discard' : !currentItem ? 'unavailable'
     : showDeleteConfirm ? staleEdit ? 'delete-stale' : 'delete' : isEditing ? 'edit' : 'details';
   useLayoutEffect(() => {
@@ -154,14 +176,31 @@ export const InventoryControlView = ({
   }, [adding, onListReplaced]);
 
   const returnToCatalog = () => {
+    if (newItemDirty && !window.confirm('Discard this unsaved new inventory item? Your entries will be lost.')) return;
     setAdding(false);
     requestAnimationFrame(() => (addAction.current?.disabled ? listHeading.current : addAction.current)?.focus());
+  };
+
+  const setEditNumber = (field: EditNumberField, raw: string) => {
+    setEditNumbers(current => current ? { ...current, [field]: raw } : current);
+    const parsed = parseInventoryInput(raw, editNumberKind(field));
+    if (parsed !== null) setEditForm(current => current ? { ...current, [field]: parsed } : current);
+  };
+
+  const beginEditing = (item: InventoryItem) => {
+    setSelectedItem(item);
+    setEditForm(item);
+    setEditNumbers(editNumberValues(item));
+    setIsEditing(true);
+    setSaveError('');
+    setInvalidEditField('');
   };
 
   const leaveEdit = () => {
     setShowDiscardConfirm(false);
     setIsEditing(false);
     setEditForm(null);
+    setEditNumbers(null);
     setSaveError('');
     setInvalidEditField('');
   };
@@ -215,27 +254,43 @@ const filteredInventory = inventory.filter(item => {
       e.currentTarget.querySelector<HTMLInputElement>('#inventory-create-name')?.focus();
       return;
     }
-    if (sellingPrice === '') return;
-
-    if (!isService && buyingPrice === '') return;
-    if (![sellingPrice, isService ? 0 : buyingPrice, stock || 0, threshold || 0]
-      .every(value => Number.isFinite(Number(value)) && Number(value) >= 0)) {
-      setCatalogError('Prices, stock and thresholds must be non-negative numbers.');
-      const invalid = [...e.currentTarget.querySelectorAll<HTMLInputElement>('input[type="number"]')]
-        .find(input => input.value !== '' && (!Number.isFinite(input.valueAsNumber) || input.valueAsNumber < 0));
-      invalid?.focus();
+    const numericFields: {
+      id: string;
+      raw: string;
+      kind: InventoryNumberKind;
+      label: string;
+      required: boolean;
+    }[] = [
+      {
+        id: isService ? 'inventory-create-fee' : 'inventory-create-sell',
+        raw: sellingPrice,
+        kind: 'price',
+        label: isService ? 'service fee' : 'selling price',
+        required: true,
+      },
+      ...(isService ? [] : [
+        { id: 'inventory-create-buy', raw: buyingPrice, kind: 'price' as const, label: 'buying price', required: true },
+        { id: 'inventory-create-stock', raw: stock, kind: 'quantity' as const, label: 'initial stock', required: false },
+        { id: 'inventory-create-threshold', raw: threshold, kind: 'quantity' as const, label: 'low-stock alert', required: false },
+      ]),
+    ];
+    for (const field of numericFields) {
+      const message = inventoryInputError(field.raw, field.kind, field.label, field.required);
+      if (!message) continue;
+      setCatalogError(message);
+      e.currentTarget.querySelector<HTMLInputElement>(`#${field.id}`)?.focus();
       return;
     }
 
-    const finalStock = isService ? 999 : Number(stock) || 0;
-    const finalThreshold = isService ? 0 : Number(threshold) || 0;
+    const finalStock = isService ? 999 : parseInventoryInput(stock, 'quantity') ?? 0;
+    const finalThreshold = isService ? 0 : parseInventoryInput(threshold, 'quantity') ?? 0;
     const prefix = isService ? 'SRV' : 'ITM';
     const catalogDetails = {
       itemName,
       category,
       stock: finalStock,
-      buyingPrice: isService ? 0 : Number(buyingPrice),
-      sellingPrice: Number(sellingPrice),
+      buyingPrice: isService ? 0 : parseInventoryInput(buyingPrice, 'price') ?? 0,
+      sellingPrice: parseInventoryInput(sellingPrice, 'price') ?? 0,
       threshold: finalThreshold,
     };
     const details = JSON.stringify({ ...catalogDetails, expiryDate });
@@ -266,13 +321,42 @@ const filteredInventory = inventory.filter(item => {
     if (!editForm || !currentItem || !canEdit || saving) return;
     setSaveError('');
     setInvalidEditField('');
-    const validationError = inventoryValidationError(editForm);
+    const numbers: Record<EditNumberField, string> = editNumbers ?? editNumberValues(editForm);
+    const stocksUnits = editForm.category !== 'Service' && editForm.category !== 'Grooming';
+    const numericFields: {
+      id: string;
+      raw: string;
+      kind: InventoryNumberKind;
+      label: string;
+    }[] = [
+      { id: 'inventory-edit-buy', raw: numbers.buyingPrice, kind: 'price', label: 'buying price' },
+      { id: 'inventory-edit-sell', raw: numbers.sellingPrice, kind: 'price', label: 'selling price' },
+      ...(stocksUnits ? [
+        { id: 'inventory-edit-stock', raw: numbers.stock, kind: 'quantity' as const, label: 'current stock' },
+        { id: 'inventory-edit-threshold', raw: numbers.threshold, kind: 'quantity' as const, label: 'low-stock alert threshold' },
+      ] : []),
+    ];
+    for (const field of numericFields) {
+      const message = inventoryInputError(field.raw, field.kind, field.label);
+      if (!message) continue;
+      setSaveError(message);
+      setInvalidEditField(field.id);
+      dialog.current?.querySelector<HTMLInputElement>(`#${field.id}`)?.focus();
+      return;
+    }
+    const candidate: InventoryItem = {
+      ...editForm,
+      stock: stocksUnits ? parseInventoryInput(numbers.stock, 'quantity')! : editForm.stock,
+      threshold: stocksUnits ? parseInventoryInput(numbers.threshold, 'quantity')! : editForm.threshold,
+      buyingPrice: parseInventoryInput(numbers.buyingPrice, 'price')!,
+      sellingPrice: parseInventoryInput(numbers.sellingPrice, 'price')!,
+    };
+    const validationError = inventoryValidationError(candidate);
     if (validationError) {
       setSaveError(validationError);
       const fields = dialog.current?.querySelectorAll<HTMLInputElement>('input');
       const invalid = fields && [...fields].find(input =>
         input.id === 'inventory-edit-name' ? !input.value.trim() || input.value.length > 200
-          : input.type === 'number' ? input.valueAsNumber < 0
           : !input.validity.valid);
       setInvalidEditField(invalid?.type === 'date' ? 'expiry' : invalid?.id ?? '');
       invalid?.focus();
@@ -280,13 +364,14 @@ const filteredInventory = inventory.filter(item => {
     }
     console.log('[UI] saving edits for', editForm.itemCode);
     setSaving(true);
-    try { await onUpdateInventoryItem(editForm); }
+    try { await onUpdateInventoryItem(candidate); }
     catch (error) {
       setSaveError(error instanceof Error ? error.message : 'Could not save. Your input has been kept.');
       return;
     } finally { setSaving(false); }
-    setSelectedItem(editForm);
+    setSelectedItem(candidate);
     setIsEditing(false);
+    setEditNumbers(null);
   };
 
   const handleDeleteItem = async () => {
@@ -411,11 +496,13 @@ const filteredInventory = inventory.filter(item => {
                         <input 
                           id="inventory-edit-stock"
                           {...editFieldError('inventory-edit-stock')}
-                          type="number" 
+                          type="number"
+                          min="0"
+                          step="1"
                           className="w-full p-2.5 bg-field-subtle border border-field-outline rounded-xl text-sm text-content-title font-bold focus:ring-2 focus:ring-teal-500 outline-none"
-                          value={editForm.stock} 
+                          value={editNumbers?.stock ?? String(editForm.stock)}
                           disabled={lotManaged}
-                          onChange={e => setEditForm({ ...editForm, stock: parseInt(e.target.value) || 0 })} 
+                          onChange={e => setEditNumber('stock', e.target.value)}
                         />
                       </div>
                     )}
@@ -435,11 +522,12 @@ const filteredInventory = inventory.filter(item => {
                         <input 
                           id="inventory-edit-buy"
                           {...editFieldError('inventory-edit-buy')}
-                          type="number" 
-                          step="0.01" 
+                          type="number"
+                          min="0"
+                          step="0.01"
                           className="w-full p-2.5 bg-field-subtle border border-field-outline rounded-xl text-sm text-content-title font-bold focus:ring-2 focus:ring-teal-500 outline-none"
-                          value={editForm.buyingPrice} 
-                          onChange={e => setEditForm({ ...editForm, buyingPrice: parseFloat(e.target.value) || 0 })} 
+                          value={editNumbers?.buyingPrice ?? String(editForm.buyingPrice)}
+                          onChange={e => setEditNumber('buyingPrice', e.target.value)}
                         />
                       </div>
                       <div>
@@ -447,11 +535,12 @@ const filteredInventory = inventory.filter(item => {
                         <input 
                           id="inventory-edit-sell"
                           {...editFieldError('inventory-edit-sell')}
-                          type="number" 
-                          step="0.01" 
+                          type="number"
+                          min="0"
+                          step="0.01"
                           className="w-full p-2.5 bg-field-subtle border border-field-outline rounded-xl text-sm text-content-title font-bold focus:ring-2 focus:ring-teal-500 outline-none"
-                          value={editForm.sellingPrice} 
-                          onChange={e => setEditForm({ ...editForm, sellingPrice: parseFloat(e.target.value) || 0 })} 
+                          value={editNumbers?.sellingPrice ?? String(editForm.sellingPrice)}
+                          onChange={e => setEditNumber('sellingPrice', e.target.value)}
                         />
                       </div>
                       {editForm.category !== 'Service' && editForm.category !== 'Grooming' && (
@@ -460,10 +549,12 @@ const filteredInventory = inventory.filter(item => {
                           <input 
                             id="inventory-edit-threshold"
                             {...editFieldError('inventory-edit-threshold')}
-                            type="number" 
+                            type="number"
+                            min="0"
+                            step="1"
                             className="w-full p-2.5 bg-field-subtle border border-field-outline rounded-xl text-sm text-content-title font-bold focus:ring-2 focus:ring-teal-500 outline-none"
-                            value={editForm.threshold} 
-                            onChange={e => setEditForm({ ...editForm, threshold: parseInt(e.target.value) || 0 })} 
+                            value={editNumbers?.threshold ?? String(editForm.threshold)}
+                            onChange={e => setEditNumber('threshold', e.target.value)}
                           />
                         </div>
                       )}
@@ -561,7 +652,7 @@ const filteredInventory = inventory.filter(item => {
                   </button>
                 </>
               ) : (
-                 <button ref={editAction} disabled={!canEdit || selectedItem.inventoryRetired} onClick={() => { setSelectedItem(selectedItem); setEditForm(selectedItem); setIsEditing(true); }} className="vc-btn vc-btn-primary w-full py-3">
+                 <button ref={editAction} disabled={!canEdit || selectedItem.inventoryRetired} onClick={() => beginEditing(selectedItem)} className="vc-btn vc-btn-primary w-full py-3">
                   Edit Item Details
                 </button>
               )}
@@ -613,7 +704,7 @@ const filteredInventory = inventory.filter(item => {
             New Item / Service
           </h3>
           
-          <form onSubmit={handleSubmit} aria-label="New inventory item" className="space-y-4">
+          <form onSubmit={handleSubmit} noValidate aria-label="New inventory item" className="space-y-4">
             {catalogError && <p id="inventory-create-error" role="alert" className="rounded-xl bg-danger-wash p-3 text-sm text-danger-text-deep">{catalogError}</p>}
             <fieldset disabled={!canEdit || saving} className="contents">
             <div>
@@ -656,11 +747,12 @@ const filteredInventory = inventory.filter(item => {
                   <input 
                     id="inventory-create-stock"
                     min="0"
+                    step="1"
                     type="number" 
                     className="w-full p-2.5 bg-field-subtle border border-field-outline rounded-xl text-sm text-content-title font-bold focus:ring-2 focus:ring-teal-500 outline-none"
-                    placeholder="e.g. 50" 
-                    value={stock} 
-                    onChange={e => setStock(e.target.value ? Number(e.target.value) : '')} 
+                    placeholder="e.g. 50"
+                    value={stock}
+                    onChange={e => setStock(e.target.value)}
                   />
                 </div>
                 <div>
@@ -668,11 +760,12 @@ const filteredInventory = inventory.filter(item => {
                   <input 
                     id="inventory-create-threshold"
                     min="0"
+                    step="1"
                     type="number" 
                     className="w-full p-2.5 bg-field-subtle border border-field-outline rounded-xl text-sm text-content-title font-bold focus:ring-2 focus:ring-teal-500 outline-none"
-                    placeholder="e.g. 10" 
-                    value={threshold} 
-                    onChange={e => setThreshold(e.target.value ? Number(e.target.value) : '')} 
+                    placeholder="e.g. 10"
+                    value={threshold}
+                    onChange={e => setThreshold(e.target.value)}
                   />
                 </div>
               </div>
@@ -693,7 +786,7 @@ const filteredInventory = inventory.filter(item => {
                   className="w-full p-2.5 bg-field-subtle border border-field-outline rounded-xl text-sm text-content-title font-bold focus:ring-2 focus:ring-teal-500 outline-none"
                   placeholder="0.00"
                   value={sellingPrice}
-                  onChange={e => setSellingPrice(e.target.value ? Number(e.target.value) : '')}
+                  onChange={e => setSellingPrice(e.target.value)}
                   required
                 />
               </div>
@@ -711,7 +804,7 @@ const filteredInventory = inventory.filter(item => {
                     className="w-full p-2.5 bg-field-subtle border border-field-outline rounded-xl text-sm text-content-title font-bold focus:ring-2 focus:ring-teal-500 outline-none"
                     placeholder="0.00"
                     value={buyingPrice}
-                    onChange={e => setBuyingPrice(e.target.value ? Number(e.target.value) : '')}
+                    onChange={e => setBuyingPrice(e.target.value)}
                     required
                   />
                 </div>
@@ -728,7 +821,7 @@ const filteredInventory = inventory.filter(item => {
                     className="w-full p-2.5 bg-field-subtle border border-field-outline rounded-xl text-sm text-content-title font-bold focus:ring-2 focus:ring-teal-500 outline-none"
                     placeholder="0.00"
                     value={sellingPrice}
-                    onChange={e => setSellingPrice(e.target.value ? Number(e.target.value) : '')}
+                    onChange={e => setSellingPrice(e.target.value)}
                     required
                   />
                 </div>
@@ -780,8 +873,11 @@ const filteredInventory = inventory.filter(item => {
                         setMissingShortcutItem(false);
                         setSelectedItem(item);
                         setEditForm(item);
+                        setEditNumbers(editNumberValues(item));
                         setIsEditing(false);
                         setShowDeleteConfirm(false);
+                        setSaveError('');
+                        setInvalidEditField('');
                       }}
                       className="hover:bg-panel-subtle transition-colors cursor-pointer group"
                     >

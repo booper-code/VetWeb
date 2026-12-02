@@ -78,6 +78,7 @@ journey('patient directory is visible before intake; a draft survives list and d
   await button(page, 'Admit Patient to Directory').click();
   assert.equal(await focused(page.getByLabel('Breed *')), true);
   assert.equal(await page.getByLabel('Weight (kg) *').inputValue(), '201');
+  page.once('dialog', dialog => dialog.accept());
   await button(page, 'Back to patient directory').click();
   assert.equal(await loadedFilter.inputValue(), 'Dobby');
   await button(page, 'Dobby').click();
@@ -121,6 +122,7 @@ journey('patient directory is visible before intake; a draft survives list and d
   await dossier.getByLabel('Clinical notes').fill('Unsaved notes for the first patient');
   await button(dossier, 'Edit visit details').click();
   await dossier.getByLabel('Actual visit time').fill('2026-11-18T08:00');
+  page.once('dialog', dialog => dialog.accept());
   await button(dossier, 'Cancel').click();
   assert.equal(await dossier.count(), 0);
   await page.waitForFunction(() => document.activeElement?.closest('li')?.textContent.includes('Fictional Guardian'));

@@ -18,6 +18,7 @@ import { getDevicePreference, watchDevicePreference } from '@/lib/offline-device
 import OfflineDeviceSettings from '@/components/OfflineDeviceSettings';
 import { AuditLogView } from '@/components/AuditLogView';
 import { patientValidationError, patientValidationIssue, inventoryValidationError, type PatientValidationField } from '@/lib/record-validation';
+import { confirmDiscardUnsavedDrafts } from '@/lib/unsaved-drafts';
 import { createMutationScope } from '@/lib/mutation-scope';
 import { useAppointments } from '@/lib/useAppointments';
 import { AppointmentsView } from '@/components/AppointmentsView';
@@ -1019,6 +1020,7 @@ export default function App() {
   const navigateTo = (tab: string) => {
     if (!schedulingUiEnabled && (tab === 'appointments' || tab === 'follow-ups')) return;
     if (tab !== activeTab) {
+      if (!confirmDiscardUnsavedDrafts()) return;
       setSearchQuery('');
       setPatientToOpen(null);
       setPatientDossierView(null);
