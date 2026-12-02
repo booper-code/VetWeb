@@ -281,8 +281,9 @@ export const DashboardHome = ({
         )}
 
         <p suppressHydrationWarning className="vc-note">
-          Business day and clinic reporting use Asia/Manila. Visit entry and review use this device’s timezone
-          ({deviceTimeZone}). Loaded records only. Balances are not payments received. No messages are sent automatically.
+          Business day and clinic reporting use Asia/Manila. Visit entry uses the clinic clock by default; manually
+          entered visit times and visit review use this device’s timezone ({deviceTimeZone}). Loaded records only.
+          Balances are not payments received. No messages are sent automatically.
         </p>
       </div>
     );
@@ -452,9 +453,9 @@ export const DashboardHome = ({
       </section>
 
       <p suppressHydrationWarning className="vc-note">
-        Business day and clinic reporting use Asia/Manila. Visit entry and review use this device’s timezone
-        ({deviceTimeZone}). These counts cover loaded records only. Scheduling, clinical notes, stock use, charges and
-        payments are distinct operations.
+        Business day and clinic reporting use Asia/Manila. Visit entry uses the clinic clock by default; manually
+        entered visit times and visit review use this device’s timezone ({deviceTimeZone}). These counts cover loaded
+        records only. Scheduling, clinical notes, stock use, charges and payments are distinct operations.
       </p>
     </div>
   );

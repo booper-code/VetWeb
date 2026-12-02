@@ -65,5 +65,5 @@ test('Overview uses the Manila business day and labels the device timezone used 
     patients: [], inventory: [], consultations: [], onToggleStatus() {}, mode: 'advanced',
   });
   assert.match(html, /Business day [^<]*\(Asia\/Manila\)/);
-  assert.match(html, /Visit entry and review use this device.s timezone/);
+  assert.match(html, /Visit entry uses the clinic clock by default; manually entered visit times and visit review use this device.s timezone/);
 });
