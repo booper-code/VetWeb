@@ -68,4 +68,4 @@
       `git diff --check`.
 - [x] Confirm no product commands, test results, final SHA, deployment claims, or
       acceptance outcomes were fabricated.
-- [ ] Commit only the documentation changes on the task branch.
+- [x] Commit only the documentation changes on the task branch.
