@@ -34,9 +34,11 @@
     "test:offline:browser": "npx --yes firebase-tools@15.36.0 emulators:exec --only firestore,auth --project demo-vetcloud-rules \"node --test tests/offline-browser.test.mjs\"",
     "test:images": "node --test tests/image-migration.test.mjs tests/image-service.test.mjs tests/image-service-hardening.test.mjs tests/image-service-body-limit.test.mjs tests/image-service-rate-limit.test.mjs tests/image-value.test.mjs",
     "migrate:images": "node scripts/migrate-patient-images.mjs",
-    "test:backup": "node --test tests/image-backup.test.mjs tests/image-restore.test.mjs",
+    "test:backup": "node --test tests/image-backup.test.mjs tests/image-restore.test.mjs tests/r2-bucket-backup.test.mjs",
     "test:production": "node --test tests/production-build-env.test.mjs",
     "backup:images": "node scripts/backup-referenced-images.mjs",
+    "backup:r2-bucket": "node scripts/backup-r2-bucket.mjs",
+    "verify:r2-bucket": "node scripts/backup-r2-bucket.mjs --verify",
     "restore:images": "node scripts/restore-referenced-images.mjs"
   },
   "dependencies": {
@@ -50,6 +52,7 @@
     "react-dom": "19.2.4"
   },
   "devDependencies": {
+    "@aws-sdk/client-s3": "3.1183.0",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^20",
     "@types/react": "^19",

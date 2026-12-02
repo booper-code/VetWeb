@@ -93,7 +93,7 @@ backup listing; no clinic records were sent to an AI provider.
    copies extend that window. Native schedules and PITR shorten it for
    Firestore only.
 2. **Capture and release a weekly independent set.** Follow the
-   [handoff's capture procedure](PRODUCTION-DEPLOYMENT.md#establish-recovery-before-exposing-production).
+    [production recovery procedure](PRODUCTION-DEPLOYMENT.md#recovery-reference-execution-owned-by-session-2).
    Freeze changes across the three systems; pick a whole-minute PITR UTC
    timestamp during that freeze and wait until it is readable. Keep the freeze
    until Auth and the bucket inventory/bytes are captured, unless the inventory
@@ -101,9 +101,10 @@ backup listing; no clinic records were sent to an AI provider.
    Export all Firestore collections and preserve the complete returned folder
    with `.overall_export_metadata` and every shard. Record the operation ID,
    cutoff, expected collection/UID/object counts and configuration versions.
-   Inventory every private image object, including orphans, with key, length,
-   content type and SHA-256. Keep rules, indexes, TTL settings if used, app and
-   service versions, and Auth/Worker recovery configuration with the set.
+    Use the [full-bucket R2 tool](R2-BUCKET-BACKUP.md) to capture and verify
+    every private image object, including orphans, with key, length, content
+    type and SHA-256. Keep rules, indexes, TTL settings if used, app and
+    service versions, and Auth/Worker recovery configuration with the set.
    Encrypt before copying to two offline locations, escrow the key separately,
    and verify both ciphertext hashes and a decryption/readback from offline
    media. Retain eight weekly sets; alert on late or incomplete copies. Escalate

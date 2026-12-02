@@ -191,15 +191,24 @@ The commands below are retained as reference only.
   `.overall_export_metadata`. The staging copy alone is insufficient if the
   Google account is lost.
 - On an encrypted operator workstation, collect a protected Firebase Auth
-  export/UID map and, if restoring passwords, the separately escrowed
-  [Firebase password hash parameters](https://firebase.google.com/docs/cli/auth).
+  export/UID map and, if restoring passwords, retrieve the source hash
+  configuration using the documented
+  [noninteractive Identity Platform procedure](R2-BUCKET-BACKUP.md#noninteractive-auth-hash-configuration).
+  Escrow that configuration separately, verify that the Auth export contains
+  the required per-user hashes and salts, and record gaps without recording
+  secret values. If password recovery cannot be verified, use the approved
+  controlled-reset plan and leave the recovery sign-off open until accepted.
   Capture Auth settings/templates and reviewed rules and indexes separately.
-  Capture the private R2 inventory before reopening writes, then copy all
-  listed objects with a bucket-scoped read credential. Preserve **original
-  keys**, sizes, SHA-256 hashes and content types, including unreferenced
-  objects. Verify the inventory against the copied bytes and make each weekly
-  image set self-contained under the same cutoff. Never mirror source deletes
-  into backups. Referenced-image tools alone do not cover the bucket.
+- While image writes are still frozen, use the
+  [full-bucket R2 backup and offline verification tools](R2-BUCKET-BACKUP.md)
+  with a bucket-scoped read-only credential. Run `backup:r2-bucket` with
+  `--apply` into a new private directory and run `verify:r2-bucket` against
+  the completed set. Require no `INCOMPLETE` marker, reconcile object and byte
+  counts, and keep the manifest with the copied bytes. It maps the **original
+  keys**, including unreferenced objects, to content types, sizes and SHA-256
+  hashes. Make each weekly set self-contained under the same cutoff. Never
+  mirror source deletes into backups. Referenced-image tools alone do not
+  cover the bucket.
 - Hash the export files and record source project, cutoff, versions, operation
   ID and per-collection counts in an encrypted manifest. Archive the database
   export and recovery materials, encrypt client-side (e.g. `age -R recipients.txt
@@ -228,4 +237,4 @@ coverage, RTO/RPO, independent-copy and Auth recovery evidence, and its explicit
 sign-off. If Session 2 reports an unresolved gap, block the cutover. Do not run
 duplicate exports, copies or restore drills from this session. See the
 [rehearsal evidence and operator runbook](RECOVERY-REHEARSAL.md),
-[Clinic recovery](CLINIC-RECOVERY.md), and [Image backup](IMAGE-BACKUP.md).
+[Clinic recovery](CLINIC-RECOVERY.md), and [Full-bucket R2 backup](R2-BUCKET-BACKUP.md).

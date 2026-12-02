@@ -1,7 +1,8 @@
 # Referenced patient-image backup and restore
 
-Clinic JSON exports contain image keys, not image bytes. Two companion tools
-support a rehearsal workflow:
+Clinic JSON exports contain image keys, not image bytes. For a full-bucket copy
+that includes orphans, use the [full-bucket R2 backup](R2-BUCKET-BACKUP.md).
+The two companion tools below support a narrower referenced-image workflow:
 
 - `npm run backup:images` downloads the R2 images referenced by the export's
   patient collection into a new private directory, with a manifest containing
