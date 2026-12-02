@@ -9,9 +9,12 @@ Run recovery drills with fictional records and isolated credentials.
 **Production cutover is pending.** These are the blockers from the last
 read-only cloud check and local verification:
 
-- Firestore deletion protection and PITR are off, and no native backups or
-  schedules were listed. No independent encrypted copy or isolated restore
-  drill has been completed.
+- Firestore deletion protection, PITR, and both native schedules are enabled
+  (read-only check, 2026-12-02). No native backup was listed yet. The fictional
+  [independent restore rehearsal](RECOVERY-REHEARSAL.md) passed locally and
+  covered cross-project import, a synthetic Auth password, private R2 delivery,
+  and fixture ledger reconciliation in the cloud. A verified production copy
+  and the remaining recovery sign-off checks are still pending.
 - The live Firestore rules do not match this release, and the collection-scope
   `consultations(patientId ASC, historySortAt DESC)` index is missing. Keep
   legacy history readiness markers off until the index and data are verified.
@@ -27,9 +30,9 @@ read-only cloud check and local verification:
 
 **After separate deployment approval, in order:**
 
-1. Assign backup custodians, confirm the domains and budget, enable Firestore
-   protection and schedules, and verify a native backup and independent
-   encrypted copy. Rehearse recovery of Auth, images and financial records.
+1. Assign backup custodians, confirm the domains and budget, verify the first
+   `READY` native backup and an independent encrypted production copy, and
+   close the [remaining recovery sign-off checks](RECOVERY-REHEARSAL.md#cost-and-open-gates).
 2. Build and validate the `linux/amd64` image, record its digest, prepare Cloud
    Run and Cloudflare, configure the Auth and image allowlists, and isolate
    shared staging. Keep the AI assistant disabled.
@@ -40,11 +43,12 @@ read-only cloud check and local verification:
 
 ## Cost and recovery policy
 
-Read-only check, 2026-12-01: `vetcloudpro/(default)` is Firestore Standard in
+Size baseline, 2026-12-01: `vetcloudpro/(default)` is Firestore Standard in
 Singapore (`asia-southeast1`). Cloud Monitoring’s
 `firestore.googleapis.com/storage/data_and_index_storage_bytes` reported a
-latest daily maximum of **1,296,416 bytes (1.24 MiB)**. Deletion protection and
-PITR were off and no native backups or schedules were listed.
+daily maximum of **1,296,416 bytes (1.24 MiB)**. The
+[2026-12-02 read-only check](RECOVERY-REHEARSAL.md#production-read-only-check)
+records the current protection settings and backup availability.
 
 | Item | Pilot setting and projected USD cost |
 | --- | --- |
@@ -103,19 +107,11 @@ See [Firestore](https://firebase.google.com/docs/firestore/pricing),
 
 ## Establish recovery before exposing production
 
-- On the existing `(default)` database, enable Firestore deletion protection and
-  PITR. Configure native schedules and verify the first backup is `READY` and
-  the PITR coverage has begun. For a newly approved setup with no schedules:
-
-  ```sh
-  gcloud firestore databases update --project=vetcloudpro --database='(default)' --delete-protection --enable-pitr
-  gcloud firestore backups schedules create --project=vetcloudpro --database='(default)' --recurrence=daily --retention=14d
-  gcloud firestore backups schedules create --project=vetcloudpro --database='(default)' --recurrence=weekly --day-of-week=SUN --retention=56d
-  ```
-
-  If a schedule already exists, compare and update it rather than creating a
-  duplicate. Keep database and backup deletion privileges out of routine app
-  and backup identities. Deletion protection does not prevent document deletes.
+- Verify PITR coverage and the first `READY` native backup for `(default)`.
+  Record its snapshot time, expiry, size, and document count; an enabled
+  schedule is not a recovery point. Keep database and backup deletion
+  privileges out of routine app and backup identities. Deletion protection
+  does not prevent document deletes.
 - **Weekly independent copy:** Assign an operator and a deputy. Pause clinic
   writes (including trusted service writes), Auth roster changes, and image
   changes long enough to establish and record a common recovery cutoff. Start
@@ -184,6 +180,9 @@ See [Firestore](https://firebase.google.com/docs/firestore/pricing),
    just to make an older UI work.
 
 ## Restore rehearsal and sign-off
+
+See the [rehearsal results and operator runbook](RECOVERY-REHEARSAL.md) for
+local evidence, estimated costs, and hosted sign-off gaps.
 
 1. Use an empty, isolated destination with no production routing or messaging.
    For localized errors use a reviewed PITR read and targeted repair after

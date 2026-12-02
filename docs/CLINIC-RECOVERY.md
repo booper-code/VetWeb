@@ -1,7 +1,9 @@
 # Clinic recovery: what to save and how to rehearse
 
-**Readiness checklist, not a completed restore.** There is no in-app clinic
-restore. Use only fictional records, accounts, and images for this drill.
+The [fictional local and hosted restores](RECOVERY-REHEARSAL.md) passed the
+documented checks; production backup validation remains open. There is no
+in-app clinic restore.
+Use only fictional records, accounts, and images for this drill.
 Never point the drill at the shared staging site, live Firebase, or the live
 image Worker/bucket.
 
@@ -11,7 +13,7 @@ image Worker/bucket.
 | --- | --- | --- |
 | Account Settings → Download records JSON (v1) | Clinic document, members and invitations; patients, inventory, consultations, appointments, billing entries, staff, pay profiles, payroll periods/ledger/metadata, audit heads/events | No user-side membership index, inventory import receipts, Auth users, uploaded bytes, rules or indexes. Server reads are paged and sequential, not one point-in-time snapshot; it is a plaintext application export, not a native Firestore import artifact. |
 | [Referenced-image tools](IMAGE-BACKUP.md) | Patient images listed by key in the JSON, with a byte count and SHA-256 for each | No unreferenced objects. The restore tool writes new test keys and records a mapping; it does not restore records or rewrite references. |
-| Full recovery set (to provision and test separately) | A typed provider-level Firestore backup/export including all required documents and indexes-as-configuration; R2 inventory and actual objects; a separately protected Auth recovery plan preserving UIDs; known-good app, rules, indexes, Worker and hosting configuration | Ensure the selected provider modes and permissions really support export/restore. Record coverage gaps explicitly, including MFA/session recovery if applicable. Never store live secrets in the repo. |
+| Full recovery set (production copy pending) | A typed provider-level Firestore backup/export including all required documents and indexes-as-configuration; R2 inventory and actual objects; a separately protected Auth recovery plan preserving UIDs; known-good app, rules, indexes, Worker and hosting configuration | Ensure the selected provider modes and permissions really support export/restore. Record coverage gaps explicitly, including MFA/session recovery if applicable. Never store live secrets in the repo. |
 
 ## Isolated drill: records and images together
 
