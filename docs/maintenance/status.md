@@ -39,6 +39,7 @@ interchangeable. A passing local build does not close a live gate.
 | AI and assistant | **Implemented locally; live clinical AI deferred** | Provider-agnostic settings, connection test, deterministic assistant/briefing, demo-only lab analysis. No hosted model call or execution path. Production build locks AI off. |
 | Reports | **Partial** | Saved clinical visits are reported by actual Manila visit day, including walk-ins. Drafts and legacy records without an actual visit timestamp are excluded. The new composite index requires production `READY` evidence. |
 | CI | **Workflow present; final SHA not proven** | `.github/workflows/verify.yml` runs credential-free tests and builds. An earlier staging candidate passed; green CI for the final integrated SHA is pending. |
+| Final v1 source acceptance | **Pending** | Complete the [acceptance record](acceptance.md) only after final integration and evidence for that exact SHA. Source acceptance is not production deployment approval. |
 | Production deployment | **Not production-ready** | Pilot hostname not serving; Cloud Run origin placeholder; rules/Worker behind source; legacy staging shares the production backend; recovery sign-off open. |
 
 ## Verified implementation highlights
@@ -72,8 +73,10 @@ above:
 Blocking until closed and signed off. See
 [`production.md`](production.md#release-gates) for the full list and owners.
 
-1. Final integrated SHA, green CI, treatment acceptance, payroll acceptance, and
-   written accounting-policy approval.
+1. Final integrated SHA, green CI on that exact SHA, treatment acceptance,
+   payroll acceptance, and written accounting-policy approval. Record source
+   acceptance in [`acceptance.md`](acceptance.md); this does not authorize
+   production deployment.
 2. Cloud Run connectivity exception (Option C) and a service rebuilt from the
    accepted commit.
 3. Pilot frontend deployment; Cloud Run origin no longer a placeholder.

@@ -9,6 +9,11 @@ The exact, ordered release procedure is
 [`../PRODUCTION-CUTOVER.md`](../PRODUCTION-CUTOVER.md). This page explains the
 requirements, the current verified state, and who must approve what.
 
+The [final v1 acceptance record](acceptance.md) captures source/CI acceptance for
+the integrated commit. That development handoff baseline is not a permanent
+development freeze and does not authorize production deployment; all production
+gates and approvals below still apply.
+
 ## Current verified state
 
 Point-in-time evidence recorded **2026-12-02**. Re-verify before acting; live
@@ -45,7 +50,9 @@ Group them; do not treat a passing local build as closure.
 - Payroll owner review and written clinic accounting-policy approval for
   closed-period corrections are separate, pending gates.
 - Final integrated SHA recorded, with green CI on that exact SHA.
-- Both prerequisite sign-offs and the full acceptance record attached.
+- Both prerequisite sign-offs and the completed
+  [source-acceptance record](acceptance.md) attached. Completing it does not by
+  itself approve deployment or close the remaining production gates.
 
 ### 2. Cloud Run connectivity
 
