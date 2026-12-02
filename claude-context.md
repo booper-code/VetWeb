@@ -1,4 +1,9 @@
-# VetCloudPro — project brief
+# VetCloudPro — historical project brief
+
+> **Superseded.** This is a 2025-era snapshot written for one assistant and is
+> not the source of truth. Use [`AGENTS.md`](AGENTS.md) and
+> [`docs/maintenance/`](docs/maintenance/README.md) instead. Keep this file only
+> as historical context; do not rely on its architecture, commands, or status.
 
 Paste this whole file into Claude, then add your question at the bottom.
 

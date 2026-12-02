@@ -128,8 +128,9 @@ See [Firestore](https://firebase.google.com/docs/firestore/pricing),
 2. `npm run build:production` produces `out-production/`. Run
    `npm run test:production` and
    `node --test tests/production-static.browser.test.mjs`. The build enforces
-   the production AI lock, clears the assistant-tools URL, and forces receipt
-   history off. Do not publish the assistant-tools Worker or provision provider
+    the production AI lock, clears the assistant-tools URL, excludes appointment
+    and follow-up scheduling for v1, and forces receipt history off. Do not
+    publish the assistant-tools Worker or provision provider
    keys. Normal and staging builds keep their existing behavior. The production
    artifact includes the anonymous offline shell, its revalidation headers, and
    `noindex`. Record the `out-production` hash.

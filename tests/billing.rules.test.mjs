@@ -45,13 +45,14 @@ test('billing commits and rules protect money, stock, receipt and clinic boundar
     '@/lib/billing-reconciliation': await compile('billing-reconciliation.ts'),
   });
   const { acknowledgeBillingPayment, commitBilling, loadBillingHistory, loadPaymentReceipt, loadUnconfirmedPayment } = await import(serviceUrl);
+  const clinicPagesUrl = await compile('clinic-pages.ts', {
+    '@/lib/firebase': handles, '@/lib/stock-alert-values': await compile('stock-alert-values.ts'),
+  });
   const visitUrl = await compile('consultations.ts', {
     '@/lib/firebase': handles, '@/lib/clinical-mutations': mutationUrl, '@/lib/consultation-values': await compile('consultation-values.ts'),
     '@/lib/visit-billing-values': await compile('visit-billing-values.ts', { '@/lib/billing-values': valuesUrl }),
     '@/lib/billing': serviceUrl,
-    '@/lib/clinic-pages': await compile('clinic-pages.ts', {
-      '@/lib/firebase': handles, '@/lib/stock-alert-values': await compile('stock-alert-values.ts'),
-    }),
+    '@/lib/clinic-pages': clinicPagesUrl,
   });
   const visits = await import(visitUrl);
   const { mutateClinicalRecord } = await import(mutationUrl);
@@ -664,6 +665,7 @@ test('billing commits and rules protect money, stock, receipt and clinic boundar
     await t.test('close uses bounded clinic reads for Manila days, corrections and treatment links', async () => {
       const service = await compile('end-of-day.ts', {
         '@/lib/firebase': handles,
+        '@/lib/clinic-pages': clinicPagesUrl,
         '@/lib/billing-values': valuesUrl,
         '@/lib/end-of-day-values': await compile('end-of-day-values.ts', { '@/lib/billing-values': valuesUrl }),
       });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, X } from 'lucide-react';
 import type { Consultation, ConsultationChange, ConsultationDraft, InventoryItem, PatientRecord, TreatmentLine } from '@/types';
 import {
@@ -15,6 +15,8 @@ import {
 import { canAutoPostVisitCharge, quoteVisitBilling } from '@/lib/visit-billing-values';
 import { formatBillingAmount } from '@/lib/billing-values';
 import { ConsultationActions } from '@/components/ConsultationActions';
+import { CatalogLoadMore } from '@/components/CatalogLoadMore';
+import type { PageStatus } from '@/lib/useClinicPages';
 
 const newLineId = () => `TRT-${crypto.randomUUID()}`;
 const MAX_LINE_QUANTITY = 10_000;
@@ -30,6 +32,9 @@ export const VisitRecorder = ({
   appointmentId = null,
   initialOccurredAt,
   useClinicClock = false,
+  catalogPageStatus,
+  onLoadCatalog,
+  onDirtyChange,
   onSave,
   onClose,
   triggerToast
@@ -42,12 +47,20 @@ export const VisitRecorder = ({
   appointmentId?: string | null;
   initialOccurredAt?: string;
   useClinicClock?: boolean;
+  catalogPageStatus?: PageStatus;
+  onLoadCatalog?: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
   onSave: (draft: ConsultationDraft) => Promise<boolean>;
   onClose: (saved?: boolean) => void;
   triggerToast: (msg: string) => void;
 }) => {
-  const [useClinicTime, setUseClinicTime] = useState(useClinicClock && !appointmentId && initialOccurredAt === undefined);
-  const [occurredAt, setOccurredAt] = useState(() => useClinicTime ? '' : toLocalDateTimeValue(initialOccurredAt));
+  const startsWithClinicTime = useClinicClock && !appointmentId && initialOccurredAt === undefined;
+  const [initial] = useState(() => ({
+    useClinicTime: startsWithClinicTime,
+    occurredAt: startsWithClinicTime ? '' : toLocalDateTimeValue(initialOccurredAt)
+  }));
+  const [useClinicTime, setUseClinicTime] = useState(initial.useClinicTime);
+  const [occurredAt, setOccurredAt] = useState(initial.occurredAt);
   const [type, setType] = useState<string>('Consultation');
   const [notes, setNotes] = useState('');
   const [lines, setLines] = useState<TreatmentLine[]>([]);
@@ -59,6 +72,13 @@ export const VisitRecorder = ({
   const saving = useRef(false);
   const operationId = useRef<string | null>(null);
   const submitted = useRef<{ key: string; draft: ConsultationDraft } | null>(null);
+  const dirty = notes.trim() !== '' || lines.length > 0 || type !== 'Consultation' || deferBilling
+    || useClinicTime !== initial.useClinicTime
+    || occurredAt !== initial.occurredAt;
+
+  useLayoutEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
 
   const stockLineCount = lines.filter(isStockTreatment).length;
   const recommendedCategory = suggestedCategory(type);
@@ -284,7 +304,7 @@ export const VisitRecorder = ({
           <div className="rounded-lg border border-outline-soft bg-panel p-3 space-y-3">
             <div>
               <p className="text-[10px] font-bold uppercase tracking-wider text-content-faint">Items &amp; services · Optional</p>
-              <p className="mt-1 text-xs text-content-hint">Choosing an item adds it at quantity one. Visit type suggests items; the full catalog stays available.</p>
+              <p className="mt-1 text-xs text-content-hint">Choosing an item adds it at quantity one. Visit type suggests items from the loaded catalog; load more without losing this draft.</p>
             </div>
             <label className="vc-label">
               Add item or service
@@ -298,9 +318,10 @@ export const VisitRecorder = ({
               >
                 <option value="">Choose medicine, supply or service…</option>
                 {!!recommended.length && <optgroup label={`Suggested for ${type}`}>{recommended.map(itemOption)}</optgroup>}
-                {!!otherItems.length && <optgroup label={recommended.length ? 'Other catalog items' : 'All catalog items'}>{otherItems.map(itemOption)}</optgroup>}
+                {!!otherItems.length && <optgroup label={recommended.length ? 'Other loaded catalog items' : 'Loaded catalog items'}>{otherItems.map(itemOption)}</optgroup>}
               </select>
             </label>
+            <CatalogLoadMore status={catalogPageStatus} onLoad={onLoadCatalog} />
 
             {lines.length === 0 ? (
               <p className="text-xs text-content-hint">No items added. Notes-only visits are allowed.</p>
@@ -480,12 +501,13 @@ export function visitDateLabel(entry: Consultation) {
   return occurredAt ? new Date(occurredAt).toLocaleString() : entry.date?.trim() || 'Date not recorded';
 }
 
-export function VisitHistoryCard({ entry, patient, id, onChangeVisit, onReviewBilling, onReturnStock }: {
+export function VisitHistoryCard({ entry, patient, id, onChangeVisit, onReviewBilling, onOpenBilling, onReturnStock }: {
   entry: Consultation;
   patient: PatientRecord;
   id: string;
   onChangeVisit?: (visit: Consultation, change: ConsultationChange) => Promise<boolean>;
   onReviewBilling: () => void;
+  onOpenBilling?: () => void;
   onReturnStock?: (visit: Consultation) => Promise<boolean>;
 }) {
   return (
@@ -530,7 +552,7 @@ export function VisitHistoryCard({ entry, patient, id, onChangeVisit, onReviewBi
                 : 'Entry time is available in the audit trail.'}
             </p>
             {entry.correctionReason && <p className="mt-1 text-xs text-content-hint">Correction: {entry.correctionReason}</p>}
-              <ConsultationActions visit={entry} patient={patient} onChangeVisit={onChangeVisit} onReviewBilling={onReviewBilling} onReturnStock={onReturnStock} />
+              <ConsultationActions visit={entry} patient={patient} onChangeVisit={onChangeVisit} onReviewBilling={onReviewBilling} onOpenBilling={onOpenBilling} onReturnStock={onReturnStock} />
           </article>
   );
 }

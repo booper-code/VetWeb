@@ -100,6 +100,7 @@ async function startFixture(contents = fixture, handleTools, inventoryLots = fal
       'process.env.NEXT_PUBLIC_ASSISTANT_TOOLS_URL': handleTools ? JSON.stringify(gatewayOrigin) : 'undefined',
       'process.env.NEXT_PUBLIC_VETCLOUD_AI_DISABLED': 'undefined',
       'process.env.NEXT_PUBLIC_CSV_IMPORT_RECEIPTS': contents === inventoryFixture ? '"1"' : 'undefined',
+      'process.env.NEXT_PUBLIC_VETCLOUD_SCHEDULING_DISABLED': 'undefined',
       'process.env.NEXT_PUBLIC_INVENTORY_LOT_ENDPOINT': inventoryLots ? '"/inventory-lots"' : 'undefined',
       'process.env.NEXT_PUBLIC_PAYROLL_ENDPOINT': trustedPayroll ? '"/payroll"' : 'undefined',
     },
@@ -253,7 +254,7 @@ async function startFixture(contents = fixture, handleTools, inventoryLots = fal
   } };
 }
 
-async function financeFixture(inventoryLots = false, trustedPayroll = false) {
+async function financeFixture(inventoryLots = false, trustedPayroll = false, catalog = []) {
   const id = `finance-${Date.now()}`;
   const password = 'FinanceFixture123!';
   const accounts = {};
@@ -327,6 +328,7 @@ async function financeFixture(inventoryLots = false, trustedPayroll = false) {
         id: 'fixture-stock', itemCode: 'fixture-stock', itemName: 'Fictional stock', category: 'Medicine',
          stock: 1, buyingPrice: 5, sellingPrice: 10, threshold: 7, expiryDate: '2000-01-01',
       })] : []),
+      ...catalog.map(item => write(`${firstClinic}/inventory/${item.itemCode}`, item)),
     ] }),
   });
   assert.equal(seed.status, 200, await seed.text());
@@ -345,6 +347,64 @@ async function financeFixture(inventoryLots = false, trustedPayroll = false) {
   };
   return { ...app, rows, choose, signIn, staffId, pastStaffId, periodId, accounts, clinics };
 }
+
+test('visit and checkout drafts survive real catalog pagination across 51 fictional records', { timeout: 90_000 }, async () => {
+  const catalog = Array.from({ length: 51 }, (_, index) => {
+    const number = String(index + 1).padStart(2, '0');
+    return { itemCode: `catalog-${number}`, itemName: `Fictional service ${number}`, category: 'Service',
+      stock: 0, buyingPrice: 0, sellingPrice: 10, threshold: 0 };
+  });
+  const app = await financeFixture(true, false, catalog);
+  const errors = [];
+  const openPatient = async () => {
+    const page = await app.open(await app.newContext(), errors);
+    await app.signIn(page, 'member');
+    await page.getByRole('button', { name: 'Patients', exact: true }).click();
+    await page.getByRole('row').filter({ hasText: 'Fictional Patient' }).click();
+    return page;
+  };
+  try {
+    const visit = await openPatient();
+    await openDossierView(visit, 'History');
+    await visit.getByRole('button', { name: 'Record visit for this patient' }).click();
+    const notes = visit.getByLabel('Clinical notes');
+    const picker = visit.getByRole('combobox', { name: 'Add item or service' });
+    await notes.fill('Fictional draft across catalog pages');
+    await picker.selectOption('catalog-01');
+    const quantity = visit.getByLabel('Quantity for Fictional service 01');
+    await quantity.fill('2');
+    assert.equal(await picker.locator('option[value="catalog-51"]').count(), 0);
+    await visit.getByRole('button', { name: 'Load more catalog items' }).click();
+    await picker.selectOption('catalog-51');
+    assert.equal(await notes.inputValue(), 'Fictional draft across catalog pages');
+    assert.equal(await quantity.inputValue(), '2');
+    await visit.getByRole('checkbox', { name: 'Review billing later' }).check();
+    await visit.getByRole('button', { name: 'Save visit', exact: true }).click();
+    await visit.locator('article').filter({ hasText: 'Fictional draft across catalog pages' }).waitFor();
+    await visit.getByRole('button', { name: 'Close dossier' }).click();
+    await visit.getByRole('button', { name: 'Overview', exact: true }).click();
+    await visit.getByRole('button', { name: 'End-of-day report', exact: true }).click();
+    await visit.getByRole('region', { name: 'Saved clinical visits' }).getByText('Fictional Patient · Walk-in').waitFor();
+    const pending = visit.getByRole('region', { name: 'Pending visit charges' });
+    await pending.getByText('PHP 30.00 pending', { exact: true }).waitFor();
+    await pending.getByRole('button', { name: 'Review billing' }).click();
+    await visit.getByRole('dialog', { name: 'Patient Clinical Dossier' })
+      .getByRole('region', { name: 'Pending visit charges' })
+      .getByRole('button', { name: 'Review billing' }).waitFor();
+
+    const checkout = await openPatient();
+    await openDossierView(checkout, 'Billing');
+    await checkout.getByRole('button', { name: 'Add charges' }).click();
+    const first = checkout.getByRole('checkbox', { name: /Fictional service 01/ });
+    const last = checkout.getByRole('checkbox', { name: /Fictional service 51/ });
+    await first.check();
+    assert.equal(await last.count(), 0);
+    await checkout.getByRole('button', { name: 'Load more catalog items' }).click();
+    await last.check();
+    assert.equal(await first.isChecked(), true);
+    assert.deepEqual(errors, []);
+  } finally { await app.close(); }
+});
 
 test('staff can receive, dispense, bill and physically return persistent lots', { timeout: 90_000 }, async () => {
   const app = await financeFixture(true);

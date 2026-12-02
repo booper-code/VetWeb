@@ -74,6 +74,9 @@ import type { ClinicMembership, ClinicRole, ClinicSessionUser } from '@/types';
 
 const assistantWorker = process.env.NEXT_PUBLIC_ASSISTANT_TOOLS_URL;
 const mobileNavigationQuery = '(width < 48rem)';
+// V1 excludes appointment booking and follow-up scheduling from the production
+// UI. The views, data and handlers stay in place for staging/QA and later use.
+const schedulingUiEnabled = process.env.NEXT_PUBLIC_VETCLOUD_SCHEDULING_DISABLED !== '1';
 const filterLabels: Partial<Record<string, string>> = {
   patients: 'Filter loaded records',
   inventory: 'Filter loaded items',
@@ -146,6 +149,7 @@ export default function App() {
   const [listReplaced, setListReplaced] = useState(false);
   const [shortcut, setShortcut] = useState<{ scope: string; action: WorkspaceShortcut } | null>(null);
   const [patientToOpen, setPatientToOpen] = useState<PatientRecord | null>(null);
+  const [patientDossierView, setPatientDossierView] = useState<'Overview' | 'History' | 'Billing' | 'Profile' | null>(null);
   const [treatmentLink, setTreatmentLink] = useState<{
     patientId: string; appointmentId: string; occurredAt: string;
   } | null>(null);
@@ -201,7 +205,7 @@ export default function App() {
   const assistantAllowed = aiEnabled && canReadClinic && (isDemoWorkspace || !!verifiedAccess?.role);
   const assistantCanEdit = assistantAllowed && canChangeRecords;
   const assistantScopeKey = `${assistantWorkspace}:${verifiedAccess?.version ?? 0}`;
-  const assistantReview = activeTab === 'appointments' && assistantCanEdit &&
+  const assistantReview = schedulingUiEnabled && activeTab === 'appointments' && assistantCanEdit &&
     assistantHandoff?.scopeKey === assistantScopeKey ? assistantHandoff.proposal : undefined;
   if (assistantHandoff && !assistantReview) setAssistantHandoff(null);
 
@@ -362,7 +366,7 @@ export default function App() {
     setPatients, setInventory, setConsultations
   });
   const appointments = useAppointments({
-    clinicId: currentClinicId, uid: sessionUser?.uid ?? null, online, canEdit: canChangeRecords,
+    clinicId: schedulingUiEnabled ? currentClinicId : null, uid: sessionUser?.uid ?? null, online, canEdit: canChangeRecords,
     patients, scope: mutationScope, workspaceGeneration,
   });
   const { demoRecords: demoAppointments } = appointments;
@@ -987,7 +991,14 @@ export default function App() {
     const patient = await loadAppointmentPatient(id, stillOpen, freshRecord);
     if (!patient) return;
     setTreatmentLink(null);
-    setShortcut(null); setPatientToOpen(patient); setSearchQuery(''); setActiveTab('patients');
+    setShortcut(null); setPatientToOpen(patient); setPatientDossierView(null); setSearchQuery(''); setActiveTab('patients');
+  };
+
+  const openPatientBilling = async (id: string, stillOpen: () => boolean = () => true) => {
+    const patient = await loadAppointmentPatient(id, stillOpen);
+    if (!patient) return;
+    setTreatmentLink(null);
+    setShortcut(null); setPatientToOpen(patient); setPatientDossierView('Billing'); setSearchQuery(''); setActiveTab('patients');
   };
 
   const openAppointmentTreatment = async (
@@ -1002,13 +1013,15 @@ export default function App() {
       appointmentId: appointment.id,
       occurredAt: appointment.occurredAt || appointment.dueAt
     });
-    setShortcut(null); setPatientToOpen(patient); setSearchQuery(''); setActiveTab('patients');
+    setShortcut(null); setPatientToOpen(patient); setPatientDossierView(null); setSearchQuery(''); setActiveTab('patients');
   };
 
   const navigateTo = (tab: string) => {
+    if (!schedulingUiEnabled && (tab === 'appointments' || tab === 'follow-ups')) return;
     if (tab !== activeTab) {
       setSearchQuery('');
       setPatientToOpen(null);
+      setPatientDossierView(null);
     }
     setShortcut(null);
     setTreatmentLink(null);
@@ -1207,16 +1220,19 @@ export default function App() {
 
   // --- RENDER CONTENT DEPENDING ON NAVIGATION TABS ---
   const renderContent = () => {
-    switch (activeTab === 'end-of-day-close' && !canOpenClose ? 'dashboard' : activeTab) {
+    const visibleTab = !schedulingUiEnabled && (activeTab === 'appointments' || activeTab === 'follow-ups')
+      ? 'dashboard' : activeTab;
+    switch (visibleTab === 'end-of-day-close' && !canOpenClose ? 'dashboard' : visibleTab) {
       case 'end-of-day-close':
         return currentClinicId && sessionUser && <WorkspaceEndOfDayClose
           key={JSON.stringify([currentClinicId, sessionUser.uid])}
           clinicId={currentClinicId} uid={sessionUser.uid} workspaceGeneration={workspaceGeneration}
           isCurrent={mutationScope.isCurrent} enabled={canOpenClose} online={online || currentClinicId === 'demo-clinic'}
           load={currentClinicId === 'demo-clinic' ? loadDemoClosePage : loadEndOfDayPage}
+          showAppointments={schedulingUiEnabled}
           clerkPreview={currentClinicId === 'demo-clinic' && sessionUser.isDemo && aiEnabled
             ? <AIClerkDemo key={workspaceGeneration} /> : undefined}
-          onOpenPatient={openAppointmentPatient} onBack={() => navigateTo('dashboard')}
+          onOpenPatient={openAppointmentPatient} onReviewBilling={openPatientBilling} onBack={() => navigateTo('dashboard')}
         />;
       case 'follow-ups':
         return canReadClinic ? <FollowUpQueue
@@ -1239,7 +1255,7 @@ export default function App() {
             clinicName={currentClinicName}
             canEdit={canChangeRecords}
             canOpenClose={canOpenClose}
-            canOpenFollowUps={canReadClinic}
+            canOpenFollowUps={schedulingUiEnabled && canReadClinic}
             canOpenStockAlerts={canReadClinic}
             lotTracking={lotsEnabled}
             expiryLots={lotsEnabled && dashboardLots?.key === expiryCandidateKey ? dashboardLots.lots : undefined}
@@ -1277,9 +1293,10 @@ export default function App() {
       case 'patients':
         return (
           <PatientRecordsView 
-            key={JSON.stringify([workspaceKey, patientToOpen?.id])}
+            key={JSON.stringify([workspaceKey, patientToOpen?.id, patientDossierView])}
             initialPatientId={patientToOpen?.id}
             initialPatient={patientToOpen ?? undefined}
+            initialDossierView={patientDossierView ?? undefined}
             initialTreatmentLink={treatmentLink}
             visitPicker={canChangeRecords && activeShortcut?.kind === 'record-visit' ? activeShortcut : undefined}
             onFinishVisitPicker={() => setShortcut(null)}
@@ -1287,6 +1304,7 @@ export default function App() {
             patients={patients} 
             consultations={consultations}
             demoBookings={appointments.demoRecords()}
+            showAppointments={schedulingUiEnabled}
             online={online}
             toastMessage={successToast}
             inventory={inventory.filter(item => !item.inventoryRetired)}
@@ -1324,6 +1342,8 @@ export default function App() {
               load: kind => void clinicPages.load(kind === 'Active' ? 'activePatients' : 'dischargedPatients')
             }}
             consultationPageStatus={currentClinicId === 'demo-clinic' ? undefined : clinicPages.state.consultations}
+            catalogPageStatus={currentClinicId === 'demo-clinic' ? undefined : clinicPages.state.inventory}
+            onLoadCatalog={() => void clinicPages.load('inventory')}
             canEdit={canChangeRecords}
             staffUid={sessionUser?.uid ?? 'demo-user'}
             staffName={sessionUser?.displayName || 'Clinic staff'}
@@ -1391,6 +1411,7 @@ export default function App() {
             canImport={canChangeRecords}
             aiEnabled={aiEnabled}
             canManageAI={aiAvailable && canChangeRecords}
+            showAISettings={aiAvailable}
             isDemo={sessionUser?.isDemo ?? false}
             onSetAIEnabled={async enabled => {
               if (currentClinicId === 'demo-clinic') setDemoAIEnabled(enabled);

@@ -24,6 +24,7 @@ export const SystemSettingsView = ({
   canImport,
   aiEnabled,
   canManageAI,
+  showAISettings = true,
   isDemo,
   onSetAIEnabled,
   triggerToast 
@@ -35,6 +36,7 @@ export const SystemSettingsView = ({
   canImport: boolean;
   aiEnabled: boolean;
   canManageAI: boolean;
+  showAISettings?: boolean;
   isDemo: boolean;
   onSetAIEnabled: (enabled: boolean) => Promise<void>;
   triggerToast: (msg: string) => void; 
@@ -279,12 +281,12 @@ export const SystemSettingsView = ({
     <div className="space-y-6">
       <div>
         <h2 className="text-2xl font-bold text-content-heading">Clinic Settings & Import Portal</h2>
-        <p className="text-content-hint font-medium font-medium">Configure clinic variables, manage security rules, and migrate records from old software platforms.</p>
+        <p className="text-content-hint font-medium font-medium">Configure clinic variables, manage security rules, and import inventory from a CSV file.</p>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* AI PROVIDER CONFIGURATION */}
-        <div className="bg-panel p-6 rounded-2xl border border-outline-soft shadow-sm space-y-4 flex flex-col justify-between">
+        {showAISettings && <div className="bg-panel p-6 rounded-2xl border border-outline-soft shadow-sm space-y-4 flex flex-col justify-between">
           <div className="space-y-3">
             <div className="flex items-center gap-2">
               <Sparkles className="text-brand-mark w-5 h-5 animate-pulse" />
@@ -327,14 +329,14 @@ export const SystemSettingsView = ({
                 : <AIProviderSettings triggerToast={triggerToast} />}
             </>}
           </div>
-        </div>
+        </div>}
 
-        {/* Legacy Data Ingestion Block */}
+        {/* Inventory CSV ingestion block */}
         <div className="bg-panel p-6 rounded-2xl border border-outline-soft shadow-sm space-y-4 flex flex-col justify-between">
           <div className="space-y-3">
             <div className="flex items-center gap-2">
               <FileSpreadsheet className="text-success-icon w-5 h-5" />
-              <h3 className="text-lg font-bold text-content-heading">Legacy Data Migration</h3>
+              <h3 className="text-lg font-bold text-content-heading">Import inventory CSV</h3>
             </div>
             <p className="text-sm text-content-secondary leading-relaxed">
               Import medicines, supplies, services, and grooming items from a CSV file. Give medicines and supplies an explicit stock quantity (use 0 for none).

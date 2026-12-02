@@ -11,6 +11,8 @@ import { exportPaymentReceiptPdf } from '@/lib/pdf';
 import { patientBalanceDisplay } from '@/lib/end-of-day-values';
 import { useBilling, type BillingGateway, type BillingSession } from '@/lib/useBilling';
 import { BILLING_RECONCILIATION_LIMIT, billingLedgerKey, type BillingReconciliation } from '@/lib/billing-reconciliation';
+import { CatalogLoadMore } from '@/components/CatalogLoadMore';
+import type { PageStatus } from '@/lib/useClinicPages';
 
 const methods: Record<PaymentMethod, string> = { cash: 'Cash', 'e-wallet': 'E-wallet', 'bank-transfer': 'Bank transfer', card: 'Card', other: 'Other' };
 const control = 'vc-input w-full';
@@ -57,15 +59,18 @@ function BillingReconciliationControl({ check, disabled }: { check: BillingSessi
   </div>;
 }
 
-export function WorkspacePatientBilling({ patient, inventory, canEdit, gateway }: {
+export function WorkspacePatientBilling({ patient, inventory, canEdit, gateway, catalogPageStatus, onLoadCatalog }: {
   patient: PatientRecord; inventory: InventoryItem[]; canEdit: boolean; gateway: BillingGateway;
+  catalogPageStatus?: PageStatus; onLoadCatalog?: () => void;
 }) {
   const billing = useBilling(patient.id, gateway, canEdit, patient.billing?.seq, patient);
-  return <PatientBilling patient={patient} inventory={inventory} canEdit={canEdit} billing={billing} />;
+  return <PatientBilling patient={patient} inventory={inventory} canEdit={canEdit} billing={billing}
+    catalogPageStatus={catalogPageStatus} onLoadCatalog={onLoadCatalog} />;
 }
 
-export function PatientBilling({ patient, inventory, canEdit, billing }: {
+export function PatientBilling({ patient, inventory, canEdit, billing, catalogPageStatus, onLoadCatalog }: {
   patient: PatientRecord; inventory: InventoryItem[]; canEdit: boolean; billing: BillingSession;
+  catalogPageStatus?: PageStatus; onLoadCatalog?: () => void;
 }) {
   const heading = useId();
   const titleId = useId();
@@ -410,7 +415,7 @@ export function PatientBilling({ patient, inventory, canEdit, billing }: {
           <p className="text-sm text-content-hint">{settlementWarning}</p>
         </>}
         {!review && mode === 'charge' && <>
-          <p className="text-sm text-content-hint">Select up to two catalog lines. Medicine or supplies are newly dispensed with this charge. Do not select stock already dispensed on a treatment record.</p>
+          <p className="text-sm text-content-hint">Choose up to two lines from the loaded catalog. Loading more items keeps this selection. Medicine or supplies are newly dispensed with this charge. Do not select stock already dispensed on a treatment record.</p>
           <label className="block">Find loaded catalog items<input className={control} value={search} onChange={e => setSearch(e.target.value)} /></label>
           <fieldset className="max-h-52 overflow-auto"><legend>Select charge lines</legend>
             {inventory.filter(item => (item.itemName + ' ' + item.itemCode).toLowerCase().includes(search.toLowerCase())).map(item =>
@@ -423,6 +428,7 @@ export function PatientBilling({ patient, inventory, canEdit, billing }: {
                   onChange={e => setSelected({ ...selected, [item.itemCode]: e.target.value })} /></label>}
               </div>)}
           </fieldset>
+          <CatalogLoadMore status={catalogPageStatus} onLoad={onLoadCatalog} />
         </>}
         {!review && mode === 'reversal' && target && <>
           {target.kind === 'unitemized-settlement'

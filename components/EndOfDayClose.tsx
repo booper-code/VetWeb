@@ -8,6 +8,8 @@ import { useEndOfDay, type CloseSection } from '@/lib/useEndOfDay';
 type ViewProps = {
   report: ReturnType<typeof useEndOfDay>;
   onOpenPatient: (id: string, stillOpen: () => boolean) => Promise<void>;
+  onReviewBilling?: (id: string, stillOpen: () => boolean) => Promise<void>;
+  showAppointments?: boolean;
   onBack: () => void;
   clerkPreview?: ReactNode;
 };
@@ -31,12 +33,13 @@ function ClosePanel({ title, state, onMore, moreLabel, children }: {
   </section>;
 }
 
-export function WorkspaceEndOfDayClose({ onOpenPatient, onBack, clerkPreview, ...options }: Omit<ViewProps, 'report'> & Parameters<typeof useEndOfDay>[0]) {
-  const report = useEndOfDay(options);
-  return <EndOfDayClose report={report} onOpenPatient={onOpenPatient} onBack={onBack} clerkPreview={clerkPreview} />;
+export function WorkspaceEndOfDayClose({ onOpenPatient, onReviewBilling, showAppointments, onBack, clerkPreview, ...options }: Omit<ViewProps, 'report'> & Parameters<typeof useEndOfDay>[0]) {
+  const report = useEndOfDay({ ...options, showAppointments });
+  return <EndOfDayClose report={report} onOpenPatient={onOpenPatient} onReviewBilling={onReviewBilling}
+    showAppointments={showAppointments} onBack={onBack} clerkPreview={clerkPreview} />;
 }
 
-export function EndOfDayClose({ report, onOpenPatient, onBack, clerkPreview }: ViewProps) {
+export function EndOfDayClose({ report, onOpenPatient, onReviewBilling, showAppointments = true, onBack, clerkPreview }: ViewProps) {
   const { day, dayError, sections } = report;
   const patientRequest = useRef(0);
   const [patientError, setPatientError] = useState('');
@@ -45,21 +48,25 @@ export function EndOfDayClose({ report, onOpenPatient, onBack, clerkPreview }: V
   useEffect(() => () => { patientRequest.current++; }, [day, offline]);
 
   const cancelPatientOpen = () => { patientRequest.current++; setPatientError(''); setOpening(false); };
-  const openPatient = async (id: string) => {
+  const openRecord = async (id: string, open: (id: string, stillOpen: () => boolean) => Promise<void>, label = 'patient') => {
     const request = ++patientRequest.current;
     const stillOpen = () => patientRequest.current === request;
     setOpening(true);
     setPatientError('');
-    try { await onOpenPatient(id, stillOpen); }
-    catch { if (stillOpen()) setPatientError('Could not open this patient. Refresh the report and try again.'); }
+    try { await open(id, stillOpen); }
+    catch { if (stillOpen()) setPatientError(`Could not open this ${label}. Refresh the report and try again.`); }
     finally { if (stillOpen()) setOpening(false); }
   };
+  const openPatient = (id: string) => openRecord(id, onOpenPatient);
+  const openBilling = (id: string) => openRecord(id, onReviewBilling ?? onOpenPatient, 'billing review');
 
   const entries = sections.entries.status === 'complete' ? sections.entries.rows : [];
   const totals = summarizeCollections(entries);
   const balances = summarizeBalances(sections.balances.status === 'complete' ? sections.balances.rows : []);
   const settlements = entries.filter(({ entry }) => entry.kind === 'unitemized-settlement');
   const unmatched = sections.visits.rows.filter(visit => !visit.linkedTreatment);
+  const pendingCharges = sections.pending.rows;
+  const clinicalVisits = sections.clinicalVisits.rows;
   return <div className="space-y-4 min-w-0">
     <div className="vc-page-heading">
       <div>
@@ -78,6 +85,7 @@ export function EndOfDayClose({ report, onOpenPatient, onBack, clerkPreview }: V
         onClick={() => { cancelPatientOpen(); report.refresh(); }}>Refresh report</button>
     </div>
     {dayError && <p role="alert" className="text-sm text-danger-text">{dayError}</p>}
+    {patientError && <p role="alert" className="text-sm text-danger-text">{patientError}</p>}
     {offline ? <p role="status" className="rounded-xl border border-warning-stroke bg-warning-wash p-4 text-warning-text-deep">
       Offline. Reconnect for the latest clinic figures. Cached data is not shown as a complete report.
     </p> : <div className="grid min-w-0 gap-3 lg:grid-cols-2">
@@ -117,9 +125,21 @@ export function EndOfDayClose({ report, onOpenPatient, onBack, clerkPreview }: V
             <dd className="font-semibold text-warning-text-deep">{balances.unknownCount}</dd></div>
         </dl>
       </ClosePanel>
-      <ClosePanel title="Completed visits" state={sections.visits} onMore={() => report.loadMore('visits')} moreLabel="Load more completed visits">
-        <p className="vc-note">Visits use the actual visit time. An unlinked or older treatment record may still exist.</p>
-        {patientError && <p role="alert" className="text-sm text-danger-text">{patientError}</p>}
+      <ClosePanel title="Pending visit charges" state={sections.pending} onMore={() => report.loadMore('pending')} moreLabel="Load more pending visit charges">
+        <p className="vc-note">Clinic-wide visits saved with billing pending. Open a patient&rsquo;s Billing tab to review and post or close the saved charge. Amounts are the saved visit charges, not current balances.</p>
+        {pendingCharges.length ? <ul className="space-y-2">
+          {pendingCharges.map(charge => <li key={charge.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-2">
+            <div className="min-w-0 break-words">
+              <p className="font-semibold">{charge.patientName}</p>
+              <p className="vc-note">{charge.occurredAtMs === null ? 'Visit date not recorded' : localTime(charge.occurredAtMs)}</p>
+              <p className="text-sm font-semibold text-warning-text-deep">{formatBillingAmount(charge.amountMinor)} pending</p>
+            </div>
+            {charge.patientId && <button type="button" className="vc-btn vc-btn-sm" disabled={opening} onClick={() => void openBilling(charge.patientId)}>Review billing</button>}
+          </li>)}
+        </ul> : <p className="vc-note">No pending visit charges.</p>}
+      </ClosePanel>
+      {showAppointments && <ClosePanel title="Completed appointments" state={sections.visits} onMore={() => report.loadMore('visits')} moreLabel="Load more completed appointments">
+        <p className="vc-note">Completed appointments use the actual visit time. An unlinked or older treatment record may still exist. Saved clinical visits, including walk-ins, are reported separately.</p>
         {unmatched.length ? <ul className="space-y-2">
           {unmatched.map(visit => <li key={visit.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-2">
             <div className="min-w-0 break-words"><p className="font-semibold">{visit.patientName}</p>
@@ -128,7 +148,19 @@ export function EndOfDayClose({ report, onOpenPatient, onBack, clerkPreview }: V
             </div>
             <button type="button" className="vc-btn vc-btn-sm" disabled={opening} onClick={() => void openPatient(visit.patientId)}>Open patient {visit.patientName}</button>
           </li>)}
-        </ul> : <p className="vc-note">{sections.visits.rows.length ? 'All completed visits have linked treatment.' : 'No completed visits this day.'}</p>}
+        </ul> : <p className="vc-note">{sections.visits.rows.length ? 'All completed appointments have linked treatment.' : 'No completed appointments this day.'}</p>}
+      </ClosePanel>}
+      <ClosePanel title="Saved clinical visits" state={sections.clinicalVisits} onMore={() => report.loadMore('clinicalVisits')} moreLabel="Load more saved clinical visits">
+        <p className="vc-note">Clinical visits saved for this business day using the actual visit time, including walk-ins. Drafts are excluded.</p>
+        {clinicalVisits.length ? <ul className="space-y-2">
+          {clinicalVisits.map(visit => <li key={visit.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-2">
+            <div className="min-w-0 break-words">
+              <p className="font-semibold">{visit.patientName}{visit.walkIn ? ' · Walk-in' : ''}</p>
+              <p className="vc-note">{localTime(visit.occurredAtMs)} · {visit.type}</p>
+            </div>
+            {visit.patientId && <button type="button" className="vc-btn vc-btn-sm" disabled={opening} onClick={() => void openPatient(visit.patientId)}>Open patient {visit.patientName}</button>}
+          </li>)}
+        </ul> : <p className="vc-note">No saved clinical visits this day.</p>}
       </ClosePanel>
     </div>}
     {clerkPreview && <details className="rounded-xl border border-outline-soft bg-panel p-4">

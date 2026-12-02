@@ -6,12 +6,13 @@ import { formatBillingAmount } from '@/lib/billing-values';
 import { CONSULTATION_TYPES, consultationChangeError } from '@/lib/consultation-values';
 import { canPostVisitCharge } from '@/lib/visit-billing-values';
 
-export function ConsultationActions({ visit, patient, onChangeVisit, billingOnly = false, onReviewBilling, onReturnStock }: {
+export function ConsultationActions({ visit, patient, onChangeVisit, billingOnly = false, onReviewBilling, onOpenBilling, onReturnStock }: {
   visit: Consultation;
   patient: PatientRecord;
   onChangeVisit?: (visit: Consultation, change: ConsultationChange) => Promise<boolean>;
   billingOnly?: boolean;
   onReviewBilling?: () => void;
+  onOpenBilling?: () => void;
   onReturnStock?: (visit: Consultation) => Promise<boolean>;
 }) {
   const [reviewedVisit, setReviewedVisit] = useState<Consultation | null>(null);
@@ -25,6 +26,7 @@ export function ConsultationActions({ visit, patient, onChangeVisit, billingOnly
 
   const quote = visit.visitBilling;
   const pending = quote?.status === 'pending';
+  const posted = quote?.status === 'posted';
   const ready = canPostVisitCharge(patient.billing, patient.legacyBillingBalance === undefined ? patient.balance : patient.legacyBillingBalance);
   const withinOpening = patient.billing?.cutoffKind === 'reviewed' && Date.parse(visit.occurredAt ?? '') <= patient.billing.cutoffMs;
   const editable = !!onChangeVisit && visit.status === 'Completed' && !!visit.patientId;
@@ -66,8 +68,9 @@ export function ConsultationActions({ visit, patient, onChangeVisit, billingOnly
     <div className="mt-3 space-y-2">
       {quote && <p className="text-xs font-semibold text-content-copy">
         {quote.status === 'waived' ? `Closed without charging · ${quote.reason}`
-          : `${pending ? 'Billing pending' : 'Charge posted'} · ${amount}`}
+          : `${pending ? 'Billing pending' : 'Charge originally posted'} · ${amount}`}
       </p>}
+      {posted && onOpenBilling && <button type="button" className="vc-btn vc-btn-sm" onClick={onOpenBilling}>View billing</button>}
       {!billingOnly && visit.stockReturnedAt && <p className="text-xs text-content-copy">Physical stock return recorded.</p>}
       {editable && !mode && <div className="flex flex-wrap items-center gap-2">
         {pending && <button type="button" className="vc-btn vc-btn-primary" onClick={onReviewBilling ?? (() => open('billing'))}>Review billing</button>}

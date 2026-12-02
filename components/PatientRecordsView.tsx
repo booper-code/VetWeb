@@ -28,6 +28,7 @@ const incomplete = (status: PageStatus) => !status.loaded || status.busy || stat
 export const PatientRecordsView = ({
   initialPatientId,
   initialPatient,
+  initialDossierView,
   initialTreatmentLink,
   visitPicker,
   onFinishVisitPicker,
@@ -52,12 +53,16 @@ export const PatientRecordsView = ({
   paging,
   consultationPageStatus,
   patientSearch,
+  catalogPageStatus,
+  onLoadCatalog,
+  showAppointments = true,
   canEdit = true,
   staffUid = '',
   staffName = ''
 }: {
   initialPatientId?: string;
   initialPatient?: PatientRecord;
+  initialDossierView?: DossierView;
   initialTreatmentLink?: { patientId: string; appointmentId: string; occurredAt: string } | null;
   visitPicker?: { origin: HTMLButtonElement };
   onFinishVisitPicker?: () => void;
@@ -82,6 +87,9 @@ export const PatientRecordsView = ({
   triggerToast: (msg: string) => void;
   paging?: { active: PageStatus; discharged: PageStatus; load: (kind: 'Active' | 'Discharged') => void };
   consultationPageStatus?: PageStatus;
+  catalogPageStatus?: PageStatus;
+  onLoadCatalog?: () => void;
+  showAppointments?: boolean;
   patientSearch?: Omit<ClinicPatientSearchProps, 'onOpenPatient'> & {
     scopeKey: string;
     loadPatient: (id: string, stillOpen: () => boolean, forVisit?: boolean) => Promise<PatientRecord | null>;
@@ -169,7 +177,10 @@ export const PatientRecordsView = ({
     ? { 'aria-invalid': true, 'aria-describedby': 'dossier-profile-save-error' } : {};
   const [linkedVisit, setLinkedVisit] = useState(initialTreatmentLink ?? null);
   const [recordingVisit, setRecordingVisit] = useState(Boolean(initialTreatmentLink));
-  const [dossierView, setDossierView] = useState<DossierView>(initialTreatmentLink ? 'History' : 'Overview');
+  const [visitDirty, setVisitDirty] = useState(false);
+  const [confirmDiscardVisit, setConfirmDiscardVisit] = useState(false);
+  const keepEditingVisit = useRef<HTMLButtonElement>(null);
+  const [dossierView, setDossierView] = useState<DossierView>(initialTreatmentLink ? 'History' : initialDossierView ?? 'Overview');
   const [historyFilter, setHistoryFilter] = useState<'all' | 'visits' | 'labs'>('all');
   const dossierGeneration = useRef(0);
   const dossierBody = useRef<HTMLDivElement>(null);
@@ -188,6 +199,9 @@ export const PatientRecordsView = ({
       dossierBody.current?.querySelector<HTMLTextAreaElement>('#dossier-visit-notes')?.focus();
     }
   }, [recordingVisit, dossierView, selectedPatientSnapshot]);
+  useLayoutEffect(() => {
+    if (confirmDiscardVisit) keepEditingVisit.current?.focus();
+  }, [confirmDiscardVisit]);
   const [patientDirectoryFilter, setPatientDirectoryFilter] = useState<'Active' | 'Discharged'>(() =>
     (initialPatient ?? patients.find(patient => patient.id === initialPatientId))?.status === 'Discharged' ? 'Discharged' : 'Active');
   const directoryTabs = useRef<HTMLDivElement>(null);
@@ -273,6 +287,8 @@ export const PatientRecordsView = ({
     setProfileError(null);
     setLinkedVisit(null);
     setRecordingVisit(forVisit);
+    setVisitDirty(false);
+    setConfirmDiscardVisit(false);
     setDossierView(forVisit ? 'History' : 'Overview');
     setHistoryFilter('all');
     setShowFullReport(true);
@@ -290,12 +306,34 @@ export const PatientRecordsView = ({
     setSelectedPatient(null);
     setLastDossierPatient(null);
     setRecordingVisit(false);
+    setVisitDirty(false);
+    setConfirmDiscardVisit(false);
     setLinkedVisit(null);
     const target = pickerResult.current;
     pickerResult.current = null;
     if (target) requestAnimationFrame(() => {
       (target.isConnected && !target.matches(':disabled') ? target : patientsHeading.current)?.focus();
     });
+  }
+
+  function requestCloseDossier() {
+    if (isSavingPatient || pendingImages > 0) return;
+    if (confirmDiscardVisit) {
+      setConfirmDiscardVisit(false);
+      requestAnimationFrame(() => dossierBody.current?.querySelector<HTMLElement>('#dossier-visit-notes')?.focus());
+      return;
+    }
+    if (visitDirty) {
+      setConfirmDiscardVisit(true);
+      return;
+    }
+    closeDossier();
+  }
+
+  function discardVisitAndClose() {
+    setVisitDirty(false);
+    setConfirmDiscardVisit(false);
+    closeDossier();
   }
 
   function cancelVisitPicker() {
@@ -974,7 +1012,7 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
           onCancel={event => {
             if (event.target !== event.currentTarget) return;
             event.preventDefault();
-            closeDossier();
+            requestCloseDossier();
           }}
           className="fixed inset-0 m-auto w-[calc(100%-1rem)] max-w-4xl overflow-hidden rounded-2xl border border-outline-soft bg-panel p-0 text-content-heading shadow-2xl backdrop:bg-slate-900/60"
         >
@@ -1000,7 +1038,7 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                   </div>
                 </div>
                 <button type="button" aria-label="Close dossier" disabled={isSavingPatient || pendingImages > 0}
-                  onClick={closeDossier} className="vc-btn shrink-0">
+                  onClick={requestCloseDossier} className="vc-btn shrink-0">
                   <X className="h-5 w-5" aria-hidden="true" />
                 </button>
               </div>
@@ -1031,15 +1069,31 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
               </div>
             </header>
 
+            {confirmDiscardVisit && <section role="alertdialog" aria-labelledby="dossier-discard-visit-title"
+              aria-describedby="dossier-discard-visit-description"
+              className="shrink-0 space-y-3 border-b border-warning-stroke bg-warning-wash p-3 text-warning-text-deep sm:p-6">
+              <h3 id="dossier-discard-visit-title" className="text-lg font-bold">Discard unsaved visit?</h3>
+              <p id="dossier-discard-visit-description" className="text-sm">
+                The clinical notes, items and visit details in this visit have not been saved. Closing the dossier will discard them.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button ref={keepEditingVisit} type="button" className="vc-btn" onClick={() => {
+                  setConfirmDiscardVisit(false);
+                  requestAnimationFrame(() => dossierBody.current?.querySelector<HTMLElement>('#dossier-visit-notes')?.focus());
+                }}>Keep editing</button>
+                <button type="button" className="vc-btn vc-btn-danger" onClick={discardVisitAndClose}>Discard visit and close</button>
+              </div>
+            </section>}
             {toastMessage && <p role="status" className="border-b border-hairline bg-panel-subtle px-3 py-2 text-sm font-medium text-content-copy sm:px-6">{toastMessage}</p>}
-            <div ref={dossierBody} data-dossier-body className="min-h-0 flex-1 overflow-y-auto bg-panel-subtle p-3 sm:p-6">
+            <div ref={dossierBody} data-dossier-body hidden={confirmDiscardVisit} className="min-h-0 flex-1 overflow-y-auto bg-panel-subtle p-3 sm:p-6">
               {!canEdit && <p role="status" className="vc-note mb-3">Read-only dossier. Changes require an online clinic session with edit access.</p>}
 
               <section aria-labelledby="dossier-overview-title" hidden={dossierView !== 'Overview'} className="space-y-3 print:hidden">
                 <h3 id="dossier-overview-title" className="text-lg font-bold">Overview</h3>
                 <PatientDossierOverview patient={currentDossierPatient} historyItems={historyItems} partialHistory={partialHistory}
                   pending={pending} partialPending={partialPending}
-                  onOpen={changeDossierView} demoBookings={demoBookings} clinicId={clinicId} uid={staffUid} online={online} />
+                  onOpen={changeDossierView} demoBookings={demoBookings} clinicId={clinicId} uid={staffUid} online={online}
+                  showAppointments={showAppointments} />
               </section>
 
               <section aria-labelledby="dossier-history-title" className={`space-y-4 ${dossierView !== 'History' ? 'hidden print:block' : ''}`}>
@@ -1048,6 +1102,8 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                   key={currentDossierPatient.id}
                   patient={currentDossierPatient} inventory={inventory} canEdit={canEdit}
                   staffUid={staffUid} staffName={staffName}
+                  catalogPageStatus={catalogPageStatus} onLoadCatalog={onLoadCatalog}
+                  onDirtyChange={setVisitDirty}
                   appointmentId={linkedVisit?.patientId === currentDossierPatient.id ? linkedVisit.appointmentId : null}
                   initialOccurredAt={linkedVisit?.patientId === currentDossierPatient.id ? linkedVisit.occurredAt : undefined}
                   useClinicClock={!!clinicId && clinicId !== 'demo-clinic'}
@@ -1059,6 +1115,8 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                     return saved;
                   }}
                   onClose={saved => {
+                    setVisitDirty(false);
+                    setConfirmDiscardVisit(false);
                     if (!saved && visitPicker && pickerResult.current) {
                       closeDossier();
                       return;
@@ -1102,7 +1160,8 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                        ? <VisitHistoryCard entry={item.visit} id={item.target} patient={currentDossierPatient}
                            onChangeVisit={canEdit ? (visit, change) => onChangeConsultation(currentDossierPatient, visit, change) : undefined}
                            onReturnStock={canEdit && onReturnVisitStock ? visit => onReturnVisitStock(currentDossierPatient, visit) : undefined}
-                            onReviewBilling={() => openConsultationView('Billing', item.visit)} />
+                            onReviewBilling={() => openConsultationView('Billing', item.visit)}
+                            onOpenBilling={() => changeDossierView('Billing')} />
                       : <DossierLabCard lab={item.lab} id={item.target} triggerToast={triggerToast} />}
                   </div>
                 ))}
@@ -1134,7 +1193,8 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                     <PageControls label="pending charges" status={pendingVisits.status} onLoad={pendingVisits.load} />}
                 </section>
                 <WorkspacePatientBilling key={currentDossierPatient.id} patient={currentDossierPatient}
-                  inventory={inventory} canEdit={canEdit} gateway={billingGateway} />
+                  inventory={inventory} canEdit={canEdit} gateway={billingGateway}
+                  catalogPageStatus={catalogPageStatus} onLoadCatalog={onLoadCatalog} />
               </section>
 
               <section aria-labelledby="dossier-profile-title" className={`space-y-4 ${dossierView !== 'Profile' ? 'hidden print:block' : ''}`}>

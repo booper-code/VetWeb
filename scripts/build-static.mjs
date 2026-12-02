@@ -24,6 +24,7 @@ export function productionBuildEnv(env = process.env) {
     // Receipt history is not approved for production; do not inherit a set value.
     NEXT_PUBLIC_CSV_IMPORT_RECEIPTS: '0',
     NEXT_PUBLIC_VETCLOUD_AI_DISABLED: '1',
+    NEXT_PUBLIC_VETCLOUD_SCHEDULING_DISABLED: '1',
     NEXT_PUBLIC_ASSISTANT_TOOLS_URL: ''
   };
 }

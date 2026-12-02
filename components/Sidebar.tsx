@@ -44,10 +44,9 @@ export const Sidebar = ({
   const displayName = currentUser?.split(' (')[0] || 'Clinic Account';
   const initial = (displayName.trim()[0] || 'V').toUpperCase();
 
-  // Temporarily hidden from everyday navigation: the schedule is still reachable
-  // from the assistant's Open Appointments action.
-  // Restore `{ id: 'appointments', label: 'Appointments', icon: CalendarDays }` here
-  // (and the CalendarDays import above) when bookings are used again.
+  // Appointment booking and follow-up scheduling are excluded from the v1
+  // production UI. Their views and data remain available in non-production
+  // builds and for later work.
   const everydayItems: NavItem[] = [
     { id: 'dashboard', label: 'Overview', icon: LayoutDashboard },
     { id: 'patients', label: 'Patients', icon: PawPrint },

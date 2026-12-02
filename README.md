@@ -1,3 +1,23 @@
+# VetCloudPro
+
+VetCloudPro is a multi-clinic veterinary practice-management web application.
+It is a pilot candidate, not a production-ready clinic system; the release status
+is provisional.
+
+- **Start here:** [`AGENTS.md`](AGENTS.md)
+- **Architecture:** [`docs/maintenance/architecture.md`](docs/maintenance/architecture.md)
+- **Invariants:** [`docs/maintenance/invariants.md`](docs/maintenance/invariants.md)
+- **Development and tests:** [`docs/maintenance/development.md`](docs/maintenance/development.md)
+- **Production and recovery:** [`docs/maintenance/production.md`](docs/maintenance/production.md)
+- **Status:** [`docs/maintenance/status.md`](docs/maintenance/status.md)
+
+The section below is the original `create-next-app` boilerplate, retained for
+history. It is not the deployment model for this project: VetCloudPro ships as a
+static export with Firebase, Cloudflare Workers, and a separate Cloud Run service.
+See the maintenance handbook before using any command below.
+
+## Legacy create-next-app notes
+
 This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
 
 ## Getting Started

@@ -49,7 +49,9 @@ test('exported demo close separates paid-in-full settlements, visit links, and l
     const settlements = region('Paid in full — not itemized');
     const debt = region('Current outstanding balances');
     const corrections = region('Corrections recorded this day');
-    const visits = region('Completed visits');
+    const visits = region('Completed appointments');
+    const pendingCharges = region('Pending visit charges');
+    const savedVisits = region('Saved clinical visits');
     const go = async name => {
       if (name === 'Appointments') {
         await openAppointments(page);
@@ -88,6 +90,8 @@ test('exported demo close separates paid-in-full settlements, visit links, and l
     }
     await button(page.locator('article').filter({ hasText: 'Max · Vaccination' }), 'Record visit & stock').click();
     await page.getByLabel('Clinical notes', { exact: true }).fill('Fictional completed treatment');
+    await page.getByLabel('Add item or service').selectOption('SRV-00101');
+    await page.getByLabel('Review billing later').check();
     await button(page, 'Save visit').click();
     await region('History').getByText('Fictional completed treatment', { exact: true }).waitFor();
     await dismissDossier();
@@ -119,8 +123,20 @@ test('exported demo close separates paid-in-full settlements, visit links, and l
     await settlements.getByText(/PHP 1,000\.00/).waitFor();
     await settlements.getByText(/not included in daily collections/i).waitFor();
     await debt.getByText('PHP 0.00', { exact: true }).waitFor();
+    await pendingCharges.getByText('Max', { exact: true }).waitFor();
+    await pendingCharges.getByText(/PHP 500\.00 pending/).waitFor();
+    await savedVisits.getByText('Max', { exact: true }).waitFor();
+    await savedVisits.getByText(/Consultation/).waitFor();
     await button(visits, 'Open patient Dobby').waitFor();
     assert.equal(await button(visits, 'Open patient Max').count(), 0);
+    await button(pendingCharges, 'Review billing').click();
+    await page.getByRole('region', { name: 'Patient billing' }).waitFor();
+    assert.equal(await page.getByRole('navigation', { name: 'Patient dossier views' })
+      .getByRole('button', { name: 'Billing', exact: true }).getAttribute('aria-current'), 'page');
+    await page.getByRole('heading', { name: 'Pending visit charges', exact: true }).waitFor();
+    await dismissDossier();
+    await openClose();
+    await reportDate.fill('2026-11-19');
     for (const width of [390, 768, 1440]) {
       await page.setViewportSize({ width, height: 900 });
       assert.equal(await page.locator('main').evaluate(main => [document.documentElement, main]

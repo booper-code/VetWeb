@@ -20,6 +20,7 @@ test('production build derives endpoints and forces receipt history off', () => 
     NEXT_PUBLIC_IMAGE_WORKER_URL: 'https://images.example.invalid',
     NEXT_PUBLIC_CSV_IMPORT_RECEIPTS: '0',
     NEXT_PUBLIC_VETCLOUD_AI_DISABLED: '1',
+    NEXT_PUBLIC_VETCLOUD_SCHEDULING_DISABLED: '1',
     NEXT_PUBLIC_ASSISTANT_TOOLS_URL: '',
   });
 });

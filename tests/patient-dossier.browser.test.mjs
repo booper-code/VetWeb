@@ -237,7 +237,7 @@ test('a pending visit charge does not block another visit and can be deliberatel
     await billing.getByText('PHP 2,000.00', { exact: true }).waitFor();
     await billing.getByText('From clinical activity').waitFor();
     await openView(page, 'History');
-    await visit.getByText(/Charge posted.*PHP 500\.00/).waitFor();
+    await visit.getByText(/Charge originally posted.*PHP 500\.00/).waitFor();
   }));
 
 test('staff can defer a ready charge and close it without increasing the balance', { timeout: 30000 }, () =>
@@ -306,7 +306,7 @@ test('demo sign-out clears the ledger without leaving a posted label on a retain
     await page.getByLabel('Clinical notes').fill('Demo session billing example.');
     await button(page, 'Save visit').click();
     const visit = page.locator('article').filter({ hasText: 'Demo session billing example.' });
-    await visit.getByText(/Charge posted.*PHP 15\.00/).waitFor();
+    await visit.getByText(/Charge originally posted.*PHP 15\.00/).waitFor();
 
     await button(page, 'Close dossier').click();
     await button(page, 'Logout').click();
@@ -414,4 +414,45 @@ test('inline profile and lab images persist, and the lab thumbnail opens at full
     try {
       await fullSize.waitForFunction(() => document.querySelector('img')?.naturalWidth > 0, { timeout: 5000 });
     } finally { await fullSize.close(); }
+  }));
+
+test('Escape and Close dossier confirm discarding an unsaved visit at desktop and mobile widths', { timeout: 40000 }, () =>
+  withStaticDemoBrowser(async ({ page, button, go }) => {
+    for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 900 }]) {
+      await page.setViewportSize(viewport);
+      await go('Patients');
+      const row = page.getByRole('row').filter({ hasText: 'Dobby' });
+      const dossier = page.getByRole('dialog', { name: 'Patient Clinical Dossier' });
+
+      await row.click();
+      await dossier.waitFor();
+      await page.keyboard.press('Escape');
+      await dossier.waitFor({ state: 'hidden' });
+
+      await row.click();
+      await dossier.waitFor();
+      await button(dossier, 'Record visit for this patient').click();
+      const notes = dossier.getByLabel('Clinical notes');
+      const draft = `Unsaved ${viewport.width}px visit notes`;
+      await notes.fill(draft);
+      await page.keyboard.press('Escape');
+      await dossier.getByRole('heading', { name: 'Discard unsaved visit?' }).waitFor();
+      assert.equal(await notes.inputValue(), draft);
+
+      await button(dossier, 'Keep editing').click();
+      assert.equal(await notes.isVisible(), true);
+      assert.equal(await notes.inputValue(), draft);
+
+      await button(dossier, 'Close dossier').click();
+      await dossier.getByRole('heading', { name: 'Discard unsaved visit?' }).waitFor();
+      await button(dossier, 'Discard visit and close').click();
+      await dossier.waitFor({ state: 'hidden' });
+
+      await row.click();
+      await dossier.waitFor();
+      await button(dossier, 'Record visit for this patient').click();
+      assert.equal(await dossier.getByLabel('Clinical notes').inputValue(), '');
+      await button(dossier, 'Close dossier').click();
+      await dossier.waitFor({ state: 'hidden' });
+    }
   }));

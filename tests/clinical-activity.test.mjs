@@ -32,7 +32,7 @@ const button = (doc, name) => [...doc.querySelectorAll('button')]
 
 async function renderActivity({
   canEdit = true, onSave = async () => true, appointmentId = null, initialOccurredAt,
-  onChangeVisit, consultations = [existing],
+  onChangeVisit, consultations = [existing], onOpenBilling, onDirtyChange, catalogPageStatus, onLoadCatalog,
 } = {}) {
   const dom = domHarness();
   const calls = { saves: [], toasts: [] };
@@ -46,12 +46,14 @@ async function renderActivity({
       open && React.createElement(VisitRecorder, {
         patient: selected, inventory, canEdit, appointmentId, initialOccurredAt,
         staffUid: 'editor-1', staffName: 'Synthetic Editor',
+        catalogPageStatus, onLoadCatalog, onDirtyChange,
         onSave: draft => { calls.saves.push(draft); return onSave(draft); },
         onClose: () => setOpen(false),
         triggerToast: message => calls.toasts.push(message),
       }),
       ...consultations.map(entry => React.createElement(VisitHistoryCard, {
         key: entry.id, entry, id: entry.id, patient: selected, onChangeVisit: canEdit ? onChangeVisit : undefined,
+        onOpenBilling,
       })),
     );
   }
@@ -153,6 +155,22 @@ test('read-only clinical activity shows pending billing and corrections without 
     assert.equal([...doc.querySelectorAll('button')]
       .some(element => /Record visit|Review billing|Correct visit/.test(element.textContent)), false);
     assert.match(doc.querySelector('article').textContent, /Modified.*Billing pending/);
+  } finally { await dom.close(); }
+});
+
+test('a historical posted charge is labeled originally posted and links to current billing', async () => {
+  let opened = 0;
+  const { dom } = await renderActivity({
+    canEdit: false,
+    consultations: [{ ...existing, visitBilling: { status: 'posted', amountMinor: 2500, lines: [] } }],
+    onOpenBilling: () => { opened++; },
+  });
+  try {
+    const doc = dom.window.document;
+    assert.match(doc.body.textContent, /Charge originally posted.*PHP 25\.00/);
+    assert.doesNotMatch(doc.body.textContent, /\bCharge posted\b/);
+    await act(() => button(doc, 'View billing').click());
+    assert.equal(opened, 1);
   } finally { await dom.close(); }
 });
 
@@ -319,5 +337,35 @@ test('retry keeps the reviewed billing decision if the opening was verified afte
     assert.equal(calls.saves.length, 2);
     assert.equal(calls.saves[0].deferBilling, true);
     assert.deepEqual(calls.saves[1], calls.saves[0]);
+  } finally { await dom.close(); }
+});
+
+test('the visit form reports dirty drafts and loads more catalog items without clearing them', async () => {
+  const dirty = [], loads = [];
+  const { dom } = await renderActivity({
+    onDirtyChange: value => dirty.push(value), onLoadCatalog: () => loads.push(true),
+    catalogPageStatus: { busy: false, hasMore: true, loaded: true, error: '' },
+  });
+  const doc = dom.window.document;
+  try {
+    await act(() => button(doc, 'Record visit').click());
+    assert.match(doc.body.textContent, /loaded catalog/);
+    assert.doesNotMatch(doc.body.textContent, /full catalog stays available/);
+    assert.equal(dirty.at(-1), false);
+
+    const notes = doc.querySelector('textarea');
+    await act(() => setValue(dom, notes, 'Draft that must survive catalog paging.'));
+    await act(() => setValue(dom, doc.querySelector('select[aria-label="Add item or service"]'), 'MED-1'));
+    assert.equal(dirty.at(-1), true);
+
+    await act(() => button(doc, 'Load more catalog items').click());
+    assert.equal(loads.length, 1);
+    assert.equal(notes.value, 'Draft that must survive catalog paging.');
+    assert.ok(doc.querySelector('input[aria-label="Quantity for Amoxicillin"]'));
+
+    await act(() => setValue(dom, notes, ''));
+    assert.equal(dirty.at(-1), true, 'the selected catalog line is still an unsaved change');
+    await act(() => doc.querySelector('[aria-label="Remove Amoxicillin"]').click());
+    assert.equal(dirty.at(-1), false);
   } finally { await dom.close(); }
 });

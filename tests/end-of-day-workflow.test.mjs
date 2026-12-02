@@ -7,9 +7,11 @@ class ManilaMidnight extends Date {
 }
 const payment = { entry: { id: 'one', kind: 'payment', method: 'cash', amountMinor: 50000 }, reversed: false };
 const visit = { id: 'visit', patientId: 'pet', patientName: 'Fictional pet', occurredAtMs: ManilaMidnight.now(), linkedTreatment: false };
+const pendingCharge = { id: 'pending-visit', patientId: 'pet-bella', patientName: 'Bella', occurredAtMs: ManilaMidnight.now(), amountMinor: 2500 };
+const clinicalVisit = { id: 'walk-in', patientId: 'pet-milo', patientName: 'Milo', occurredAtMs: ManilaMidnight.now(), type: 'Grooming', walkIn: true };
 const empty = { rows: [], next: null };
 
-async function setup(load, onOpenPatient = async () => {}, observe = () => {}) {
+async function setup(load, onOpenPatient = async () => {}, observe = () => {}, onReviewBilling = async () => {}) {
   const dom = domHarness();
   const runtime = { react: React };
   const globals = { Date: ManilaMidnight };
@@ -20,7 +22,9 @@ async function setup(load, onOpenPatient = async () => {}, observe = () => {}) {
   function Harness(props) {
     const report = useEndOfDay(props);
     React.useLayoutEffect(() => observe(dom.window.document.body.textContent, props));
-    return props.enabled ? React.createElement(EndOfDayClose, { report, onOpenPatient, onBack: () => {} }) : null;
+    return props.enabled ? React.createElement(EndOfDayClose, {
+      report, onOpenPatient, onReviewBilling, showAppointments: props.showAppointments, onBack: () => {}
+    }) : null;
   }
   const render = (changes = {}) => {
     Object.assign(config, changes);
@@ -91,6 +95,57 @@ test('the paid-in-full panel can finish paging from its own control', async () =
     await act(async () => button.click());
     assert.match(panel.textContent, /PHP 400\.00/);
     assert.doesNotMatch(panel.textContent, /Incomplete coverage/);
+  } finally { await app.close(); }
+});
+
+test('completed appointments are named accurately and saved visits and pending charges stay separate', async () => {
+  let reviewed = '';
+  const app = await setup(async kind => kind === 'visits' ? { rows: [visit], next: null }
+    : kind === 'clinicalVisits' ? { rows: [clinicalVisit], next: null }
+      : kind === 'pending' ? { rows: [pendingCharge], next: null } : empty,
+  undefined, undefined, async id => { reviewed = id; });
+  try {
+    await app.render();
+    const region = name => [...app.doc.querySelectorAll('section')]
+      .find(node => node.querySelector('h2')?.textContent === name);
+    assert.ok(region('Completed appointments'));
+    assert.equal(region('Completed visits'), undefined);
+    assert.match(region('Saved clinical visits').textContent, /Milo/);
+    assert.match(region('Saved clinical visits').textContent, /Walk-in/);
+    assert.match(region('Saved clinical visits').textContent, /Manila/);
+    const pending = region('Pending visit charges');
+    assert.match(pending.textContent, /Bella/);
+    assert.match(pending.textContent, /PHP 25\.00/);
+    assert.match(pending.textContent, /Manila/);
+    await app.click('Review billing');
+    assert.equal(reviewed, 'pet-bella');
+  } finally { await app.close(); }
+});
+
+test('a partial pending-charge page is identified as incomplete', async () => {
+  const app = await setup(async kind => kind === 'pending' ? { rows: [pendingCharge], next: 25 } : empty);
+  try {
+    await app.render();
+    const pending = [...app.doc.querySelectorAll('section')]
+      .find(node => node.querySelector('h2')?.textContent === 'Pending visit charges');
+    assert.match(pending.textContent, /Incomplete coverage/);
+    assert.doesNotMatch(pending.textContent, /No pending visit charges/);
+  } finally { await app.close(); }
+});
+
+test('the report omits appointment reads and panels when scheduling is excluded', async () => {
+  const requested = [];
+  const app = await setup(async kind => {
+    requested.push(kind);
+    return kind === 'clinicalVisits' ? { rows: [clinicalVisit], next: null } : empty;
+  });
+  try {
+    await app.render({ showAppointments: false });
+    assert.doesNotMatch(app.doc.body.textContent, /Completed appointments/);
+    assert.ok(!requested.includes('visits'));
+    assert.match(app.doc.body.textContent, /Saved clinical visits/);
+    assert.match(app.doc.body.textContent, /Milo/);
+    assert.match(app.doc.body.textContent, /Pending visit charges/);
   } finally { await app.close(); }
 });
 

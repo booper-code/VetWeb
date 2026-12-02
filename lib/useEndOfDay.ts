@@ -14,23 +14,24 @@ type Session = {
 };
 type EndOfDayOptions = {
   clinicId: string; uid: string; workspaceGeneration: number; isCurrent: (generation: number) => boolean;
-  enabled: boolean; online: boolean; load: ClosePageLoader;
+  enabled: boolean; online: boolean; load: ClosePageLoader; showAppointments?: boolean;
 };
 
-const kinds: CloseKind[] = ['entries', 'corrections', 'balances', 'visits'];
+const kinds: CloseKind[] = ['entries', 'corrections', 'balances', 'visits', 'pending', 'clinicalVisits'];
 const emptySection = (status: Status) => ({ rows: [], status, refreshedAtMs: null, error: '' });
 const emptySections = (status: Status): Sections => ({
   entries: emptySection(status), corrections: emptySection(status), balances: emptySection(status), visits: emptySection(status),
+  pending: emptySection(status), clinicalVisits: emptySection(status),
 });
 const rowId = (row: CloseRows[CloseKind]) => 'entry' in row ? row.entry.id : row.id;
 const today = () => billingLocalTime(Date.now()).slice(0, 10);
 
-export function useEndOfDay({ clinicId, uid, workspaceGeneration, isCurrent, enabled, online, load }: EndOfDayOptions) {
+export function useEndOfDay({ clinicId, uid, workspaceGeneration, isCurrent, enabled, online, load, showAppointments = true }: EndOfDayOptions) {
   const [latestDay, setLatestDay] = useState(today);
   const [day, selectDay] = useState(latestDay);
   const [refreshId, setRefreshId] = useState(0);
   const current = useRef<Session | null>(null);
-  const key = JSON.stringify([clinicId, uid, workspaceGeneration, enabled, online, day, refreshId]);
+  const key = JSON.stringify([clinicId, uid, workspaceGeneration, enabled, online, day, refreshId, showAppointments]);
   let dayStartMs = 0;
   let dayError = '';
   try {
@@ -72,13 +73,15 @@ export function useEndOfDay({ clinicId, uid, workspaceGeneration, isCurrent, ena
   useEffect(() => {
     if (!enabled || !online || dayError || !isCurrent(workspaceGeneration)) return;
     const session: Session = { key, dayStartMs, active: true, busy: new Set(),
-      cursors: { entries: null, corrections: null, balances: null, visits: null } };
+      cursors: { entries: null, corrections: null, balances: null, visits: null, pending: null, clinicalVisits: null } };
     current.current = session;
     void Promise.resolve().then(() => {
-      for (const kind of kinds) void run(kind, session, false);
+      for (const kind of kinds) {
+        if (kind !== 'visits' || showAppointments) void run(kind, session, false);
+      }
     });
     return () => { session.active = false; };
-  }, [dayError, dayStartMs, enabled, isCurrent, key, online, run, workspaceGeneration]);
+  }, [dayError, dayStartMs, enabled, isCurrent, key, online, run, showAppointments, workspaceGeneration]);
 
   const invalidate = () => { if (current.current) current.current.active = false; };
   return {

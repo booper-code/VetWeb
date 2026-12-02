@@ -3,7 +3,8 @@ import type { Appointment, Consultation, PatientRecord } from '@/types';
 import type { BillingEntry } from '@/lib/billing';
 import { BILLING_DAY_MS, PAYMENT_METHODS, billingDayStartMs } from '@/lib/billing-values';
 import { initializeFirebase } from '@/lib/firebase';
-import { patientBalanceRow, type CloseCorrection, type CloseDayEntry, type CloseKind, type CloseOriginal, type CloseRows, type CloseVisit } from '@/lib/end-of-day-values';
+import { consultationFromDocument } from '@/lib/clinic-pages';
+import { patientBalanceRow, type CloseClinicalVisit, type CloseCorrection, type CloseDayEntry, type CloseKind, type CloseOriginal, type ClosePendingCharge, type CloseRows, type CloseVisit } from '@/lib/end-of-day-values';
 
 export const CLOSE_PAGE_SIZE = 25;
 export type CloseCursor = QueryDocumentSnapshot<DocumentData> | number;
@@ -122,6 +123,36 @@ export const loadEndOfDayPage: ClosePageLoader = async (kind, { clinicId, uid, d
       }
       return { next, rows };
     },
+    pending: async () => {
+      const { docs, next } = await read('consultations', [
+        fs.where('visitBilling.status', '==', 'pending'),
+      ]);
+      const rows: ClosePendingCharge[] = docs.map(doc => {
+        const visit = consultationFromDocument(doc.id, doc.data());
+        const amountMinor = visit.visitBilling?.amountMinor;
+        if (typeof amountMinor !== 'number' || !Number.isSafeInteger(amountMinor) || amountMinor < 0) {
+          throw new Error('A pending visit charge could not be read for this report.');
+        }
+        const parsed = Date.parse(visit.occurredAt ?? '');
+        return { id: visit.id, patientId: visit.patientId ?? '', patientName: visit.patient || 'Unnamed patient',
+          occurredAtMs: Number.isFinite(parsed) ? parsed : null, amountMinor };
+      });
+      return { next, rows };
+    },
+    clinicalVisits: async () => {
+      const { docs, next } = await read('consultations', [
+        fs.where('status', '==', 'Completed'), fs.where('occurredAt', '>=', start),
+        fs.where('occurredAt', '<', end), fs.orderBy('occurredAt'),
+      ]);
+      const rows: CloseClinicalVisit[] = docs.map(doc => {
+        const visit = consultationFromDocument(doc.id, doc.data());
+        const occurredAtMs = Date.parse(visit.occurredAt ?? '');
+        if (!Number.isSafeInteger(occurredAtMs)) throw new Error('Could not read a saved clinical visit.');
+        return { id: visit.id, patientId: visit.patientId ?? '', patientName: visit.patient || 'Unnamed patient',
+          occurredAtMs, type: visit.type || 'Visit', walkIn: !visit.appointmentId };
+      });
+      return { next, rows };
+    },
   };
   const result = await readers[kind]();
   checkAccount();
@@ -160,6 +191,20 @@ export function createDemoEndOfDayLoader({ entries, patients, appointments, cons
         return [{ id: visit.id, patientId: visit.patientId, patientName: visit.patientName, occurredAtMs,
           linkedTreatment: consultations.some(record => record.appointmentId === visit.id
             && record.patientId === visit.patientId && record.status === 'Completed') }];
+      }).sort((a, b) => a.occurredAtMs - b.occurredAtMs || byId(a, b))),
+      pending: async () => page(consultations.flatMap(visit => {
+        const amountMinor = visit.visitBilling?.amountMinor;
+        if (visit.visitBilling?.status !== 'pending' || typeof amountMinor !== 'number'
+          || !Number.isSafeInteger(amountMinor) || amountMinor < 0) return [];
+        const occurredAtMs = Date.parse(visit.occurredAt ?? '');
+        return [{ id: visit.id, patientId: visit.patientId ?? '', patientName: visit.patient || 'Unnamed patient',
+          occurredAtMs: Number.isFinite(occurredAtMs) ? occurredAtMs : null, amountMinor }];
+      }).sort((a, b) => (a.occurredAtMs ?? 0) - (b.occurredAtMs ?? 0) || byId(a, b))),
+      clinicalVisits: async () => page(consultations.flatMap(visit => {
+        const occurredAtMs = Date.parse(visit.occurredAt ?? '');
+        if (visit.status !== 'Completed' || !inDay(occurredAtMs, dayStartMs)) return [];
+        return [{ id: visit.id, patientId: visit.patientId ?? '', patientName: visit.patient || 'Unnamed patient',
+          occurredAtMs, type: visit.type || 'Visit', walkIn: !visit.appointmentId }];
       }).sort((a, b) => a.occurredAtMs - b.occurredAtMs || byId(a, b))),
     };
     return readers[kind]();

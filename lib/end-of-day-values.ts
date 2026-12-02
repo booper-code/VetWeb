@@ -7,7 +7,16 @@ export type CloseDayEntry = { entry: Exclude<CloseOriginal, { kind: 'charge' }>;
 export type CloseCorrection = { entry: Extract<BillingEntry, { kind: 'reversal' }>; original: CloseOriginal };
 export type CloseBalance = { id: string; ledgerMinor: unknown; legacyBalance: unknown };
 export type CloseVisit = { id: string; patientId: string; patientName: string; occurredAtMs: number; linkedTreatment: boolean };
-export type CloseRows = { entries: CloseDayEntry; corrections: CloseCorrection; balances: CloseBalance; visits: CloseVisit };
+export type ClosePendingCharge = {
+  id: string; patientId: string; patientName: string; occurredAtMs: number | null; amountMinor: number;
+};
+export type CloseClinicalVisit = {
+  id: string; patientId: string; patientName: string; occurredAtMs: number; type: string; walkIn: boolean;
+};
+export type CloseRows = {
+  entries: CloseDayEntry; corrections: CloseCorrection; balances: CloseBalance; visits: CloseVisit;
+  pending: ClosePendingCharge; clinicalVisits: CloseClinicalVisit;
+};
 export type CloseKind = keyof CloseRows;
 type PatientBalanceRecord = Pick<PatientRecord, 'id' | 'billing' | 'legacyBillingBalance' | 'balance'>;
 

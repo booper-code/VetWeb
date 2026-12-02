@@ -51,7 +51,7 @@ journey('CSV selection can be cancelled without adding inventory items', async (
   };
   const upload = page.locator('#inventoryCsvUpload');
   if (baseline) {
-    await page.getByRole('heading', { name: 'Legacy Data Migration' })
+    await page.getByRole('heading', { name: 'Import inventory CSV' })
       .evaluate(heading => heading.scrollIntoView({ block: 'center' }));
     await capture(page, 'csv');
   }

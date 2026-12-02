@@ -147,6 +147,7 @@ function NextBooking({ clinicId, uid, patientId, demoBookings, online }: {
 
 export function PatientDossierOverview({
   patient, historyItems, partialHistory, pending, partialPending, onOpen, demoBookings, clinicId, uid, online,
+  showAppointments = true,
 }: {
   patient: PatientRecord;
   historyItems: HistoryItem[];
@@ -158,6 +159,7 @@ export function PatientDossierOverview({
   clinicId: string | null;
   uid: string;
   online: boolean;
+  showAppointments?: boolean;
 }) {
   const latestVisit = historyItems.find(item => item.kind === 'visits' && item.time !== null);
   const visit = latestVisit?.kind === 'visits' ? latestVisit : undefined;
@@ -195,8 +197,8 @@ export function PatientDossierOverview({
           <button type="button" className="vc-btn vc-btn-sm" onClick={() => onOpen('History', 'dossier-history-title')}>Open lab history</button>
         </> : <p className="text-sm text-content-hint">No lab results recorded.</p>}
       </OverviewCard>
-      <NextBooking key={JSON.stringify([clinicId, uid, patient.id])}
-        clinicId={clinicId} uid={uid} patientId={patient.id} demoBookings={demoBookings} online={online} />
+      {showAppointments && <NextBooking key={JSON.stringify([clinicId, uid, patient.id])}
+        clinicId={clinicId} uid={uid} patientId={patient.id} demoBookings={demoBookings} online={online} />}
       <OverviewCard title="Billing attention">
         {partialPending && <p role="status" className="text-sm text-content-hint">Pending visit charges may be incomplete.</p>}
         {pending.length ? <ul className="space-y-2">

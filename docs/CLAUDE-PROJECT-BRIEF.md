@@ -1,4 +1,10 @@
-# VetCloudPro — product plan and Claude handoff
+# VetCloudPro — historical product plan and Claude handoff
+
+> **Historical planning document.** This records the 2026-11-15 product
+> direction and is not the current source of truth. Use
+> [`../AGENTS.md`](../AGENTS.md) and
+> [`maintenance/`](maintenance/README.md) for architecture, invariants, status,
+> and approvals. Keep this file for rationale and history only.
 
 Prepared 2026-11-15. This is a planning brief, not authorization to implement
 every proposed feature or redesign the entire application at once.

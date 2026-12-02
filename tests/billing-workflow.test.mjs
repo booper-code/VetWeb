@@ -12,9 +12,12 @@ class FixtureDate extends Date {
   static now() { return Date.parse('2026-11-19T12:00:00Z'); }
 }
 
-async function setup({ patient = base, entries = [], canEdit = true, onSubmit = async () => {}, onReceipt = async () => receipt, onReconcile = async () => ({ status: 'unverified' }) } = {}) {
+async function setup({
+  patient = base, entries = [], canEdit = true, onSubmit = async () => {}, onReceipt = async () => receipt,
+  onReconcile = async () => ({ status: 'unverified' }), inventory = [], catalogPageStatus, onLoadCatalog = async () => {},
+} = {}) {
   const dom = domHarness();
-  const submissions = [], pdfs = [], refreshes = [];
+  const submissions = [], pdfs = [], refreshes = [], catalogLoads = [];
   const { PatientBilling } = loadSource('../../components/PatientBilling.tsx', {
     react: React,
     '@/lib/pdf': { exportPaymentReceiptPdf: async value => { pdfs.push(value); } },
@@ -24,7 +27,10 @@ async function setup({ patient = base, entries = [], canEdit = true, onSubmit = 
     submit: async operation => { submissions.push(operation); return onSubmit(operation); },
     receipt: onReceipt, refresh: async () => { refreshes.push(true); }, loadMore: async () => {}, reconcile: onReconcile,
   };
-  const render = (next = patient) => act(() => dom.root.render(React.createElement(PatientBilling, { patient: next, inventory: [], canEdit, billing })));
+  const render = (next = patient, nextInventory = inventory) => act(() => dom.root.render(React.createElement(PatientBilling, {
+    patient: next, inventory: nextInventory, canEdit, billing, catalogPageStatus,
+    onLoadCatalog: () => { catalogLoads.push(true); return onLoadCatalog(); },
+  })));
   await render();
   const doc = dom.window.document;
   const click = async text => {
@@ -42,7 +48,7 @@ async function setup({ patient = base, entries = [], canEdit = true, onSubmit = 
       el.dispatchEvent(new dom.window.Event(el.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
     });
   };
-  return { ...dom, doc, click, fill, render, submissions, pdfs, refreshes };
+  return { ...dom, doc, click, fill, render, submissions, pdfs, refreshes, catalogLoads };
 }
 
 test('checking a ledger discrepancy is read-only and clears when the displayed balance changes', async () => {
@@ -210,5 +216,33 @@ test('a stale payment confirmation retains the draft and demands a fresh review'
     assert.doesNotMatch(app.doc.querySelector('dialog').textContent, /Retry same review/);
     await app.click('Review update');
     assert.equal(app.submissions.length, 1);
+  } finally { await app.close(); }
+});
+
+test('manual checkout keeps selected charge lines while loading more catalog items', async () => {
+  const patient = { ...base, billing: state };
+  const medicine = { itemCode: 'MED-1', itemName: 'Amoxicillin', category: 'Medicine', stock: 5, buyingPrice: 10, sellingPrice: 25, threshold: 2 };
+  const supply = { itemCode: 'SUP-1', itemName: 'Gauze', category: 'Supplies', stock: 8, buyingPrice: 5, sellingPrice: 12, threshold: 2 };
+  const app = await setup({
+    patient, inventory: [medicine],
+    catalogPageStatus: { busy: false, hasMore: true, loaded: true, error: '' },
+  });
+  try {
+    await app.click('Add charges');
+    const dialog = app.doc.querySelector('dialog[open]');
+    assert.match(dialog.textContent, /Choose up to two lines from the loaded catalog/);
+    assert.match(dialog.textContent, /Loading more items keeps this selection/);
+    const checkbox = dialog.querySelector('input[type=checkbox]');
+    assert.ok(checkbox);
+    await act(() => checkbox.click());
+    assert.equal(checkbox.checked, true);
+
+    await app.render(patient, [medicine, supply]);
+    assert.equal(app.doc.querySelector('dialog[open] input[type=checkbox]').checked, true);
+    await app.click('Load more catalog items');
+    assert.equal(app.catalogLoads.length, 1);
+    assert.equal(app.doc.querySelector('dialog[open] input[type=checkbox]').checked, true);
+    assert.ok(app.doc.querySelector('dialog[open] input[type=number]'),
+      'the selected line keeps its quantity control after the catalog grows');
   } finally { await app.close(); }
 });

@@ -10,7 +10,9 @@
 > isolated `vetcloudpro-staging-6f819b` preview is live; the old shared
 > Cloudflare staging site still targets `vetcloudpro`; and Session 2 owns
 > recovery. The historical claims below about no Git metadata, no Cloud Run
-> endpoint or only one staging environment are stale.
+> endpoint or only one staging environment are stale. For durable architecture,
+> invariants, status, and approvals, use
+> [`maintenance/README.md`](maintenance/README.md).
 
 **Remaining work for the next chat:** `docs/NEXT-TASKS.md` (actionable list only).
 

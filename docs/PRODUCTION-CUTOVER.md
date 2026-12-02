@@ -1,7 +1,8 @@
 # Production pilot cutover checklist
 
 **Status:** blocked pending the gates below. Reconciled 2026-12-02 for the
-`staging-acceptance` candidate based on `d1eb497`. This checklist coordinates
+`staging-acceptance` candidate integrating `da25610`, `2e6bf68`, and `bc4d6f8`
+on `10a3a4c`. This checklist coordinates
 the rebuilt trusted Cloud Run service and the approved pilot frontend; it is
 not an execution authorization.
 
@@ -34,10 +35,10 @@ not an execution authorization.
 | Image Worker | `https://vetcloudpro-images.jmferrari16.workers.dev`, deployed version `7493f7ae…` (2026-11-15); live `ALLOWED_ORIGINS` = localhost, `127.0.0.1`, legacy staging origin. Pilot origin absent. |
 | Firebase Auth domains | `localhost`, `vetcloudpro.firebaseapp.com`, `vetcloudpro.web.app`, legacy staging origin. Pilot origin absent. |
 | Firestore recovery | Deletion protection and PITR enabled; daily 14-day and weekly 56-day schedules exist. No native backup was listed at 2026-12-02 05:14Z; PITR coverage began `2026-12-02T00:02:00Z`. |
-| Firestore indexes | All repo indexes live; `consultations(patientId ASC, historySortAt DESC)` is `READY`. |
+| Firestore indexes | Prior evidence recorded `consultations(patientId ASC, historySortAt DESC)` as `READY`. The new `consultations(status ASC, occurredAt ASC)` index is declared in source; production readiness has not been verified. |
 | Firestore rules | Live rules are older than current source; live `canEditRole` is owner/editor and live `isClinicMember` is owner/editor/viewer, while current source uses owner/member/editor/viewer. |
-| Production build flag | `build:production` now forces `NEXT_PUBLIC_CSV_IMPORT_RECEIPTS=0`; a regression test covers this. |
-| Integrated release candidate | `staging-acceptance` builds on `d1eb497` with the treatment boundary delta from `3b104d8` and independent payroll regression coverage from `af63fe3`. The treatment and payroll sign-offs and green CI for the final SHA are pending. |
+| Production build scope | The clinic owner excluded appointment and follow-up scheduling from production v1. `build:production` disables scheduling and AI, clears the assistant-tools URL, and forces `NEXT_PUBLIC_CSV_IMPORT_RECEIPTS=0`. Saved visits and pending billing remain in the report. |
+| Integrated release candidate | `10a3a4c` carries the treatment boundary delta from `3b104d8`, independent payroll coverage from `af63fe3`, and full-bucket R2 recovery tooling. The current candidate adds the handbook and the billing, reporting and clinical usability changes. Treatment and payroll sign-offs and green CI for the final SHA are pending. |
 
 ### Prior isolated authorization rehearsals
 
@@ -72,9 +73,9 @@ not acceptance of the independent treatment and payroll candidates below.
 6. **Pilot hostname is absent from live allowlists.** Auth authorized domains and
    the image Worker allowlist do not include the pilot origin.
 7. **Recovery gate is external.** Session 2 must record the recovery sign-off.
-8. **CSV receipt flag is fixed only in the local build.** The production build
-   must run from the final integrated release commit (which contains this change)
-   and be verified before deployment.
+8. **Production v1 scope must be verified on the release artifact.** Build from
+   the final integrated release commit and confirm scheduling, AI and CSV receipt
+   history are disabled.
 9. **Legacy non-lot treatment security fix is an acceptance prerequisite.**
    The `3b104d8` delta supplements the already-integrated `0353ded` validation.
    Require security owner acceptance of direct-write rejection with the lot flag
@@ -84,8 +85,11 @@ not acceptance of the independent treatment and payroll candidates below.
     regression coverage. Require the payroll owner's review and written clinic
     accounting-policy approval for closed-period corrections.
 11. **The integrated candidate still requires release acceptance.** Record
-    the full approved SHA, green CI, and the prerequisite sign-offs before
-    treating it as the release source.
+     the full approved SHA, green CI, and the prerequisite sign-offs before
+     treating it as the release source.
+12. **Saved clinical visits needs the new Firestore index.** After separate
+    approval, publish the matching index and record `READY` for
+    `consultations(status ASC, occurredAt ASC)` before pilot frontend cutover.
 
 ## Connectivity decision gate
 
@@ -136,6 +140,9 @@ do not continue to the next step.
       revoked/disabled token rejection. Verify trusted inventory, treatment and
       payroll in lot mode, and direct catalog write rejection with the lot flag
       absent, false and true.
+- [ ] Rehearse with fictional records: report saved visits by actual Manila visit
+      day and review a pending charge directly in patient Billing. Verify draft
+      protection and catalog paging in both visit recording and manual checkout.
 
 ### 3. Isolate or retire legacy shared staging
 
@@ -154,9 +161,12 @@ do not continue to the next step.
 - [ ] Confirm the rules, image Worker and frontend to be deployed are from the
       same final integrated release commit; do not mix artifacts from different
       candidates.
-- [ ] Obtain approval to publish `firestore.rules` from that commit and verify
-      required indexes are ready. The rules must reject direct creation of
-      catalog-backed visits regardless of `inventoryLotsEnabled`.
+- [ ] Obtain approval to publish `firestore.rules` and the matching
+      `firestore.indexes.json` from that commit. Before pilot frontend cutover,
+      record `READY` for all required indexes, including the collection-scope
+      `consultations(status ASC, occurredAt ASC)` composite index. The rules
+      must reject direct creation of catalog-backed visits regardless of
+      `inventoryLotsEnabled`.
 - [ ] Revoke or supersede pending Viewer invitations and reissue them as Member
       invitations when the pilot is available. Document that existing Viewers
       become writable Members under the new model.
@@ -248,7 +258,9 @@ do not continue to the next step.
 - [ ] Upload and reopen a patient image. Verify a legacy Viewer retains Member
       access under the migrated role model, a non-member is denied, and a signed
       URL expires.
-- [ ] Confirm offline reopening, noindex/headers and AI-off behavior.
+- [ ] Confirm offline reopening, noindex/headers, and production v1 scope: no
+      scheduling or AI surfaces. Confirm the report still shows saved clinical
+      visits and pending charges and that **Review billing** opens patient Billing.
 
 ### 11. Record, monitor and sign off
 
@@ -287,6 +299,7 @@ do not continue to the next step.
 | Final integrated release commit | Release owner | Full SHA, green CI, both prerequisite sign-offs | |
 | Cloud Run connectivity | Cloud/backend owner | Written exception, 403/401/204 and authorized-call evidence | |
 | Rules and role migration | Data/backend owner | Ruleset ID, role tests, reissued invitations | |
+| Saved clinical visits index | Data/backend owner | Approved publication and `READY` evidence before frontend cutover | |
 | Image Worker | Backend owner | Worker version, exact-origin preflight, role checks | |
 | Trusted service rebuild | Backend owner | Commit SHA, full image digest, revision, service account/IAM | |
 | Inventory-lot mode | Clinic/data owner | Flag approval, true for pilot clinic, other clinics unchanged | |
