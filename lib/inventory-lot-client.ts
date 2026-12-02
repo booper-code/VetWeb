@@ -1,7 +1,7 @@
 import { initializeFirebase } from '@/lib/firebase';
 import { confirmStartingLotExpiry, type InventoryLot } from '@/lib/inventory-lots';
 import type { InventoryLotChange, LotCommit } from '@/lib/inventory-lot-contract';
-import type { BillingCommit, BillingOperation } from '@/lib/billing';
+import { operationFingerprint, type BillingCommit, type BillingOperation } from '@/lib/billing';
 import type { Consultation, ConsultationDraft, InventoryItem } from '@/types';
 import type { DocumentData } from 'firebase/firestore';
 
@@ -82,6 +82,21 @@ async function send<T>(clinicId: string, actor: Actor, body: object): Promise<T>
 
 export const changeInventoryLot = (clinicId: string, actor: Actor, change: InventoryLotChange) =>
   send<LotCommit>(clinicId, actor, { action: 'stock', change });
+
+export async function readCommittedStockChange(clinicId: string, actor: Actor, change: InventoryLotChange): Promise<LotCommit | null> {
+  const { db, firestore: fs, current } = await connect(actor);
+  const operation = await fs.getDocFromServer(fs.doc(db, 'clinics', clinicId, 'inventoryLotOperations', change.operationId));
+  current();
+  const recorded = operation.data();
+  if (recorded?.uid !== actor.uid || recorded.fingerprint !== await operationFingerprint(change)) return null;
+
+  const item = await fs.getDocFromServer(fs.doc(db, 'clinics', clinicId, 'inventory', change.itemCode));
+  current();
+  if (!item.exists()) return null;
+  const lots = await readInventoryLots(clinicId, change.itemCode, actor);
+  current();
+  return { item: item.data() as LotCommit['item'], lots };
+}
 
 export const createStockCatalogItem = (clinicId: string, actor: Actor, item: InventoryItem, batchId?: string) =>
   send<{ revision: number }>(clinicId, actor, { action: 'catalog-create', item, batchId });

@@ -96,6 +96,7 @@ async function startFixture(contents = fixture, handleTools, inventoryLots = fal
       'process.env.NEXT_PUBLIC_FIREBASE_STAGING_CONFIG': 'undefined',
       'process.env.NEXT_PUBLIC_IMAGE_WORKER_URL': 'undefined',
       'process.env.NEXT_PUBLIC_ASSISTANT_TOOLS_URL': handleTools ? JSON.stringify(gatewayOrigin) : 'undefined',
+      'process.env.NEXT_PUBLIC_VETCLOUD_AI_DISABLED': 'undefined',
       'process.env.NEXT_PUBLIC_CSV_IMPORT_RECEIPTS': contents === inventoryFixture ? '"1"' : 'undefined',
       'process.env.NEXT_PUBLIC_INVENTORY_LOT_ENDPOINT': inventoryLots ? '"/inventory-lots"' : 'undefined',
     },
@@ -396,10 +397,7 @@ test('staff can receive, dispense, bill and physically return persistent lots', 
     assert.equal(await drawer.getByRole('form', { name: 'Edit stock batch' }).count(), 1);
     await drawer.getByLabel('Counted quantity').fill('2');
     await drawer.getByLabel('Reason').fill('Review before concurrent receipt');
-    await page.route('**/inventory-lots', async route => {
-      await route.fetch();
-      await route.abort();
-    }, { times: 1 });
+    await page.route('**/inventory-lots', route => route.abort(), { times: 1 });
     const retryReceipt = reloaded.getByRole('button', { name: 'Retry the same stock change' });
     await reloaded.getByRole('button', { name: 'Receive stock', exact: true }).click();
     await reloaded.getByLabel('Quantity').fill('1');
@@ -408,6 +406,8 @@ test('staff can receive, dispense, bill and physically return persistent lots', 
     await retryReceipt.waitFor();
     assert.equal(await page.evaluate(() => Object.keys(localStorage).some(key => key.startsWith('vetcloud:pending-stock:'))), false,
       'shared-device receipt recovery must not persist clinic data');
+    assert.equal(await reloaded.getByRole('button', { name: /^Edit Delivery/ }).first().isDisabled(), true);
+    assert.equal((await app.rows('inventory/fixture-stock/lots')).length, 3);
     await page.context().setOffline(true);
     await reloaded.waitFor({ state: 'hidden' });
     await page.context().setOffline(false);
@@ -480,25 +480,52 @@ test('staff can receive, dispense, bill and physically return persistent lots', 
     await button('Inventory').click();
     await button('Fictional stock').click();
     const editorDrawer = page.getByRole('dialog').getByRole('region', { name: 'Stock batches' });
+    await page.route('**/inventory-lots', async route => {
+      const response = await route.fetch();
+      assert.equal(response.status(), 200);
+      await route.abort();
+    }, { times: 1 });
     await receive(editorDrawer, 2, '2091-01-01');
-    const newBatch = editorDrawer.getByRole('listitem').filter({ has: page.locator('time[datetime="2091-01-01"]') });
-    await newBatch.getByRole('button', { name: /^Edit / }).click();
-    const editor = newBatch.getByRole('form', { name: 'Edit stock batch' });
+    assert.equal(await stock(), 10);
+    assert.equal((await app.rows('inventory/fixture-stock/lots')).length, 5);
+    const lotsBeforeEdit = await app.rows('inventory/fixture-stock/lots');
+    const originalBatch = lotsBeforeEdit.find(row => row.fields.expiry.mapValue.fields.date?.stringValue === '2091-01-01');
+    const originalRow = editorDrawer.getByRole('listitem').filter({ has: page.locator('time[datetime="2091-01-01"]') });
+    await originalRow.getByRole('button', { name: /^Edit / }).click();
+    const editor = editorDrawer.getByRole('form', { name: 'Edit stock batch' });
     await editor.getByLabel('Batch name').fill('Correction test delivery');
+    await editor.getByLabel('Counted quantity').fill('3');
     await editor.getByLabel('Purchase date').fill('2026-11-25');
+    await editor.getByLabel('Expiry date').fill('2001-01-01');
+    await editor.getByLabel('Keep on hold').check();
     await editor.getByLabel('Reason').fill('Add delivery details');
     await editor.getByRole('button', { name: 'Save adjustment' }).click();
     await editor.waitFor({ state: 'hidden' });
+    const newBatch = editorDrawer.getByRole('listitem').filter({ hasText: 'Correction test delivery' });
+    await newBatch.getByText('On hold', { exact: true }).waitFor();
+    assert.equal(await stock(), 11);
+    assert.deepEqual((await app.rows('inventory/fixture-stock/lots')).filter(row => row.name !== originalBatch.name),
+      lotsBeforeEdit.filter(row => row.name !== originalBatch.name));
+
+    await page.keyboard.press('Escape');
+    await button('Overview').click();
+    await page.getByText('3 units · expired 2001-01-01', { exact: true }).waitFor();
+    await button('Inventory').click();
+    await button('Fictional stock').click();
     await newBatch.getByRole('button', { name: 'Edit Correction test delivery' }).click();
     await editor.getByLabel('Reason').fill('Entered in error');
     const remove = editor.getByRole('button', { name: 'Delete batch' });
     page.once('dialog', dialog => dialog.dismiss());
     await remove.click();
-    assert.equal(await stock(), 10);
+    assert.equal(await stock(), 11);
     page.once('dialog', dialog => dialog.accept());
     await remove.click();
     await newBatch.waitFor({ state: 'hidden' });
     assert.equal(await stock(), 8);
+    await page.keyboard.press('Escape');
+    await button('Overview').click();
+    await page.getByText('1 unit · expired 2000-01-01', { exact: true }).waitFor();
+    assert.equal(await page.getByText('3 units · expired 2001-01-01', { exact: true }).count(), 0);
     assert.deepEqual(errors, []);
   } finally {
     await app.close();

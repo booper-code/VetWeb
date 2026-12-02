@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Layers, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { InventoryItem } from '@/types';
 import type { InventoryLot, LotExpiry } from '@/lib/inventory-lots';
 import type { InventoryLotChange, LotCommit } from '@/lib/inventory-lot-contract';
-import { changeInventoryLot, readInventoryLots } from '@/lib/inventory-lot-client';
+import { changeInventoryLot, readCommittedStockChange, readInventoryLots } from '@/lib/inventory-lot-client';
 import { forgetStockReceipt, pendingStockReceipt, receiptRecoveryScope, rememberStockReceipt } from '@/lib/inventory-receipt-recovery';
 
 export type LiveInventoryLots = {
@@ -142,12 +142,44 @@ export function InventoryBatchPreview({ item, live }: { item: InventoryItem; liv
   }, [clinicId, uid, itemCode, revision, refresh]);
   const previewTotal = batches.reduce((total, batch) => total + batch.quantity, item.stock);
 
+  function clearPending(change: InventoryLotChange) {
+    if (receiptScope && change.kind === 'receive') forgetStockReceipt(receiptScope, change.operationId);
+    if (active.current) setPending(receiptScope ? pendingStockReceipt(receiptScope) : null);
+  }
+
+  function applyCommit(change: InventoryLotChange, result: LotCommit) {
+    clearPending(change);
+    if (!active.current) return;
+    setLots(result.lots);
+    setLotsRevision(result.item.revision);
+    setAdjustment(null);
+    setAdding(false);
+    setNoExpiry(false);
+    setError('');
+    live?.onCommitted(result.item);
+  }
+
+  const applyRecoveredCommit = useEffectEvent((change: InventoryLotChange, result: LotCommit) => {
+    if (!saving && pending === change) applyCommit(change, result);
+  });
+
+  useEffect(() => {
+    if (!pending || saving || !clinicId || !uid) return;
+    let cancelled = false;
+    // A lost response can leave a committed operation in recovery. Only a
+    // matching server record can settle it without replaying the original write.
+    void readCommittedStockChange(clinicId, { uid, assertWorkspace() {
+      if (cancelled) throw new Error('Inventory view changed.');
+    } }, pending).then(result => {
+      if (!cancelled && result) applyRecoveredCommit(pending, result);
+    }).catch(() => {
+      // Keep the saved operation available for same-ID retry.
+    });
+    return () => { cancelled = true; };
+  }, [clinicId, uid, pending, saving]);
+
   async function persist(change: InventoryLotChange) {
     if (!live?.canEdit || saving) return;
-    const clearPending = () => {
-      if (receiptScope && change.kind === 'receive') forgetStockReceipt(receiptScope, change.operationId);
-      if (active.current) setPending(receiptScope ? pendingStockReceipt(receiptScope) : null);
-    };
     try {
       const saved = receiptScope ? pendingStockReceipt(receiptScope) : null;
       if (saved && saved.operationId !== change.operationId) {
@@ -167,18 +199,11 @@ export function InventoryBatchPreview({ item, live }: { item: InventoryItem; liv
       const result = await changeInventoryLot(live.clinicId, { uid: live.uid, assertWorkspace() {
         if (!active.current) throw new Error('Inventory view changed.');
       } }, change);
-      clearPending();
-      if (!active.current) return;
-      setLots(result.lots);
-      setLotsRevision(result.item.revision);
-      setAdjustment(null);
-      setAdding(false);
-      setNoExpiry(false);
-      live.onCommitted(result.item);
+      applyCommit(change, result);
     } catch (cause) {
       if (!active.current) return;
       if (cause instanceof Error && cause.name === 'ClinicalConflictError') {
-        try { clearPending(); } catch { /* Keep the same retry if browser storage is unavailable. */ }
+        try { clearPending(change); } catch { /* Keep the same retry if browser storage is unavailable. */ }
         setRefresh(value => value + 1);
       }
       setError(cause instanceof Error ? cause.message : 'Could not confirm the stock change.');
@@ -251,7 +276,10 @@ export function InventoryBatchPreview({ item, live }: { item: InventoryItem; liv
       {live && lots === null && !loadError && <p role="status">Loading stock batches…</p>}
       {loadError && <p role="alert">{loadError} <button type="button" className="vc-btn" onClick={() => setRefresh(value => value + 1)}>Retry loading</button></p>}
       {error && <p role="alert">{error}</p>}
-      {pending && !saving && <button type="button" className="vc-btn" onClick={() => void persist(pending)}>Retry the same stock change</button>}
+      {pending && !saving && <div className="space-y-2">
+        <p role="status">Confirm this stock change before editing batches or receiving more stock.</p>
+        {live?.canEdit && <button type="button" className="vc-btn" onClick={() => void persist(pending)}>Retry the same stock change</button>}
+      </div>}
       <ul className="space-y-2">
         {live ? liveRows.map(lot => {
           const defaultName = lot.id === 'opening' ? 'Existing stock — lot details unknown'
