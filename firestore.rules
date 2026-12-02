@@ -979,13 +979,7 @@ service cloud.firestore {
           && resource.data.status == 'open'
           && request.resource.data.status == 'closed'
           && request.resource.data.closedAt == request.time
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(
-            isClinicOwner(clinicId)
-              ? ['status', 'closedAt', 'revision', 'compensations']
-              : ['status', 'closedAt', 'revision'])
-          && (!request.resource.data.keys().hasAny(['compensations'])
-            || (isClinicOwner(clinicId) && request.resource.data.compensations is map
-              && request.resource.data.compensations.size() <= 500))
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'closedAt', 'revision'])
           && (!existsAfter(payrollSummaryPath(periodId)) || getAfter(payrollSummaryPath(periodId)).data.unpaidCount == 0)
           && auditedMutation('payrollPeriods', periodId);
         allow delete: if false;
@@ -997,6 +991,13 @@ service cloud.firestore {
 
         match /payoutLimits/{staffId} {
           allow read: if isClinicMember(clinicId);
+          allow write: if false;
+        }
+
+        // Approved gross compensation and the rate/basis used to calculate it
+        // stay owner-only. Financial payout limits remain member-readable.
+        match /compensations/{staffId} {
+          allow read: if isClinicOwner(clinicId);
           allow write: if false;
         }
       }

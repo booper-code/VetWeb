@@ -111,10 +111,12 @@ change. See [`invariants.md`](invariants.md#authorization-and-roles) and
 [`production.md`](production.md).
 
 Owner-only capabilities include team and invitation management, pay profiles and
-payroll administration, the clinic-wide AI switch, image upload pause, audit
-enumeration, and ownership transfer. Members perform ordinary clinical,
-scheduling, inventory, and billing writes. A member may be an editor by another
-name; there is no separate receptionist, veterinarian, or cashier role.
+their frozen compensation snapshots, the clinic-wide AI switch, image upload
+pause, audit enumeration, and ownership transfer. Payroll financial workflows
+remain available to members until an explicit clinic permission-policy decision.
+Members perform ordinary clinical, scheduling, inventory, and billing writes. A
+member may be an editor by another name; there is no separate receptionist,
+veterinarian, or cashier role.
 
 ## Firestore data model
 

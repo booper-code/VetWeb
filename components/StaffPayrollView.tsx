@@ -16,6 +16,7 @@ import {
 import type {
   ClinicRole,
   ClinicSessionUser,
+  PayrollCompensation,
   PayrollEntry,
   PayrollEntryType,
   PayrollPeriod,
@@ -38,12 +39,13 @@ import {
   loadPayrollCoverageConflicts,
   loadPayrollReservations,
   payrollBalanceForPeriod,
-  payrollCompensationSnapshot,
   pendingPayrollDeduction,
+  previewPayrollLimit,
   PayrollPayoutLimitError,
   saveStaffMember,
   sendPayroll,
   verifyPayrollChain,
+  watchPayrollCompensations,
   watchPayrollPayoutLimits,
   type ChainVerification,
   type PayrollHead,
@@ -158,10 +160,11 @@ export const StaffPayrollView = ({
   isCurrent: () => boolean;
   triggerToast: (msg: string) => void;
 }) => {
-  // Pay rates and payroll administration are owner-only; members may still
-  // maintain the roster without seeing or changing compensation.
-  const canManagePayroll = role === 'owner' && !isDemo;
-  const canEditRoster = isDemo || role !== null;
+  // Financial payroll workflows remain available to members. Raw compensation
+  // (rates, basis, frozen gross) is owner-only.
+  const canManagePayroll = role !== null && !isDemo;
+  const canViewCompensation = role === 'owner' && !isDemo;
+  const canEditRoster = isDemo || canManagePayroll;
   const payrollActor = { uid: user?.uid ?? '', isCurrent };
 
   const [staff, setStaff] = useState<StaffMember[]>([]);
@@ -187,6 +190,11 @@ export const StaffPayrollView = ({
     clinicId: string;
     periodId: string;
     limits: Record<string, PayrollPayoutLimit>;
+  } | null>(null);
+  const [compensationSnapshot, setCompensationSnapshot] = useState<{
+    clinicId: string;
+    periodId: string;
+    compensations: Record<string, PayrollCompensation>;
   } | null>(null);
 
   const [ledgerStaffId, setLedgerStaffId] = useState('');
@@ -249,7 +257,7 @@ export const StaffPayrollView = ({
 
         if (canManagePayroll) {
           const [loadedProfiles, loadedPeriods, loadedEntries, loadedHead] = await Promise.all([
-            listPayProfiles(clinicId),
+            canViewCompensation ? listPayProfiles(clinicId) : Promise.resolve({} as Record<string, StaffPayProfile>),
             listPayrollPeriods(clinicId),
             listPayrollEntries(clinicId),
             getPayrollHead(clinicId)
@@ -272,7 +280,7 @@ export const StaffPayrollView = ({
 
     load();
     return () => { active = false; };
-  }, [clinicId, isDemo, canManagePayroll]);
+  }, [clinicId, isDemo, canManagePayroll, canViewCompensation]);
 
   const activeStaff = useMemo(() => staff.filter(member => member.active), [staff]);
   const selectedPeriod = periods.find(period => period.id === selectedPeriodId) ?? null;
@@ -280,6 +288,8 @@ export const StaffPayrollView = ({
   const limits = limitSnapshot?.clinicId === clinicId && limitSnapshot.periodId === selectedPeriodId
     ? limitSnapshot.limits
     : null;
+  const compensations = canViewCompensation && compensationSnapshot?.clinicId === clinicId
+    && compensationSnapshot.periodId === selectedPeriodId ? compensationSnapshot.compensations : null;
   const hasUnpaidLimit = limits !== null && Object.values(limits).some(limit =>
     !limit.voided && (limit.paidMinor < limit.approvedMinor || pendingPayrollDeduction(limit) > 0));
   const currentReviewLimit = review ? limits?.[review.member.id] : undefined;
@@ -324,6 +334,26 @@ export const StaffPayrollView = ({
     }, onError);
     return () => { active = false; unsubscribe?.(); };
   }, [clinicId, selectedPeriodId, canManagePayroll]);
+
+  useEffect(() => {
+    if (!clinicId || !selectedPeriodId || !canViewCompensation) return;
+    let active = true;
+    let unsubscribe: (() => void) | undefined;
+    const onError = (loadError: Error) => {
+      console.error('[Staff & payroll] Failed to load compensation snapshots:', loadError);
+      if (active) {
+        setCompensationSnapshot(null);
+        setError(previous => previous || 'Could not load owner-only compensation snapshots.');
+      }
+    };
+    void watchPayrollCompensations(clinicId, selectedPeriodId, confirmed => {
+      if (active) setCompensationSnapshot(confirmed ? { clinicId, periodId: selectedPeriodId, compensations: confirmed } : null);
+    }, onError).then(stop => {
+      if (active) unsubscribe = stop;
+      else stop();
+    }, onError);
+    return () => { active = false; unsubscribe?.(); };
+  }, [clinicId, selectedPeriodId, canViewCompensation]);
 
   const recentEntries = useMemo(
     () => [...entries].sort((a, b) => b.seq - a.seq).slice(0, 25),
@@ -384,7 +414,7 @@ export const StaffPayrollView = ({
       } else if (clinicId) {
         const rate = Number(staffDraft.rate);
         const previous = staffDraft.id ? profiles[staffDraft.id] : undefined;
-        const payProfile = canManagePayroll && staffDraft.rate.trim()
+        const payProfile = canViewCompensation && staffDraft.rate.trim()
           && (previous?.rate !== rate || previous?.payBasis !== staffDraft.payBasis)
           ? { payBasis: staffDraft.payBasis, rate, revision: staffDraft.payRevision }
           : undefined;
@@ -451,12 +481,11 @@ export const StaffPayrollView = ({
 
     setIsWorking(true);
     try {
-      const compensations = payrollCompensationSnapshot(staff, profiles, selectedPeriod);
-      await closePayrollPeriod(clinicId, selectedPeriod.id, selectedPeriod.revision ?? 0, payrollActor, compensations);
+      await closePayrollPeriod(clinicId, selectedPeriod.id, selectedPeriod.revision ?? 0, payrollActor);
       if (!isCurrent()) return;
       setPeriods(previous =>
         previous.map(period => period.id === selectedPeriod.id
-          ? { ...period, status: 'closed', compensations, revision: (period.revision ?? 0) + 1 } : period)
+          ? { ...period, status: 'closed', revision: (period.revision ?? 0) + 1 } : period)
       );
       triggerToast('Payroll period closed.');
     } catch (closeError) {
@@ -564,28 +593,41 @@ export const StaffPayrollView = ({
   const openLimitReview = async (member: StaffMember) => {
     if (!clinicId || !user || !canManagePayroll || !selectedPeriodIsOpen || !selectedPeriod || !limits
       || limits[member.id] || !isCurrent() || isWorking || reviewBusy.current) return;
-    const { advance, approvedMinor, paidMinor, unassignedMinor, remaining } = payrollBalanceForPeriod(
-      profiles[member.id], selectedPeriod, entries, member.id
-    );
-    if (remaining <= 0) return;
 
     reviewOrigin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     reviewBusy.current = true;
     setError('');
     setIsWorking(true);
     try {
-      const { appliedMinor, reservedAdvanceMinor } = unassignedMinor > 0 || advance > 0
+      let preview: { approvedMinor: number; paidMinor: number; unassignedMinor: number; advanceMinor: number };
+      if (canViewCompensation) {
+        const local = payrollBalanceForPeriod(profiles[member.id], selectedPeriod, entries, member.id);
+        if (local.approvedMinor === null) {
+          setError('Set a valid pay rate before confirming the payout limit.');
+          return;
+        }
+        preview = {
+          approvedMinor: local.approvedMinor, paidMinor: local.paidMinor,
+          unassignedMinor: local.unassignedMinor, advanceMinor: Math.round(local.advance * 100)
+        };
+      } else {
+        preview = await previewPayrollLimit(clinicId, selectedPeriod.id, member.id, payrollActor);
+      }
+      if (!isCurrent() || preview.approvedMinor - preview.paidMinor <= 0) return;
+      const { appliedMinor, reservedAdvanceMinor } = preview.unassignedMinor > 0 || preview.advanceMinor > 0
         ? await loadPayrollReservations(clinicId, member.id, payrollActor)
         : { appliedMinor: 0, reservedAdvanceMinor: 0 };
       if (!isCurrent()) return;
       setReconciledAmount('0');
       setDeductionAmount('0');
       setReviewError('');
-      setReview({ kind: 'limit', operationId: crypto.randomUUID(), member, period: selectedPeriod, approvedMinor, paidMinor,
-        outstandingMinor: Math.max(0, Math.round(advance * 100) - reservedAdvanceMinor), availableMinor: Math.max(unassignedMinor - appliedMinor, 0) });
+      setReview({ kind: 'limit', operationId: crypto.randomUUID(), member, period: selectedPeriod,
+        approvedMinor: preview.approvedMinor, paidMinor: preview.paidMinor,
+        outstandingMinor: Math.max(0, preview.advanceMinor - reservedAdvanceMinor),
+        availableMinor: Math.max(preview.unassignedMinor - appliedMinor, 0) });
     } catch (confirmationError) {
       if (!isCurrent()) return;
-      console.error('[Staff & payroll] Failed to confirm payout limit:', confirmationError);
+      console.error('[Staff & payroll] Failed to prepare payout limit:', confirmationError);
       await refreshLedger();
       if (isCurrent()) setError('Could not prepare the payout limit. Reopen Staff & Payroll and review the current amounts.');
     } finally {
@@ -908,7 +950,7 @@ export const StaffPayrollView = ({
               />
             </label>
 
-            {canManagePayroll && (
+            {canViewCompensation && (
               <>
                 <label className="text-xs font-bold text-content-secondary">
                   Pay basis
@@ -982,7 +1024,7 @@ export const StaffPayrollView = ({
                   <th className="px-6 py-3 text-left">Type</th>
                   <th className="px-6 py-3 text-left">Position</th>
                   <th className="px-6 py-3 text-left">Contact</th>
-                  {canManagePayroll && <th className="px-6 py-3 text-left">Pay</th>}
+                  {canViewCompensation && <th className="px-6 py-3 text-left">Pay</th>}
                   <th className="px-6 py-3 text-left">Status</th>
                   {canEditRoster && <th className="px-6 py-3 text-right">Actions</th>}
                 </tr>
@@ -1000,7 +1042,7 @@ export const StaffPayrollView = ({
                         {member.phone && <div>{member.phone}</div>}
                         {!member.email && !member.phone && '-'}
                       </td>
-                      {canManagePayroll && (
+                      {canViewCompensation && (
                         <td role="cell" className="col-span-2 text-content-secondary md:px-6 md:py-3">
                           {profile ? `${currency(profile.rate)} / ${profile.payBasis === 'monthly' ? 'month' : 'day'}` : '-'}
                         </td>
@@ -1148,16 +1190,18 @@ export const StaffPayrollView = ({
                   </thead>
                   <tbody role="rowgroup" className="block divide-y divide-hairline lg:table-row-group">
                     {staff.filter(member => member.active || limits?.[member.id]
-                      || selectedPeriod.compensations?.[member.id]
+                      || compensations?.[member.id]
                       || entries.some(entry => entry.staffId === member.id && entry.periodId === selectedPeriod.id)).map(member => {
                       const profile = profiles[member.id];
                       const limit = limits?.[member.id];
-                      const calculated = payrollBalanceForPeriod(profile, selectedPeriod, entries, member.id, 0, limit);
-                      const frozenPay = !selectedPeriodIsOpen ? selectedPeriod.compensations?.[member.id] : undefined;
-                      const displayedPay = selectedPeriodIsOpen ? profile : frozenPay;
+                      const compensation = compensations?.[member.id];
+                      const calculated = payrollBalanceForPeriod(profile, selectedPeriod, entries, member.id, 0, compensation);
+                      const displayedPay = canViewCompensation
+                        ? compensation ?? (selectedPeriodIsOpen ? profile : undefined)
+                        : undefined;
                       const paid = (limit ? limit.paidMinor : calculated.paidMinor) / 100;
                       const remaining = limit ? (limit.approvedMinor - limit.paidMinor) / 100
-                        : calculated.baseRecorded ? calculated.remaining : null;
+                        : calculated.remaining;
                       const awaitingDeduction = limit && pendingPayrollDeduction(limit) > 0;
                       const closedCorrection = closedPeriodCorrectionState(selectedPeriod, limit, entries, member.id);
                       const canCorrectClosed = !selectedPeriodIsOpen
@@ -1175,14 +1219,14 @@ export const StaffPayrollView = ({
                           <td role="cell" className="col-span-2 text-content-hint text-xs lg:px-6 lg:py-3">
                             {displayedPay?.payBasis && displayedPay.rate !== undefined
                               ? `${displayedPay.payBasis === 'monthly' ? 'Monthly' : 'Daily'} · ${currency(displayedPay.rate)}`
-                              : selectedPeriodIsOpen ? 'No rate set' : 'Not recorded'}
+                              : canViewCompensation ? (selectedPeriodIsOpen ? 'No rate set' : 'Not recorded') : 'Restricted'}
                           </td>
-                          <td role="cell" className="text-content-copy lg:px-6 lg:py-3 lg:text-right"><span className="block text-xs lg:hidden">Base pay</span>{calculated.baseRecorded ? currency(calculated.base) : 'Not recorded'}</td>
+                          <td role="cell" className="text-content-copy lg:px-6 lg:py-3 lg:text-right"><span className="block text-xs lg:hidden">Base pay</span>{calculated.baseRecorded ? currency(calculated.base ?? 0) : canViewCompensation ? 'Not recorded' : 'Restricted'}</td>
                           <td role="cell" className="text-content-copy lg:px-6 lg:py-3 lg:text-right"><span className="block text-xs lg:hidden">Advances</span>{currency(calculated.advance)}</td>
                           <td role="cell" className="text-content-copy lg:px-6 lg:py-3 lg:text-right"><span className="block text-xs lg:hidden">Paid</span>{currency(paid)}</td>
                           <td role="cell" className="font-bold text-content-title lg:px-6 lg:py-3 lg:text-right">
                             <span className="block text-xs lg:hidden">Remaining {selectedPeriodIsOpen ? 'payable' : '(period closed)'}</span>
-                            <span>{remaining === null ? 'Not recorded' : currency(remaining)}</span>
+                            <span>{remaining === null ? (canViewCompensation ? 'Not recorded' : 'Restricted') : currency(remaining)}</span>
                           </td>
                           <td role="cell" className="col-span-2 lg:px-6 lg:py-3 lg:text-right">
                             <button

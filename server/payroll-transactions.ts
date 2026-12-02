@@ -21,16 +21,21 @@ function validDay(day: string) {
 const isUnpaid = (limit: PayrollPayoutLimit) =>
   !limit.voided && (limit.paidMinor < limit.approvedMinor || pendingPayrollDeduction(limit) > 0);
 
+const validPayProfile = (data: DocumentData | undefined): data is DocumentData =>
+  !!data && (data.payBasis === 'daily' || data.payBasis === 'monthly')
+  && typeof data.rate === 'number' && Number.isFinite(data.rate) && data.rate >= 0;
+
 export async function commitPayroll(db: Firestore, clinicId: string, uid: string, command: PayrollCommand) {
   if (!validSegment(clinicId) || clinicId === 'demo-clinic' || !command || typeof command !== 'object') {
     throw new Error('Choose an online payroll workspace.');
   }
   const { action } = command;
-  if (!['approve', 'payout', 'entry', 'reverse', 'void', 'reconcile-advances'].includes(action)
+  if (!['approve', 'payout', 'entry', 'reverse', 'void', 'reconcile-advances', 'preview'].includes(action)
     || ('operationId' in command && !/^[a-f0-9-]{36}$/.test(command.operationId))
     || ((action === 'approve' || action === 'payout' || action === 'entry') && !validSegment(command.operationId))
     || ('amountMinor' in command && !whole(command.amountMinor))
-    || (action !== 'approve' && (typeof command.note !== 'string' || command.note.length > 500))
+    || (action !== 'approve' && action !== 'preview'
+      && (typeof command.note !== 'string' || command.note.length > 500))
     || ((action === 'reverse' || action === 'void' || action === 'reconcile-advances') && !command.note.trim())) {
     throw new Error('Review the payroll details and enter a reason for any correction.');
   }
@@ -98,6 +103,7 @@ export async function commitPayroll(db: Firestore, clinicId: string, uid: string
       && row.advanceDeductionMinor === undefined && row.seq > firstAdvance.seq);
     let nextLimit: PayrollPayoutLimit | undefined;
     let newLimit: DocumentData | undefined;
+    let newCompensation: DocumentData | undefined;
     let appliedMinor: number | undefined;
     let movement: Pick<PayrollEntry, 'type' | 'direction' | 'amount' | 'note' | 'advanceDeductionMinor'
       | 'reversesEntryId' | 'closedPeriodCorrection' | 'advanceAllocations'> | undefined;
@@ -138,7 +144,7 @@ export async function commitPayroll(db: Firestore, clinicId: string, uid: string
         assertCoverage();
         if (ambiguous || outstanding < 0) throw new Error('Reconcile historical salary advances before approving payroll.');
         const profile = (await tx.get(clinic.collection('payProfiles').doc(staffId))).data();
-        if (!profile) throw new Error('Set a pay rate before confirming the payout limit.');
+        if (!validPayProfile(profile)) throw new Error('Set a valid pay rate before confirming the payout limit.');
         const reviewed = command.reviewed;
         const deduction = reviewed?.advanceDeductionMinor ?? 0;
         if (!whole(deduction) || deduction > outstanding - reserved) {
@@ -147,6 +153,7 @@ export async function commitPayroll(db: Firestore, clinicId: string, uid: string
         const { approvedMinor, paidMinor, unassignedMinor } = payrollBalanceForPeriod(
           payProfileFromData(profile), periodFromData(period.id, period.data()!), history, staffId, deduction
         );
+        if (approvedMinor === null) throw new Error('The pay rate could not be calculated.');
         const unassigned = reviewed?.unassignedPaidMinor;
         if (!whole(unassigned) || unassigned > unassignedMinor) throw new Error('Use only older unassigned payouts.');
         const previouslyApplied = state.get('appliedMinor') ?? 0;
@@ -160,13 +167,38 @@ export async function commitPayroll(db: Firestore, clinicId: string, uid: string
           throw new Error('The already-paid amount exceeds the calculated payout limit or cannot be confirmed.');
         }
         if (unassigned > 0) appliedMinor = previouslyApplied + unassigned;
-        nextLimit = { approvedMinor, paidMinor: paid, advanceDeductionMinor: deduction, deductionPosted: false,
-          baseMinor: approvedMinor + deduction };
+        nextLimit = { approvedMinor, paidMinor: paid, advanceDeductionMinor: deduction, deductionPosted: false };
         newLimit = {
           ...nextLimit, unassignedPaidMinor: unassigned, lastEntryId: '', confirmedBy: uid, confirmedAt: FieldValue.serverTimestamp(),
           confirmationId: command.operationId, confirmationFingerprint: fingerprint,
         };
+        newCompensation = {
+          baseMinor: approvedMinor + deduction,
+          payBasis: profile.payBasis,
+          rate: profile.rate,
+          approvedMinor,
+          advanceDeductionMinor: deduction,
+          confirmationId: command.operationId,
+          confirmedAt: FieldValue.serverTimestamp(),
+        };
         break;
+      }
+      case 'preview': {
+        if (period?.get('status') !== 'open') throw new Error('This payroll period is closed or unavailable.');
+        if (staff.get('active') === false) throw new Error('Choose an active employee for a new approval.');
+        if (limit) throw new Error('This approval already exists. After voiding it, use a new period.');
+        assertCoverage();
+        if (ambiguous || outstanding < 0) throw new Error('Reconcile historical salary advances before approving payroll.');
+        const previewProfile = (await tx.get(clinic.collection('payProfiles').doc(staffId))).data();
+        if (!validPayProfile(previewProfile)) throw new Error('Set a valid pay rate before confirming the payout limit.');
+        const preview = payrollBalanceForPeriod(
+          payProfileFromData(previewProfile!), periodFromData(period.id, period.data()), history, staffId
+        );
+        if (preview.approvedMinor === null) throw new Error('The pay rate could not be calculated.');
+        return {
+          approvedMinor: preview.approvedMinor, paidMinor: preview.paidMinor,
+          unassignedMinor: preview.unassignedMinor, advanceMinor: outstanding,
+        };
       }
       case 'payout': {
         const closedCorrection = period?.get('status') === 'closed';
@@ -264,6 +296,7 @@ export async function commitPayroll(db: Firestore, clinicId: string, uid: string
       if (!whole(total)) throw new Error('The payroll period summary needs reconciliation.');
       tx.set(summaryRef, { unpaidCount: total, lastStaffId: staffId });
     }
+    if (period && newCompensation) tx.set(period.ref.collection('compensations').doc(staffId), newCompensation);
     tx.set(staffState, {
       revision: FieldValue.increment(1),
       reservedAdvanceMinor: reserved + (nextLimit ? pendingPayrollDeduction(nextLimit) - (limit ? pendingPayrollDeduction(limit) : 0) : 0),

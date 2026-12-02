@@ -238,11 +238,14 @@ export type StaffPayProfile = {
   rate: number;
 };
 
-/** Frozen at period close so a later rate change cannot rewrite history. */
+/** Frozen when a payout limit is approved. Stored in an owner-only document. */
 export type PayrollCompensation = {
   baseMinor: number;
   payBasis?: PayBasis;
   rate?: number;
+  approvedMinor?: number;
+  advanceDeductionMinor?: number;
+  confirmationId?: string;
 };
 
 export type PayrollPeriod = {
@@ -253,7 +256,6 @@ export type PayrollPeriod = {
   status: 'open' | 'closed';
   createdAt?: { toMillis: () => number } | null;
   closedAt?: { toMillis: () => number } | null;
-  compensations?: Record<string, PayrollCompensation>;
 };
 
 export type PayrollEntryType = 'advance' | 'repayment' | 'payout' | 'adjustment' | 'payout-reversal' | 'advance-reconciliation';
