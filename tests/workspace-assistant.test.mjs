@@ -20,7 +20,7 @@ test('local app help does not depend on schedule access', () => {
   const result = askWorkspaceAssistant('Where are appointments?', { ...schedule, availability: 'error' });
   assert.equal(result.kind, 'help');
   assert.equal(result.destination, 'appointments');
-  assert.match(result.message, /Overview → All appointments/);
+  assert.match(result.message, /Use Open Appointments here/);
 });
 
 test('report navigation uses the Overview label for both the current and former report names', () => {

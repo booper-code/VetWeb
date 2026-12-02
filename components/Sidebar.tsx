@@ -45,7 +45,7 @@ export const Sidebar = ({
   const initial = (displayName.trim()[0] || 'V').toUpperCase();
 
   // Temporarily hidden from everyday navigation: the schedule is still reachable
-  // from Overview → All appointments and the assistant's Open Appointments action.
+  // from the assistant's Open Appointments action.
   // Restore `{ id: 'appointments', label: 'Appointments', icon: CalendarDays }` here
   // (and the CalendarDays import above) when bookings are used again.
   const everydayItems: NavItem[] = [

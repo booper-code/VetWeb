@@ -18,7 +18,6 @@ import { getDevicePreference, watchDevicePreference } from '@/lib/offline-device
 import OfflineDeviceSettings from '@/components/OfflineDeviceSettings';
 import { AuditLogView } from '@/components/AuditLogView';
 import { patientValidationError, patientValidationIssue, inventoryValidationError, type PatientValidationField } from '@/lib/record-validation';
-import { ImageStorageControls } from '@/components/ImageStorageControls';
 import { createMutationScope } from '@/lib/mutation-scope';
 import { useAppointments } from '@/lib/useAppointments';
 import { AppointmentsView } from '@/components/AppointmentsView';
@@ -1341,10 +1340,9 @@ export default function App() {
       case 'laboratory':
         return aiEnabled ? <AILaboratoryView triggerToast={notifyCurrentWorkspace} /> : null;
       case 'settings':
+        // Offline device privacy and image storage safeguards are hidden from
+        // ordinary clinic users. Their components and saved settings remain intact.
         return (
-          <><OfflineDeviceSettings beforeClear={handleLogout} />
-          {currentClinicId && currentClinicId !== 'demo-clinic' && currentClinicRole &&
-            <ImageStorageControls key={currentClinicId} clinicId={currentClinicId} online={online} />}
           <SystemSettingsView
             key={JSON.stringify([currentClinicId, sessionUser?.uid, workspaceGeneration])}
             inventory={inventory}
@@ -1361,22 +1359,28 @@ export default function App() {
               else throw new Error('No clinic is selected.');
             }}
             triggerToast={notifyCurrentWorkspace}
-          /></>
+          />
         );
       case 'account':
-        if (!online && currentClinicId !== 'demo-clinic') return <p>Account management requires a connection. No changes are queued offline.</p>;
         return (
-          <AccountSettingsView
-            key={`${currentClinicId}:${sessionUser?.uid}`}
-            clinicId={currentClinicId}
-            clinicName={currentClinicName}
-            role={currentClinicRole}
-            email={sessionUser?.email ?? ''}
-            displayName={sessionUser?.displayName ?? ''}
-            isDemo={sessionUser?.isDemo ?? false}
-            onRenameClinic={handleRenameClinic}
-            triggerToast={notifyCurrentWorkspace}
-          />
+          <>
+            {!online && currentClinicId !== 'demo-clinic'
+              ? <p>Account management requires a connection. No changes are queued offline.</p>
+              : <AccountSettingsView
+                  key={`${currentClinicId}:${sessionUser?.uid}`}
+                  clinicId={currentClinicId}
+                  clinicName={currentClinicName}
+                  role={currentClinicRole}
+                  email={sessionUser?.email ?? ''}
+                  displayName={sessionUser?.displayName ?? ''}
+                  isDemo={sessionUser?.isDemo ?? false}
+                  onRenameClinic={handleRenameClinic}
+                  triggerToast={notifyCurrentWorkspace}
+                />}
+            <div className="mt-6">
+              <OfflineDeviceSettings beforeClear={handleLogout} />
+            </div>
+          </>
         );
       case 'staff':
         if (!online && currentClinicId !== 'demo-clinic') return <p>Staff and payroll management require a connection. No changes are queued offline.</p>;
@@ -1549,7 +1553,6 @@ export default function App() {
           triggerToast(user.isDemo ? 'Demo workspace ready.' : 'Signed in. Choose a clinic or accept an invitation.');
         }}
       />}
-      <div className="mx-auto w-full max-w-3xl p-4"><OfflineDeviceSettings /></div>
       </>
     );
   }

@@ -27,7 +27,7 @@ test('header assistant answers and prefills an existing appointment, then only m
       await button(popup, 'Review in Appointments').click();
       await popup.waitFor({ state: 'hidden' });
     };
-    await page.getByRole('heading', { name: 'Visits needing attention' }).waitFor();
+    await page.getByRole('heading', { name: 'Things to review' }).waitFor();
     assert.equal(await launcher.count(), 0);
     await button(page, 'Toggle navigation').click();
     await button(page.getByRole('navigation', { name: 'Administration' }), 'Clinic setup').click();
@@ -87,7 +87,7 @@ test('header assistant answers and prefills an existing appointment, then only m
     await archivedCount.waitFor();
     assert.equal(await button(popup, 'Open Inventory').count(), 0, 'only the answer text is archived');
     await ask('Where can I find appointments?');
-    await popup.getByText(/Overview → All appointments/).waitFor();
+    await popup.getByText(/Use Open Appointments here/).waitFor();
     assert.equal(await archivedCount.count(), 1, 'a new turn does not erase the count');
     await button(popup, 'Open Appointments').click();
     await page.getByRole('heading', { name: 'Appointments & reminders' }).waitFor();
@@ -379,7 +379,7 @@ test('the popup asks which visit, fails closed on stale or missing data, and giv
     await ask('Thank you!');
     await popup.getByText('You’re welcome!').waitFor();
     await ask('Where can I find appointments?');
-    await popup.getByText(/Overview → All appointments/).waitFor();
+    await popup.getByText(/Use Open Appointments here/).waitFor();
     await ask(inventoryQuestion);
     await popup.getByRole('region', { name: 'Clinic lookup' }).getByText(/There are 57 items in this clinic’s inventory catalog/).waitFor();
     await ask('When is Milo’s checkup?');

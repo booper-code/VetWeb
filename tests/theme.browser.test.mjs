@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { extname, join, resolve, sep } from 'node:path';
 import { chromium } from 'playwright';
 import { buildThemeWorkspaceFixture } from './fixtures/theme-workspace.mjs';
+import { openAppointments } from './helpers/static-demo-browser.mjs';
 
 const STORAGE_KEY = 'vetcloud.appearance.v1';
 const canvasByTheme = { dark: 'rgb(17, 24, 39)', light: 'rgb(246, 248, 251)' };
@@ -139,9 +140,9 @@ test('the static export applies the saved or system theme before hydration', { t
         await page.getByPlaceholder('you@example.com').fill('admin@binanvet.com');
         await page.getByPlaceholder('Enter your password').fill('admin123');
         await page.getByRole('button', { name: 'Sign In', exact: true }).click();
-        await page.getByRole('heading', { name: 'Visits needing attention' }).waitFor();
+        await page.getByRole('heading', { name: 'Things to review' }).waitFor();
         assert.equal(await select.inputValue(), 'dark');
-        await assertDarkSurface(page.getByRole('heading', { name: 'Visits needing attention' }));
+        await assertDarkSurface(page.getByRole('heading', { name: 'Things to review' }));
         for (const width of [320, 390, 767, 768, 1280]) {
           await page.setViewportSize({ width, height: 720 });
           const controlsFit = await page.getByRole('banner').evaluate(header => {
@@ -164,10 +165,8 @@ test('the static export applies the saved or system theme before hydration', { t
         ]) {
           await page.getByRole('button', { name: 'Toggle navigation' }).click();
           if (tab === 'Appointments') {
-            // The sidebar tab is hidden; the schedule is linked from Overview.
-            const navigation = page.getByRole('complementary', { name: 'Main navigation' });
-            await navigation.getByRole('button', { name: 'Overview', exact: true }).click();
-            await page.getByRole('button', { name: 'All appointments', exact: true }).click();
+            // The sidebar and dashboard links are hidden; use the assistant action.
+            await openAppointments(page);
           } else {
             await page.getByRole('complementary', { name: 'Main navigation' }).getByRole('button', { name: tab, exact: true }).click();
           }
@@ -184,7 +183,7 @@ test('the static export applies the saved or system theme before hydration', { t
           }
           if (tab === 'Inventory') await assertDarkSurface(page.getByRole('heading', { name: 'Unified Catalog List' }));
           if (tab === 'Staff & Payroll') await assertDarkSurface(page.getByRole('heading', { name: 'Clinic roster' }));
-          if (tab === 'Clinic setup') await assertDarkSurface(page.getByRole('heading', { name: 'Offline device privacy' }));
+          if (tab === 'My account') await assertDarkSurface(page.getByRole('heading', { name: 'Device storage' }));
         }
         await select.selectOption('system');
         await waitForTheme('light');
@@ -398,8 +397,6 @@ test('the static export applies the saved or system theme before hydration', { t
         const navigation = page.getByRole('complementary', { name: 'Main navigation' });
         await navigation.getByRole('button', { name: 'Clinical audit', exact: true }).click();
         await assertDarkSurface(page.getByRole('cell', { name: 'patients/fixture-patient' }));
-        await navigation.getByRole('button', { name: 'Clinic setup', exact: true }).click();
-        await assertDarkSurface(page.getByRole('heading', { name: 'Image storage safeguards' }));
         await navigation.getByRole('button', { name: 'Laboratory & AI', exact: true }).click();
         const labExample = page.getByRole('button', { name: 'Show fictional example' });
         await assertDarkSurface(labExample);
