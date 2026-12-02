@@ -55,7 +55,7 @@ both, and retire or isolate the legacy site before real clinic data. See
 `docs/STAGING.md` and `docs/PRODUCTION-CUTOVER.md`. The ordinary Next build remains
 the default and `build:staging` is an opt-in static export.
 
-## Dependency review (updated 2026-12-01)
+## Dependency review (updated 2026-12-02)
 
 `npm audit --omit=dev` reports **0 vulnerabilities**. The full `npm audit`
 still reports development-tooling findings (ESLint's `minimatch` chain), which
@@ -82,8 +82,20 @@ override below.
   reinstall and rerun both audit scopes. The Node Firestore path was verified
   against the emulator, including `terminate()` with an active listener; the
   browser path uses WebChannel and is unaffected.
+- **WebSocket driver:** `firebase` and `firebase-admin` bring in Firebase
+  Realtime Database, which resolves `faye-websocket` → `websocket-driver`.
+  The previous lock resolved `0.7.5`, affected by
+  [GHSA-v36f-rjg3-3v46](https://github.com/advisories/GHSA-v36f-rjg3-3v46)
+  and four related advisories. The Node service installs the dependency but
+  uses Auth and Firestore, with no Realtime Database import or WebSocket
+  endpoint. The static export does not run a Node WebSocket server. No
+  exposed path was identified. The lockfile now resolves `websocket-driver`
+  `0.8.3` within `faye-websocket`'s existing range, plus its required
+  `websocket-extensions` update; no Firebase version or override changed.
 - **Development tree:** ESLint's TypeScript tooling → `minimatch` 10.2.6:
-  [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249).
+  [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249) and
+  [GHSA-c859-jr93-m5j4](https://github.com/advisories/GHSA-c859-jr93-m5j4).
+  The full audit reports seven moderate development-package findings in this chain.
   The reported amplification path uses optimization level 2; the inspected
   tooling call uses the default level and trusted configuration. This reduces
   demonstrated exposure but does not remove the vulnerable dependency. The
