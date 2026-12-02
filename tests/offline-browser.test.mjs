@@ -354,6 +354,12 @@ test('staff can receive, dispense, bill and physically return persistent lots', 
   const app = await financeFixture(true);
   const errors = [];
   try {
+    const dashboardPage = await app.open(await app.newContext(), errors);
+    await app.signIn(dashboardPage, 'member');
+    await dashboardPage.getByText('1 unit · expired 2000-01-01', { exact: true }).waitFor();
+    await dashboardPage.getByRole('button', { name: 'View stock', exact: true }).first().click();
+    await dashboardPage.getByRole('region', { name: 'Stock batches' }).getByRole('button', { name: 'Receive stock', exact: true }).waitFor();
+    await dashboardPage.close();
     const openStock = async () => {
       const page = await app.open(await app.newContext(), errors);
       await app.signIn(page, 'member');

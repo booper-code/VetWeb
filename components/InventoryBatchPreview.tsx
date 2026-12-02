@@ -230,8 +230,8 @@ export function InventoryBatchPreview({ item, live }: { item: InventoryItem; liv
 
   const existing: InventoryLot = { id: 'opening', received: item.stock, remaining: item.stock, receivedAtMs: 0,
     expiry: { kind: 'unknown' }, legacyExpiry: item.expiryDate };
-  const liveRows = item.inventoryLotVersion === 1
-    ? (lots ?? []).toSorted((a, b) => a.receivedAtMs - b.receivedAtMs || a.id.localeCompare(b.id))
+  const liveRows = lots && (item.inventoryLotVersion === 1 || lots.length > 0)
+    ? lots.toSorted((a, b) => a.receivedAtMs - b.receivedAtMs || a.id.localeCompare(b.id))
     : [existing];
   const adjustmentStale = adjustment !== null && adjustment.revision !== revision;
   let deliveryNumber = 0;

@@ -68,7 +68,9 @@ import { ClinicWorkspaceScreen } from '@/components/ClinicWorkspaceScreen';
 import { ClinicTeamView } from '@/components/ClinicTeamView';
 import { renameClinic, setClinicAIEnabled, subscribeClinicAI } from '@/lib/clinics';
 import { commitStockBilling, createStockCatalogItem, readInventoryLots, returnBilledStock, returnVisitStock, saveStockVisit, usesTrustedInventory } from '@/lib/inventory-lot-client';
-import { isStockedCategory } from '@/lib/stock-alert-values';
+import { expiryNoticeCandidates } from '@/lib/inventory-expiry-notices';
+import type { InventoryLot } from '@/lib/inventory-lots';
+import { isStockedCategory, manilaStockDay } from '@/lib/stock-alert-values';
 import type { ClinicMembership, ClinicRole, ClinicSessionUser } from '@/types';
 
 const assistantWorker = process.env.NEXT_PUBLIC_ASSISTANT_TOOLS_URL;
@@ -158,6 +160,7 @@ export default function App() {
   const [inviteId, setInviteId] = useState('');
   const [clinicAI, setClinicAI] = useState<{ clinicId: string; enabled: boolean } | null>(null);
   const [lotWorkspace, setLotWorkspace] = useState<string | null>(null);
+  const [dashboardLots, setDashboardLots] = useState<{ key: string; lots: Record<string, InventoryLot[]> } | null>(null);
   const [demoAIEnabled, setDemoAIEnabled] = useState(false);
   const demoBilling = useRef<ReturnType<typeof createDemoBilling> | null>(null);
   const pendingBilling = useRef(new Map<string, BillingOperation>());
@@ -371,6 +374,42 @@ export default function App() {
   const followUpIsCurrent = useCallback(() => !leaving.current && mutationScope.isCurrent(workspaceGeneration),
     [mutationScope, workspaceGeneration]);
   const clinicScanIsCurrent = () => followUpIsCurrent() && (currentClinicId === 'demo-clinic' || (online && navigator.onLine));
+  const expiryCandidates = useMemo(
+    () => expiryNoticeCandidates(inventory.filter(item => !item.inventoryRetired), manilaStockDay(new Date())),
+    [inventory],
+  );
+  const expiryCandidateKey = expiryCandidates
+    .map(item => `${item.itemCode}:${item.revision ?? 0}:${item.stock}:${item.expiryDate ?? ''}`).join('|');
+  useEffect(() => {
+    const clinicId = currentClinicId;
+    const uid = sessionUser?.uid;
+    if (!lotsEnabled || activeTab !== 'dashboard' || !clinicId || !uid || !expiryCandidateKey) return;
+    let cancelled = false;
+    const load = async () => {
+      const next: Record<string, InventoryLot[]> = {};
+      const codes = expiryCandidates.map(item => item.itemCode);
+      for (let index = 0; index < codes.length; index += 6) {
+        if (cancelled || !clinicScanIsCurrent()) return;
+        const rows = await Promise.all(codes.slice(index, index + 6).map(async itemCode => {
+          try {
+            return [itemCode, await readInventoryLots(clinicId, itemCode, { uid, assertWorkspace() {
+              if (cancelled || !clinicScanIsCurrent()) throw new Error('Inventory access changed.');
+            } }, true)] as const;
+          } catch {
+            return null;
+          }
+        }));
+        if (cancelled) return;
+        for (const row of rows) if (row) next[row[0]] = row[1];
+      }
+      if (!cancelled && clinicScanIsCurrent()) setDashboardLots({ key: expiryCandidateKey, lots: next });
+    };
+    void load();
+    return () => { cancelled = true; };
+    // The candidate key already covers inventory/expiry changes; the current-scope
+    // check is intentionally read at fetch time, not as an effect trigger.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, lotsEnabled, currentClinicId, sessionUser?.uid, expiryCandidateKey, workspaceGeneration]);
   const loadFollowUps = useCallback(async (after: FollowUpCursor, endMs: number) => {
     if (!currentClinicId || !followUpUid || !followUpIsCurrent()) throw new Error('Choose a clinic workspace.');
     return currentClinicId === 'demo-clinic' ? loadDemoFollowUpPage(demoAppointments(), endMs, after)
@@ -1204,6 +1243,7 @@ export default function App() {
             canOpenFollowUps={canReadClinic}
             canOpenStockAlerts={canReadClinic}
             lotTracking={lotsEnabled}
+            expiryLots={lotsEnabled && dashboardLots?.key === expiryCandidateKey ? dashboardLots.lots : undefined}
             onNavigate={navigateTo}
             onRecordVisit={handleRecordVisit}
             onOpenPatient={openAppointmentPatient}

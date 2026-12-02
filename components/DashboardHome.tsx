@@ -4,6 +4,9 @@ import { Package, PawPrint, Plus } from 'lucide-react';
 import type { Appointment, Consultation, InventoryItem, PatientRecord } from '@/types';
 import { compareConsultationHistory } from '@/lib/consultation-values';
 import { formatCloseMinor, patientBalanceDisplay, patientBalanceRow, summarizeBalances } from '@/lib/end-of-day-values';
+import { buildInventoryExpiryNotices, type ExpiryNoticeStatus } from '@/lib/inventory-expiry-notices';
+import type { InventoryLot } from '@/lib/inventory-lots';
+import { manilaStockDay } from '@/lib/stock-alert-values';
 
 type WorkspaceView = 'quick' | 'advanced';
 
@@ -23,6 +26,8 @@ export const DashboardHome = ({
   canOpenFollowUps = false,
   canOpenStockAlerts = false,
   lotTracking = false,
+  expiryLots,
+  expiryToday,
   onNavigate,
   onRecordVisit,
   onOpenPatient,
@@ -43,6 +48,10 @@ export const DashboardHome = ({
   canOpenFollowUps?: boolean;
   canOpenStockAlerts?: boolean;
   lotTracking?: boolean;
+  /** Batch detail for lot-tracked items; absent entries fall back to the catalog expiry. */
+  expiryLots?: Record<string, InventoryLot[]>;
+  /** Manila calendar day for deterministic review; defaults to today in Asia/Manila. */
+  expiryToday?: string;
   onNavigate?: (tab: string) => void;
   onRecordVisit?: React.MouseEventHandler<HTMLButtonElement>;
   onOpenPatient?: (id: string) => void;
@@ -83,6 +92,19 @@ export const DashboardHome = ({
   const recentConsultations = (chronologicalConsultations ? consultations : [...consultations].sort(compareConsultationHistory)).slice(0, 5);
   const recentLegacyConsultations = recentConsultations.filter(item => !item.patientId);
 
+  const expiryTodayDay = expiryToday ?? manilaStockDay(new Date());
+  const expiryNotices = buildInventoryExpiryNotices(inventory, expiryLots, expiryTodayDay);
+  const expiryLabel: Record<ExpiryNoticeStatus, string> = {
+    expired: 'Expired',
+    'expires-today': 'Expires today',
+    'expiring-soon': 'Expiring soon',
+  };
+  const expiryDetail = (notice: typeof expiryNotices[number]) => {
+    if (notice.status === 'expired') return `expired ${notice.expiryDate}`;
+    if (notice.status === 'expires-today') return `expires today (${notice.expiryDate})`;
+    return `expires ${notice.expiryDate} · ${notice.days} ${notice.days === 1 ? 'day' : 'days'}`;
+  };
+
   const recentBillables = patients
     .flatMap(patient => (patient.billableItems || []).map(billable => ({
       ...billable,
@@ -100,13 +122,33 @@ export const DashboardHome = ({
   };
 
   const attentionList = (limit: number) => {
-    const stockRows = lowStockItems.slice(0, limit);
-    const balanceRows = patientsWithBalance.slice(0, Math.max(0, limit - stockRows.length));
-    if (!stockRows.length && !balanceRows.length) {
-      return <p className="vc-empty">No stock or balance alerts in the loaded records.</p>;
+    const expiryRows = expiryNotices.slice(0, limit);
+    const stockRows = lowStockItems.slice(0, Math.max(0, limit - expiryRows.length));
+    const balanceRows = patientsWithBalance.slice(0, Math.max(0, limit - expiryRows.length - stockRows.length));
+    if (!expiryRows.length && !stockRows.length && !balanceRows.length) {
+      return <p className="vc-empty">No expiry, stock or balance alerts in the loaded records.</p>;
     }
     return (
       <div className="vc-clean-list">
+        {expiryRows.map(notice => (
+          <div key={`expiry-${notice.itemCode}-${notice.batchId ?? 'item'}`} className="vc-clean-row">
+            <div className="vc-clean-item">
+              <strong>
+                {notice.itemName}
+                {notice.batchName ? <span className="vc-muted"> · {notice.batchName}</span> : null}
+              </strong>
+              <p>{notice.quantity} {notice.quantity === 1 ? 'unit' : 'units'} · {expiryDetail(notice)}</p>
+            </div>
+            <div className="vc-clean-actions">
+              <span className={`vc-badge ${notice.status === 'expired' ? 'vc-badge-red' : 'vc-badge-amber'}`}>
+                {expiryLabel[notice.status]}
+              </span>
+              <button type="button" onClick={() => onViewStock ? onViewStock(notice.itemCode) : onNavigate?.('inventory')} className="vc-btn vc-btn-sm">
+                View stock
+              </button>
+            </div>
+          </div>
+        ))}
         {stockRows.map(item => (
           <div key={`stock-${item.itemCode}`} className="vc-clean-row">
             <div className="vc-clean-item">
@@ -190,7 +232,7 @@ export const DashboardHome = ({
           <div className="vc-section-head">
             <div>
               <h2>Things to review</h2>
-              <p>Stock levels and loaded balances</p>
+              <p>Expiries, stock levels and loaded balances</p>
             </div>
             <button type="button" onClick={go('patients')} className="vc-btn vc-btn-sm">Patient directory</button>
           </div>
@@ -295,7 +337,7 @@ export const DashboardHome = ({
         <div className="vc-section-head">
           <div>
             <h2>Needs attention</h2>
-            <p>Inventory and balances requiring follow-up</p>
+            <p>Expiries, inventory and balances requiring follow-up</p>
           </div>
           <button type="button" onClick={go('inventory')} className="vc-btn vc-btn-sm">Inventory</button>
         </div>
