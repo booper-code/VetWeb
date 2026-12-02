@@ -103,6 +103,7 @@ export const PatientRecordsView = ({
   const [pendingImages, setPendingImages] = useState(0);
   const [adding, setAdding] = useState(false);
   const [savedAdmission, setSavedAdmission] = useState<PatientRecord | null>(null);
+  const [clinicSearchRequest, setClinicSearchRequest] = useState<{ query: string; nonce: number; scopeKey: string } | null>(null);
   const addAction = useRef<HTMLButtonElement>(null);
   const admissionName = useRef<HTMLInputElement>(null);
   const patientsHeading = useRef<HTMLHeadingElement>(null);
@@ -619,6 +620,7 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
       {patientSearch && <div ref={searchPanel} hidden={showAdmission}><ClinicPatientSearch
         key={patientSearch.scopeKey}
         online={patientSearch.online} isCurrent={patientSearch.isCurrent} load={patientSearch.load}
+        request={clinicSearchRequest?.scopeKey === patientSearch.scopeKey ? clinicSearchRequest : null}
         choosingForVisit={!!visitPicker}
         onOpenPatient={async (id, stillOpen, origin) => {
           const current = () => stillOpen() && latestPicker.current === visitPicker;
@@ -988,9 +990,12 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                           setPatientDirectoryFilter(otherTab);
                           requestAnimationFrame(() => directoryTabs.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus());
                         }}>Show {otherTab.toLowerCase()} matches</button> : patientSearch?.online && <button
-                          type="button" className="vc-btn mt-2"
-                          onClick={() => searchPanel.current?.querySelector<HTMLInputElement>('input[type=search]')?.focus()}>
-                          Go to clinic search
+                          type="button" className="vc-btn vc-btn-primary mt-2"
+                          onClick={() => {
+                            setClinicSearchRequest({ query: searchQuery, nonce: Date.now(), scopeKey: patientSearch.scopeKey });
+                            requestAnimationFrame(() => searchPanel.current?.querySelector<HTMLInputElement>('input[type=search]')?.focus());
+                          }}>
+                          Search all clinic patients for “{searchQuery.trim()}”
                         </button>}
                       </> : `No ${patientDirectoryFilter.toLowerCase()} patients in the loaded directory.`}
                     </td>
@@ -1356,6 +1361,7 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                       <div className="bg-panel-subtle p-4 rounded-xl border border-hairline flex items-center justify-between mt-4">
                         <div>
                           <p className="text-sm font-black text-content-heading">{patientBalanceDisplay(currentDossierPatient).text}</p>
+                          {patientBalanceDisplay(currentDossierPatient).note && <p className="text-xs text-content-hint">{patientBalanceDisplay(currentDossierPatient).note}</p>}
                           <p className="text-xs text-content-hint">Use Patient billing to record payments or correct the balance.</p>
                         </div>
                       </div>
@@ -1715,6 +1721,7 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                       <div className="bg-panel-subtle p-4 rounded-xl border border-hairline flex items-center justify-between mt-auto">
                         <div>
                           <p className="text-lg font-black text-content-heading">{patientBalanceDisplay(currentDossierPatient).text}</p>
+                          {patientBalanceDisplay(currentDossierPatient).note && <p className="text-xs text-content-hint">{patientBalanceDisplay(currentDossierPatient).note}</p>}
                         </div>
                       </div>
                     </div>

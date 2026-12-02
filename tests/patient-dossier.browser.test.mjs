@@ -173,7 +173,7 @@ test('the dossier editor preserves a billing balance and does not offer a direct
     await openDobby(app);
     await openView(page, 'Profile');
     await button(page, 'Edit Dossier Details').click();
-    const balance = 'Unverified legacy amount: PHP 1,500.00';
+    const balance = 'Unverified opening balance: PHP 1,500.00';
     const ledger = page.getByText(balance, { exact: true }).locator('..');
     assert.equal(await ledger.locator('input').count(), 0);
     await ledger.waitFor();

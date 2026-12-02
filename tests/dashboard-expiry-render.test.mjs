@@ -59,3 +59,11 @@ test('Overview renders actionable expiry rows and hides the day-eight and deplet
   assert.doesNotMatch(html, /Day eight med/);
   assert.doesNotMatch(html, /Depleted med/);
 });
+
+test('Overview uses the Manila business day and labels the device timezone used by visits', async () => {
+  const html = await renderDashboard({
+    patients: [], inventory: [], consultations: [], onToggleStatus() {}, mode: 'advanced',
+  });
+  assert.match(html, /Business day [^<]*\(Asia\/Manila\)/);
+  assert.match(html, /Visit entry and review use this device.s timezone/);
+});

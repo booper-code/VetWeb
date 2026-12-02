@@ -11,15 +11,18 @@ export type ClinicPatientSearchProps = {
   load: (after: string | null) => Promise<ClinicScanPage<PatientRecord, string>>;
   onOpenPatient: (id: string, stillOpen: () => boolean, origin: HTMLButtonElement) => Promise<void>;
   choosingForVisit?: boolean;
+  /** A local-filter action asking this panel to run a clinic-wide search. */
+  request?: { query: string; nonce: number } | null;
 };
 
-export function ClinicPatientSearch({ online, isCurrent, load, onOpenPatient, choosingForVisit }: ClinicPatientSearchProps) {
+export function ClinicPatientSearch({ online, isCurrent, load, onOpenPatient, choosingForVisit, request }: ClinicPatientSearchProps) {
   const [query, setQuery] = useState('');
   const [tooShort, setTooShort] = useState(false);
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [openError, setOpenError] = useState(false);
   const opening = useRef<symbol | null>(null);
   const field = useRef<HTMLInputElement>(null);
+  const handledRequest = useRef(0);
   const canRead = () => online && isCurrent();
   const { state, start, next, reset } = useClinicScan({ load, select: patientSearchMatch, identify: match => match.id, isCurrent: canRead });
 
@@ -48,6 +51,26 @@ export function ClinicPatientSearch({ online, isCurrent, load, onOpenPatient, ch
     else start(normalized);
   }
 
+  useEffect(() => {
+    if (!request || request.nonce === handledRequest.current) return;
+    handledRequest.current = request.nonce;
+    let active = true;
+    // Defer the state update so the effect only synchronizes the incoming request.
+    void Promise.resolve().then(() => {
+      if (!active || !canRead()) return;
+      const normalized = request.query.trim().toLowerCase();
+      setQuery(request.query);
+      setTooShort(normalized.length < 2);
+      clearOpening();
+      reset();
+      if (normalized.length >= 2) start(normalized);
+      field.current?.focus();
+    });
+    return () => { active = false; };
+    // The nonce is the trigger; the handler closures intentionally read the current render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [request]);
+
   async function open(id: string, origin: HTMLButtonElement) {
     if (!canRead() || opening.current !== null) return;
     const request = Symbol();
@@ -69,11 +92,11 @@ export function ClinicPatientSearch({ online, isCurrent, load, onOpenPatient, ch
 
   return (
     <section data-workspace-entry className="space-y-2 rounded-[14px] border border-line bg-panel p-3" aria-label="Clinic-wide patient search">
-      <h3 className="font-bold text-ink">Search clinic patients</h3>
+      <h3 className="font-bold text-ink">Search all clinic patients</h3>
       {!online ? <p role="status" className="text-sm text-muted">
         Offline: use Filter loaded records to search records already on this device. Clinic-wide search requires a connection.
       </p> : <>
-        <p className="text-sm text-muted">Search active and discharged records by patient name, owner name, or patient ID.</p>
+        <p className="text-sm text-muted">Clinic-wide search of active and discharged records by patient name, owner name, or patient ID. The header filter only narrows records already loaded below.</p>
         <form aria-label="Search clinic patients" onSubmit={submit} className="flex flex-wrap items-center gap-2">
           <input ref={field} type="search" aria-label="Patient name, owner name, or patient ID" value={query}
             maxLength={150} onChange={event => changeQuery(event.target.value)}

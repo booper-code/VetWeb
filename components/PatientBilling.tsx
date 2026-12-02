@@ -313,7 +313,8 @@ export function PatientBilling({ patient, inventory, canEdit, billing, catalogPa
   return <section aria-labelledby={heading} className="bg-panel rounded-2xl p-4 sm:p-6 border border-outline-soft shadow-sm space-y-4 min-w-0">
     <div className="flex flex-wrap justify-between gap-3">
       <div><h4 id={heading} tabIndex={-1} className="font-bold text-content-heading">Patient billing</h4>
-        <p className="text-sm text-content-hint">{balanceDisplay.label}</p></div>
+        <p className="text-sm text-content-hint">{balanceDisplay.label}</p>
+        {balanceDisplay.note && <p className="text-xs text-warning-text-deep">{balanceDisplay.note}</p>}</div>
       {balanceDisplay.amount !== null && <strong className="text-xl text-content-title">{balanceDisplay.amount}</strong>}
     </div>
     {canEdit && billing.pending && <div className="bg-panel-subtle rounded-xl border border-outline-soft p-3 space-y-2">
@@ -385,7 +386,8 @@ export function PatientBilling({ patient, inventory, canEdit, billing, catalogPa
         else prepare();
       }}>
         {!review && (mode === 'opening' || mode === 'opening-correction') && <>
-          <p>Balance currently in VetCloudPro: <strong>{amountOrUnknown(mode === 'opening-correction' ? patient.billing?.openingMinor ?? null : balance)}</strong></p>
+          <p>Opening balance currently recorded: <strong>{amountOrUnknown(mode === 'opening-correction' ? patient.billing?.openingMinor ?? null : balance)}</strong></p>
+          {mode === 'opening' && <p className="text-sm text-content-hint">An unverified opening balance is not a confirmed debt. Check the clinic record before collecting.</p>}
           {mode === 'opening' && legacy.kind === 'valid' && <div className="flex flex-wrap gap-2">
             <button type="button" className={button} aria-pressed={matches} onClick={() => setMatches(true)}>Yes, it matches</button>
             <button type="button" className={button} aria-pressed={!matches} onClick={() => setMatches(false)}>No, it differs</button>

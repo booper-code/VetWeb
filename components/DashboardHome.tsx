@@ -2,6 +2,7 @@
 
 import { Package, PawPrint, Plus } from 'lucide-react';
 import type { Appointment, Consultation, InventoryItem, PatientRecord } from '@/types';
+import { manilaBusinessDay, manilaBusinessDayLabel } from '@/lib/billing-values';
 import { compareConsultationHistory } from '@/lib/consultation-values';
 import { formatCloseMinor, patientBalanceDisplay, patientBalanceRow, summarizeBalances } from '@/lib/end-of-day-values';
 import { buildInventoryExpiryNotices, type ExpiryNoticeStatus } from '@/lib/inventory-expiry-notices';
@@ -66,8 +67,9 @@ export const DashboardHome = ({
   appointmentsFromCache?: boolean;
   appointmentsRange?: string;
 }) => {
-  const todayLabel = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date());
-  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const businessDayLabel = manilaBusinessDayLabel(manilaBusinessDay(new Date()));
+  // Visit entry uses a datetime-local field, so reviews render in this device's zone.
+  const deviceTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'this device';
 
   const isAdvanced = mode === 'advanced';
 
@@ -170,7 +172,7 @@ export const DashboardHome = ({
                 {patient.name}
                 <span className="vc-muted"> · {patient.ownerName}</span>
               </strong>
-              <p>{display.text}</p>
+              <p>{display.text}{display.balance.kind === 'unverified' ? ' · not a confirmed debt' : ''}</p>
             </div>
             <div className="vc-clean-actions">
               <button type="button" onClick={() => openPatient(patient.id)} className="vc-btn vc-btn-sm">
@@ -199,8 +201,7 @@ export const DashboardHome = ({
             <h1>Good day. What needs doing?</h1>
             <p suppressHydrationWarning>
               {clinicName || 'Clinic workspace'}
-              {todayLabel ? ` · ${todayLabel}` : ''}
-              {timezone ? ` · ${timezone}` : ''}
+              {businessDayLabel ? ` · Business day ${businessDayLabel} (Asia/Manila)` : ''}
             </p>
           </div>
           {(canOpenClose || canOpenFollowUps || canOpenStockAlerts) && <div className="flex flex-wrap gap-2">
@@ -239,7 +240,7 @@ export const DashboardHome = ({
           {attentionList(4)}
           {patients.length > 0 && <dl className="space-y-1 border-t border-line pt-3 text-[13px]">
             <div className="flex flex-wrap justify-between gap-x-2"><dt>Current ledger debt</dt><dd>{formatCloseMinor(balanceTotals.ledgerMinor)}</dd></div>
-            <div className="flex flex-wrap justify-between gap-x-2"><dt>Unverified legacy amount ({balanceTotals.unverifiedCount})</dt><dd>{formatCloseMinor(balanceTotals.unverifiedMinor)}</dd></div>
+            <div className="flex flex-wrap justify-between gap-x-2"><dt>Unverified opening balance (not a confirmed debt) ({balanceTotals.unverifiedCount})</dt><dd>{formatCloseMinor(balanceTotals.unverifiedMinor)}</dd></div>
             <div className="flex flex-wrap justify-between gap-x-2"><dt>Patients with unknown balances</dt><dd>{balanceTotals.unknownCount}</dd></div>
           </dl>}
         </section>
@@ -279,8 +280,9 @@ export const DashboardHome = ({
           </details>
         )}
 
-        <p className="vc-note">
-          Loaded records only. Balances are not payments received. No messages are sent automatically.
+        <p suppressHydrationWarning className="vc-note">
+          Business day and clinic reporting use Asia/Manila. Visit entry and review use this device’s timezone
+          ({deviceTimeZone}). Loaded records only. Balances are not payments received. No messages are sent automatically.
         </p>
       </div>
     );
@@ -301,8 +303,7 @@ export const DashboardHome = ({
           <h1>Overview</h1>
           <p suppressHydrationWarning>
             {clinicName || 'Clinic workspace'}
-            {todayLabel ? ` · ${todayLabel}` : ''}
-            {timezone ? ` · ${timezone}` : ''}
+            {businessDayLabel ? ` · Business day ${businessDayLabel} (Asia/Manila)` : ''}
             {' · '}Loaded snapshot
           </p>
         </div>
@@ -327,7 +328,7 @@ export const DashboardHome = ({
         <div className="vc-stat">
           <p className="vc-eyebrow">Current ledger debt</p>
           <p className="vc-metric">{formatCloseMinor(balanceTotals.ledgerMinor)}</p>
-          <p className="vc-caption">Unverified legacy amount: {formatCloseMinor(balanceTotals.unverifiedMinor)} ({balanceTotals.unverifiedCount})</p>
+          <p className="vc-caption">Unverified opening balance (not a confirmed debt): {formatCloseMinor(balanceTotals.unverifiedMinor)} ({balanceTotals.unverifiedCount})</p>
           <p className="vc-caption">Patients with unknown balances: {balanceTotals.unknownCount}</p>
           <p className="vc-caption">Loaded records only</p>
         </div>
@@ -450,8 +451,9 @@ export const DashboardHome = ({
         )}
       </section>
 
-      <p className="vc-note">
-        These counts cover loaded records only. Scheduling, clinical notes, stock use, charges and
+      <p suppressHydrationWarning className="vc-note">
+        Business day and clinic reporting use Asia/Manila. Visit entry and review use this device’s timezone
+        ({deviceTimeZone}). These counts cover loaded records only. Scheduling, clinical notes, stock use, charges and
         payments are distinct operations.
       </p>
     </div>

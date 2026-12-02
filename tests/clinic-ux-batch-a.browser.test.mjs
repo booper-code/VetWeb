@@ -106,8 +106,8 @@ test('overview identifies legacy balances as unverified', { timeout: 30000 }, ()
     const dobby = page.locator('main').getByText(/^Dobby/).first();
     await dobby.scrollIntoViewIfNeeded();
     await capture(page, 'overview-balances');
-    await page.getByText(/Unverified legacy amount: PHP 1,500\.00/).first().waitFor();
-    await page.getByText('Unverified legacy amount: PHP 4,500.00', { exact: true }).waitFor();
+    await page.getByText(/Unverified opening balance: PHP 1,500\.00/).first().waitFor();
+    await page.getByText(/Unverified opening balance: PHP 4,500\.00/).waitFor();
     await button(page, 'End-of-day report').click();
     await page.getByRole('region', { name: 'Current outstanding balances' })
       .getByText('PHP 6,000.00', { exact: true }).waitFor();
@@ -117,7 +117,7 @@ test('overview identifies legacy balances as unverified', { timeout: 30000 }, ()
     const download = await downloading;
     const pdf = (await readFile(await download.path())).toString('latin1');
     assert.match(pdf, /Current ledger debt: PHP 0\.00/);
-    assert.match(pdf, /Unverified legacy amount: PHP 6,000\.00/);
+    assert.match(pdf, /Unverified opening balance.*PHP 6,000\.00/);
     assert.doesNotMatch(pdf, /Outstanding balance/);
     if (process.env.CLINIC_UX_PDFS) {
       await download.saveAs(join(process.env.CLINIC_UX_PDFS, 'patient-list.pdf'));

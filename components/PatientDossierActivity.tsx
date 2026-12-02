@@ -199,7 +199,7 @@ export function PatientDossierOverview({
       </OverviewCard>
       {showAppointments && <NextBooking key={JSON.stringify([clinicId, uid, patient.id])}
         clinicId={clinicId} uid={uid} patientId={patient.id} demoBookings={demoBookings} online={online} />}
-      <OverviewCard title="Billing attention">
+      <OverviewCard title="Pending visit charges">
         {partialPending && <p role="status" className="text-sm text-content-hint">Pending visit charges may be incomplete.</p>}
         {pending.length ? <ul className="space-y-2">
           {pending.map(({ visit, charge }) => (

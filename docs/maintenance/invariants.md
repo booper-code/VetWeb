@@ -21,8 +21,11 @@ and tests while the matching production gate is still open.
   ownership to an administrative login, create a second owner by hand, or delete
   the sole owner account. Any transfer needs a separate, explicit instruction.
 - **Owner-only data lives in owner-only collections.** Rules cannot hide a field
-  inside a document the member can read. Pay rates, payroll administration, and
-  audit enumeration therefore use separate collections and checks.
+  inside a document the member can read. Pay rates and payroll administration
+  therefore use separate collections and checks. Audit is separate metadata, not
+  owner-only financial data: both Owners and Members can read `auditHeads` and
+  `auditEvents` through the membership rules. Do not describe audit enumeration
+  as owner-only.
 - **Current roles are transitional.** Source normalizes to `owner` and `member`;
   stored `editor` and `viewer` normalize to `member`. The current rules helper
   accepts all four values as writable. Do not describe `viewer` as read-only, and
@@ -50,8 +53,10 @@ and tests while the matching production gate is still open.
   `appointments`, plus staff/payroll configuration changes. Writes use the
   head/event protocol: an immutable `auditEvents` record and a monotonic
   `auditHeads` pointer in the same transaction as the change.
-- **Audit events are append-only.** Rules deny update and delete. Hard deletes of
-  clinical, billing, or payroll records are denied.
+- **Audit events are append-only and readable by clinic members.** Rules deny
+  update and delete, and allow Owners and Members to enumerate the audit through
+  their clinic membership. Hard deletes of clinical, billing, or payroll records
+  are denied.
 - **Audit is metadata, not a content snapshot.** It records actor, time, action,
   entity, and revision. It cannot reconstruct every prior version of a clinical
   note. Project administrators can bypass rules.
