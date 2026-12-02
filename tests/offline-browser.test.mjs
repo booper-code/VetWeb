@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path';
 import { build } from 'esbuild';
 import { chromium } from 'playwright';
 import { openInventoryLotService } from './helpers/inventory-lot-service.mjs';
+import { openAppointments } from './helpers/static-demo-browser.mjs';
 
 const openDossierView = (page, name) => page.getByRole('navigation', { name: 'Patient dossier views' })
   .getByRole('button', { name, exact: true }).click();
@@ -1407,7 +1408,7 @@ test('clinic work is audited, scoped, and fresh across open Owner and Member vie
     await viewer.page.getByText('This patient is no longer available in the clinic.').waitFor();
 
     await viewer.page.getByRole('navigation').getByRole('button', { name: 'Overview', exact: true }).click();
-    await viewer.page.getByRole('button', { name: 'All appointments', exact: true }).click();
+    await openAppointments(viewer.page);
     await remote.page.getByRole('navigation').getByRole('button', { name: 'Overview', exact: true }).click();
     await remote.page.getByRole('button', { name: 'Follow-up queue', exact: true }).click();
     await remote.page.getByText('No scheduled follow-ups are due.').waitFor();

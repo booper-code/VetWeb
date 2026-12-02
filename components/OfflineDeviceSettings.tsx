@@ -37,7 +37,7 @@ export default function OfflineDeviceSettings({ beforeClear }: { beforeClear?: (
 
   return (
     <section aria-labelledby="offline-device-title" className="rounded-xl border border-outline-soft bg-panel p-4 text-sm text-content-heading">
-      <h2 id="offline-device-title" className="font-bold">Offline device privacy</h2>
+      <h2 id="offline-device-title" className="font-bold">Device storage</h2>
       <p className="my-2">Shared devices use memory only. Trusted-device storage keeps clinical records and your sign-in on this browser between visits. Anyone with access to this browser profile may access them. It is not a backup.</p>
       <p>{trusted ? 'Trusted-device storage requested.' : 'Memory-only storage selected.'}</p>
       {!trusted && !getFirebaseDeviceState().restartRequired && (
@@ -65,7 +65,6 @@ export default function OfflineDeviceSettings({ beforeClear }: { beforeClear?: (
           Dismiss status
         </button>
       )}
-      <p className="mt-2 text-xs">Offline clinical work must remain read-only. Storage does not guarantee synchronization. Updates wait for open tabs to close; this control never reloads your work.</p>
     </section>
   );
 }

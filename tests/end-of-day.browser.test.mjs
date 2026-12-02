@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import { chromium } from 'playwright';
+import { openAppointments } from './helpers/static-demo-browser.mjs';
 
 test('exported demo close separates paid-in-full settlements, visit links, and later corrections', { timeout: 120000 }, async () => {
   const root = resolve('out');
@@ -51,8 +52,7 @@ test('exported demo close separates paid-in-full settlements, visit links, and l
     const visits = region('Completed visits');
     const go = async name => {
       if (name === 'Appointments') {
-        await nav.getByRole('button', { name: 'Overview', exact: true }).click();
-        await button(page, 'All appointments').click();
+        await openAppointments(page);
         return;
       }
       await nav.getByRole('button', { name, exact: true }).click();

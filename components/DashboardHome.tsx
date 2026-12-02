@@ -1,45 +1,19 @@
 "use client";
 
-import { CalendarDays, Package, PawPrint, Plus } from 'lucide-react';
+import { Package, PawPrint, Plus } from 'lucide-react';
 import type { Appointment, Consultation, InventoryItem, PatientRecord } from '@/types';
 import { compareConsultationHistory } from '@/lib/consultation-values';
 import { formatCloseMinor, patientBalanceDisplay, patientBalanceRow, summarizeBalances } from '@/lib/end-of-day-values';
 
 type WorkspaceView = 'quick' | 'advanced';
 
-const startOfToday = () => {
-  const now = new Date();
-  return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-};
-
-const startOfTomorrow = () => startOfToday() + 24 * 60 * 60 * 1000;
-
 const formatMoney = (amount: number) => `PHP ${amount.toFixed(2)}`;
-
-const formatWhen = (iso: string) => {
-  const value = new Date(iso);
-  if (Number.isNaN(value.getTime())) return iso;
-  return value.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
-};
-
-const appointmentStatus = (appointment: Appointment, today: number) => {
-  if (appointment.status !== 'scheduled') return appointment.status;
-  return new Date(appointment.dueAt).getTime() < today ? 'overdue' : 'scheduled';
-};
-
-const statusClass = (status: string) => {
-  if (status === 'overdue' || status === 'no-show' || status === 'cancelled') return 'vc-badge vc-badge-red';
-  if (status === 'completed') return 'vc-badge vc-badge-teal';
-  if (status === 'scheduled') return 'vc-badge vc-badge-teal';
-  return 'vc-badge';
-};
 
 export const DashboardHome = ({
   patients,
   inventory,
   consultations,
   chronologicalConsultations = false,
-  appointments = [],
   onToggleStatus,
   partialData = false,
   mode = 'quick',
@@ -52,16 +26,8 @@ export const DashboardHome = ({
   onNavigate,
   onRecordVisit,
   onOpenPatient,
-  onOpenAppointments,
-  onBookAppointment,
   onOpenStockAlerts,
-  onViewStock,
-  onRefreshAppointments,
-  appointmentsBusy = false,
-  appointmentsError = '',
-  appointmentsPartial = false,
-  appointmentsFromCache = false,
-  appointmentsRange = ''
+  onViewStock
 }: {
   patients: PatientRecord[];
   inventory: InventoryItem[];
@@ -94,8 +60,6 @@ export const DashboardHome = ({
   const todayLabel = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date());
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-  const today = startOfToday();
-  const tomorrow = startOfTomorrow();
   const isAdvanced = mode === 'advanced';
 
   const activePatients = patients.filter(patient => patient.status !== 'Discharged');
@@ -116,17 +80,6 @@ export const DashboardHome = ({
     .filter(({ display }) => display.balance.kind !== 'unknown' && display.balance.minor > 0);
   const balanceTotals = summarizeBalances(patients.map(patientBalanceRow));
 
-  const dueAppointments = appointments
-    .filter(appointment =>
-      appointment.status === 'scheduled' &&
-      new Date(appointment.dueAt).getTime() < tomorrow
-    )
-    .sort((a, b) => a.dueAt.localeCompare(b.dueAt));
-
-  const overdueCount = dueAppointments.filter(
-    appointment => new Date(appointment.dueAt).getTime() < today
-  ).length;
-
   const recentConsultations = (chronologicalConsultations ? consultations : [...consultations].sort(compareConsultationHistory)).slice(0, 5);
   const recentLegacyConsultations = recentConsultations.filter(item => !item.patientId);
 
@@ -141,71 +94,9 @@ export const DashboardHome = ({
 
   const go = (tab: string) => () => onNavigate?.(tab);
 
-  const openAppointments = () => {
-    if (onOpenAppointments) onOpenAppointments();
-    else onNavigate?.('appointments');
-  };
-
   const openPatient = (id: string) => {
     if (onOpenPatient) onOpenPatient(id);
     else onNavigate?.('patients');
-  };
-
-  const scheduleMeta = (
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <p className="vc-note">
-        Loaded schedule only{appointmentsRange ? ` · ${appointmentsRange}` : ''}
-        {appointmentsPartial ? ' · More pages available' : ''}
-        {appointmentsFromCache ? ' · Cached snapshot, may be incomplete' : ''}.
-      </p>
-      {onRefreshAppointments && (
-        <button type="button" onClick={onRefreshAppointments} disabled={appointmentsBusy} className="vc-btn vc-btn-sm">
-          Refresh appointments
-        </button>
-      )}
-    </div>
-  );
-
-  const scheduleMessage = (
-    <>
-      {appointmentsBusy && <p role="status" className="vc-note">Loading appointments…</p>}
-      {appointmentsError && (
-        <p role="alert" className="rounded-[10px] border border-danger-stroke bg-danger-wash p-3 text-[12px] text-danger-text-max">
-          {appointmentsError}
-        </p>
-      )}
-    </>
-  );
-
-  const visitsList = (limit: number) => {
-    const rows = dueAppointments.slice(0, limit);
-    if (!rows.length) {
-      return <p className="vc-empty">No visits are currently due or overdue in the loaded schedule.</p>;
-    }
-    return (
-      <div className="vc-clean-list">
-        {rows.map(appointment => {
-          const status = appointmentStatus(appointment, today);
-          return (
-            <div key={appointment.id} className="vc-clean-row">
-              <div className="vc-clean-item">
-                <strong>
-                  {appointment.patientName}
-                  <span className="vc-muted"> · {appointment.type}</span>
-                </strong>
-                <p>{formatWhen(appointment.dueAt)} · {appointment.ownerName}</p>
-              </div>
-              <div className="vc-clean-actions">
-                <span className={statusClass(status)}>{status}</span>
-                <button type="button" onClick={openAppointments} className="vc-btn vc-btn-sm">
-                  Open
-                </button>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    );
   };
 
   const attentionList = (limit: number) => {
@@ -288,11 +179,6 @@ export const DashboardHome = ({
             <strong>Find a patient</strong>
             <span className="vc-action-desc">Open their medical and owner information.</span>
           </button>
-          <button type="button" onClick={onBookAppointment ?? openAppointments} disabled={!canEdit} className="vc-action-card">
-            <span className="vc-action-icon" aria-hidden="true"><CalendarDays className="h-5 w-5" /></span>
-            <strong>Book an appointment</strong>
-            <span className="vc-action-desc">Create a new booking for a clinic visit.</span>
-          </button>
           <button type="button" onClick={go('inventory')} className="vc-action-card">
             <span className="vc-action-icon" aria-hidden="true"><Package className="h-5 w-5" /></span>
             <strong>Check stock</strong>
@@ -300,36 +186,21 @@ export const DashboardHome = ({
           </button>
         </div>
 
-        <div className="vc-dual">
-          <section className="vc-card vc-section">
-            <div className="vc-section-head">
-              <div>
-                <h2>Visits needing attention</h2>
-                <p>{dueAppointments.length} due or overdue in the loaded schedule</p>
-              </div>
-              <button type="button" onClick={openAppointments} className="vc-btn vc-btn-sm">All appointments</button>
+        <section className="vc-card vc-section">
+          <div className="vc-section-head">
+            <div>
+              <h2>Things to review</h2>
+              <p>Stock levels and loaded balances</p>
             </div>
-            {scheduleMeta}
-            {scheduleMessage}
-            {visitsList(4)}
-          </section>
-
-          <section className="vc-card vc-section">
-            <div className="vc-section-head">
-              <div>
-                <h2>Things to review</h2>
-                <p>Stock levels and loaded balances</p>
-              </div>
-              <button type="button" onClick={go('patients')} className="vc-btn vc-btn-sm">Patient directory</button>
-            </div>
-            {attentionList(4)}
-            {patients.length > 0 && <dl className="space-y-1 border-t border-line pt-3 text-[13px]">
-              <div className="flex flex-wrap justify-between gap-x-2"><dt>Current ledger debt</dt><dd>{formatCloseMinor(balanceTotals.ledgerMinor)}</dd></div>
-              <div className="flex flex-wrap justify-between gap-x-2"><dt>Unverified legacy amount ({balanceTotals.unverifiedCount})</dt><dd>{formatCloseMinor(balanceTotals.unverifiedMinor)}</dd></div>
-              <div className="flex flex-wrap justify-between gap-x-2"><dt>Patients with unknown balances</dt><dd>{balanceTotals.unknownCount}</dd></div>
-            </dl>}
-          </section>
-        </div>
+            <button type="button" onClick={go('patients')} className="vc-btn vc-btn-sm">Patient directory</button>
+          </div>
+          {attentionList(4)}
+          {patients.length > 0 && <dl className="space-y-1 border-t border-line pt-3 text-[13px]">
+            <div className="flex flex-wrap justify-between gap-x-2"><dt>Current ledger debt</dt><dd>{formatCloseMinor(balanceTotals.ledgerMinor)}</dd></div>
+            <div className="flex flex-wrap justify-between gap-x-2"><dt>Unverified legacy amount ({balanceTotals.unverifiedCount})</dt><dd>{formatCloseMinor(balanceTotals.unverifiedMinor)}</dd></div>
+            <div className="flex flex-wrap justify-between gap-x-2"><dt>Patients with unknown balances</dt><dd>{balanceTotals.unknownCount}</dd></div>
+          </dl>}
+        </section>
 
         <div className="vc-bottom-strip">
           <span className="vc-led" aria-hidden="true" />
@@ -397,19 +268,10 @@ export const DashboardHome = ({
           {canOpenFollowUps && <button type="button" className="vc-btn" onClick={go('follow-ups')}>Follow-up queue</button>}
           {canOpenStockAlerts && <button type="button" className="vc-btn" onClick={onOpenStockAlerts ?? go('inventory')}>Stock alerts</button>}
           {canOpenClose && <button type="button" className="vc-btn" onClick={go('end-of-day-close')}>End-of-day report</button>}
-          <button type="button" onClick={onBookAppointment ?? openAppointments} disabled={!canEdit} className="vc-btn vc-btn-primary">
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            New appointment
-          </button>
         </div>
       </div>
 
       <div className="vc-stat-grid">
-        <div className="vc-stat">
-          <p className="vc-eyebrow">Due / overdue visits</p>
-          <p className="vc-metric">{dueAppointments.length}</p>
-          <p className="vc-caption">Scheduled for today or earlier</p>
-        </div>
         <div className="vc-stat">
           <p className="vc-eyebrow">Active patients</p>
           <p className="vc-metric">{activePatients.length}</p>
@@ -429,31 +291,16 @@ export const DashboardHome = ({
         </div>
       </div>
 
-      <div className="vc-dual">
-        <section className="vc-card vc-section">
-          <div className="vc-section-head">
-            <div>
-              <h2>Today &amp; overdue</h2>
-              <p>{overdueCount} overdue · {dueAppointments.length} scheduled visits requiring review</p>
-            </div>
-            <button type="button" onClick={openAppointments} className="vc-btn vc-btn-sm">Full schedule</button>
+      <section className="vc-card vc-section">
+        <div className="vc-section-head">
+          <div>
+            <h2>Needs attention</h2>
+            <p>Inventory and balances requiring follow-up</p>
           </div>
-          {scheduleMeta}
-          {scheduleMessage}
-          {visitsList(5)}
-        </section>
-
-        <section className="vc-card vc-section">
-          <div className="vc-section-head">
-            <div>
-              <h2>Needs attention</h2>
-              <p>Inventory and balances requiring follow-up</p>
-            </div>
-            <button type="button" onClick={go('inventory')} className="vc-btn vc-btn-sm">Inventory</button>
-          </div>
-          {attentionList(5)}
-        </section>
-      </div>
+          <button type="button" onClick={go('inventory')} className="vc-btn vc-btn-sm">Inventory</button>
+        </div>
+        {attentionList(5)}
+      </section>
 
       <section className="vc-card vc-section">
         <div className="vc-section-head">

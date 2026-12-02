@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { withStaticDemoBrowser } from './helpers/static-demo-browser.mjs';
+import { openAppointments, withStaticDemoBrowser } from './helpers/static-demo-browser.mjs';
 
 const directory = process.env.BATCH_B_SCREENSHOTS;
 const baseline = process.env.BATCH_B_BASELINE === '1';
@@ -26,22 +26,6 @@ async function downloadPdf(page, exportButton) {
   // jsPDF generates a new file identifier for each download.
   return pdf.replace(/\/ID\s*\[[^\]]+\]/, '');
 }
-
-journey('booking shortcut opens and focuses the unsaved form in one activation', async ({ page, button, go }) => {
-  await page.getByRole('button', { name: /^Book an appointment/ }).click();
-  if (baseline) await button(page, 'New appointment').click();
-  const form = page.getByRole('form', { name: 'Appointment details' });
-  await capture(page, 'booking');
-  const patient = form.getByRole('combobox').first();
-  assert.equal(await focused(patient), true);
-  assert.equal(await inViewport(form.getByLabel('Scheduled date & time')), true);
-  await form.getByText(/booking only/i).waitFor();
-  await button(form, 'Discard form').click();
-  assert.equal(await form.count(), 0);
-  await go('Overview');
-  await button(page, 'All appointments').click();
-  assert.equal(await form.count(), 0);
-});
 
 journey('stock shortcuts target the exact item or the alert controls', async ({ page, button, go }) => {
   const alert = page.locator('.vc-clean-row').filter({ has: button(page, 'View stock') }).first();
@@ -270,7 +254,8 @@ for (const [timezoneId, expectedLocalDate] of [
   ['America/Los_Angeles', '2026-11-19'], ['Asia/Manila', '2026-11-20'],
 ]) {
   journey(`booking defaults to the device date in ${timezoneId}; queue uses Manila`, async ({ page, button, go }) => {
-    await page.getByRole('button', { name: /^Book an appointment/ }).click();
+    await openAppointments(page);
+    await button(page, 'New appointment').click();
     const form = page.getByRole('form', { name: 'Appointment details' });
     assert.equal(await form.getByLabel('Scheduled date & time').inputValue(), `${expectedLocalDate}T09:00`);
     await form.getByText(new RegExp(timezoneId)).waitFor();

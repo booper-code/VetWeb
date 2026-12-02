@@ -4,6 +4,27 @@ import { readFile } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import { chromium } from 'playwright';
 
+export async function openAppointments(page) {
+  const launcher = page.getByRole('button', { name: 'AI Assistant', exact: true });
+  const toggle = page.getByRole('button', { name: 'Toggle navigation', exact: true });
+  const sidebar = page.getByRole('complementary', { name: 'Main navigation' });
+  const navOpen = await toggle.count() > 0 && await toggle.getAttribute('aria-expanded') === 'true';
+  if (!await launcher.count()) {
+    if (await toggle.count() && !navOpen) await toggle.click();
+    await sidebar.getByRole('button', { name: 'Clinic setup', exact: true }).click();
+    await page.getByRole('switch', { name: 'Enable AI features' }).check();
+    await launcher.waitFor();
+  } else if (navOpen) {
+    await sidebar.getByRole('button', { name: 'Overview', exact: true }).click();
+  }
+  await launcher.click();
+  const popup = page.getByRole('dialog', { name: 'AI Assistant' });
+  await popup.getByRole('textbox', { name: 'Ask the assistant' }).fill('Where can I find appointments?');
+  await popup.getByRole('button', { name: 'Ask', exact: true }).click();
+  await popup.getByRole('button', { name: 'Open Appointments', exact: true }).click();
+  await page.getByRole('heading', { name: 'Appointments & reminders', exact: true }).waitFor();
+}
+
 export async function withStaticDemoBrowser(run, { timezoneId = 'America/Los_Angeles' } = {}) {
   const root = resolve('out');
   await readFile(resolve(root, 'index.html'));
@@ -43,14 +64,12 @@ export async function withStaticDemoBrowser(run, { timezoneId = 'America/Los_Ang
     await button(page, 'Sign In').click();
     const nav = page.getByRole('navigation', { name: 'Everyday work' });
     async function go(label) {
-      const toggle = button(page, 'Toggle navigation');
-      if (await toggle.isVisible()) await toggle.click();
       if (label === 'Appointments') {
-        // The sidebar tab is hidden; use the same Overview path staff can use.
-        await button(nav, 'Overview').click();
-        await button(page, 'All appointments').click();
+        await openAppointments(page);
         return;
       }
+      const toggle = button(page, 'Toggle navigation');
+      if (await toggle.isVisible()) await toggle.click();
       await button(nav, label).click();
     }
     await run({ page, button, go });

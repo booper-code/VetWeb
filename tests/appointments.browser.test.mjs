@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { resolve, extname, sep } from 'node:path';
 import { chromium } from 'playwright';
+import { openAppointments as openAppointmentsPage } from './helpers/static-demo-browser.mjs';
 
 async function assertReadableText(locator, pseudo = null, minimum = 4.5) {
   const { label, ratio } = await locator.evaluate((element, pseudo) => {
@@ -71,16 +72,14 @@ test('static-export demo appointment workflow works without Firebase/R2, includi
     await page.getByPlaceholder('you@example.com').fill('admin@binanvet.com');
     await page.getByPlaceholder('Enter your password').fill('admin123');
     await page.getByRole('button', { name: 'Sign In', exact: true }).click();
-    const visitsHeading = page.getByRole('heading', { name: 'Visits needing attention', exact: true });
     const navigation = page.getByRole('navigation', { name: 'Everyday work' });
     const openAppointments = async () => {
-      await navigation.getByRole('button', { name: 'Overview', exact: true }).click();
-      await page.getByRole('button', { name: 'All appointments', exact: true }).click();
+      await openAppointmentsPage(page);
       await page.getByRole('heading', { name: 'Appointments & reminders', exact: true }).waitFor();
     };
     const refineSchedule = page.getByRole('button', { name: 'Refine schedule', exact: true });
     const colorSchemes = ['light', 'dark'];
-    await visitsHeading.waitFor();
+    await page.getByRole('heading', { name: 'Things to review', exact: true }).waitFor();
     const header = page.getByRole('banner');
     const search = header.getByRole('searchbox', { name: 'Filter loaded appointments' });
     const inventoryFilter = header.getByRole('searchbox', { name: 'Filter loaded items' });
@@ -109,13 +108,13 @@ test('static-export demo appointment workflow works without Firebase/R2, includi
     await legacyVisit.getByText('Completed', { exact: true }).waitFor();
     await legacyVisit.getByRole('button', { name: 'Change state', exact: true }).click();
     await legacyVisit.getByText('Draft', { exact: true }).waitFor();
+    await openAppointments();
     for (const colorScheme of colorSchemes) {
       await page.emulateMedia({ colorScheme });
       await page.waitForFunction(theme => document.documentElement.dataset.theme === theme, colorScheme);
-      await assertReadableText(visitsHeading);
-      await assertReadableText(page.getByRole('button', { name: 'Refresh appointments', exact: true }));
+      await assertReadableText(page.getByRole('heading', { name: 'Appointments & reminders', exact: true }));
+      await assertReadableText(page.getByRole('button', { name: 'New appointment', exact: true }));
     }
-    await openAppointments();
     assert.ok(Math.abs(await centerY(search) - await centerY(recordVisit)) <= 1, 'desktop header controls should share a center line');
     await assertReadableText(header.getByText('Filter loaded appointments', { exact: true }));
     await page.getByRole('heading', { name: 'Appointments & reminders', exact: true }).waitFor();
@@ -161,11 +160,6 @@ test('static-export demo appointment workflow works without Firebase/R2, includi
     const calendar = await readFile(await (await downloading).path(), 'utf8');
     assert.match(calendar, /BEGIN:VEVENT/); assert.match(calendar, /SUMMARY:Vaccination: Dobby/);
     assert.ok(!calendar.includes('kiel@example.com'));
-    await navigation.getByRole('button', { name: 'Overview', exact: true }).click();
-    await visitsHeading.waitFor();
-    await page.getByText('1 due or overdue in the loaded schedule', { exact: true }).waitFor();
-    await page.getByText('Dobby · Vaccination', { exact: true }).waitFor();
-    await page.getByRole('button', { name: 'All appointments', exact: true }).click();
     await card.getByRole('button', { name: 'Open patient Dobby', exact: true }).click();
     await page.getByRole('heading', { name: 'Patient Clinical Dossier', exact: true }).waitFor();
     await assertReadableText(page.getByRole('button', { name: 'Close dossier', exact: true }), null, 3);
@@ -220,6 +214,8 @@ test('static-export demo appointment workflow works without Firebase/R2, includi
     assert.equal(await header.getByRole('combobox', { name: 'Appearance' }).evaluate(element => document.activeElement === element), true);
     await page.keyboard.press('Tab');
     assert.equal(await search.evaluate(element => document.activeElement === element), true);
+    await page.keyboard.press('Tab');
+    assert.equal(await header.getByRole('button', { name: 'AI Assistant', exact: true }).evaluate(element => document.activeElement === element), true);
     await page.keyboard.press('Tab');
     assert.equal(await recordVisit.evaluate(element => document.activeElement === element), true);
     await toggleNavigation.click();

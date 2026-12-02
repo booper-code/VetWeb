@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import { chromium } from 'playwright';
+import { openAppointments } from './helpers/static-demo-browser.mjs';
 
 test('exported demo records follow-up contact without completing or sending a visit', { timeout: 120000 }, async () => {
   const root = resolve('out');
@@ -43,13 +44,12 @@ test('exported demo records follow-up contact without completing or sending a vi
     await button(page, 'Sign In').click();
     const nav = page.getByRole('navigation', { name: 'Everyday work' });
     async function go(label) {
-      const toggle = button(page, 'Toggle navigation');
-      if (await toggle.isVisible()) await toggle.click();
       if (label === 'Appointments') {
-        await button(nav, 'Overview').click();
-        await button(page, 'All appointments').click();
+        await openAppointments(page);
         return;
       }
+      const toggle = button(page, 'Toggle navigation');
+      if (await toggle.isVisible()) await toggle.click();
       await button(nav, label).click();
     }
     await button(page, 'Follow-up queue').waitFor();

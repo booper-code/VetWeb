@@ -7,7 +7,6 @@ const source = `
   import { ClinicWorkspaceScreen } from '@/components/ClinicWorkspaceScreen';
   import { ClinicTeamView } from '@/components/ClinicTeamView';
   import { AuditLogView } from '@/components/AuditLogView';
-  import { ImageStorageControls } from '@/components/ImageStorageControls';
   import { AILaboratoryView } from '@/components/AILaboratoryView';
   import { Sidebar } from '@/components/Sidebar';
   import { Header } from '@/components/Header';
@@ -36,7 +35,6 @@ const source = `
           {clinic.role === 'owner' && tab === 'team' && <ClinicTeamView clinicId={clinic.clinicId} clinicName={clinic.clinicName}
              role={clinic.role} user={user} triggerToast={() => {}} />}
            {tab === 'audit' && <AuditLogView clinicId={clinic.clinicId} searchQuery={search} />}
-           {tab === 'settings' && <ImageStorageControls clinicId={clinic.clinicId} online />}
            {tab === 'laboratory' && <AILaboratoryView triggerToast={() => {}} />}
            {clinic.role === 'member' && <p role="status">Member workspace</p>}
         </main>
