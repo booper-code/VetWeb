@@ -1,21 +1,33 @@
 import type { LabResult } from '@/types';
 
-const legacyLabId = (index: number) => `legacy-lab-${index}`;
-
 /**
- * Give legacy panels without ids a stable identity for the duration of an edit
- * session, so changing a panel is not mistaken for deleting it.
+ * Assign each saved panel a distinct identity when the editor opens. Reserve
+ * existing ids before assigning replacements for missing or duplicate ids.
  */
 export function normalizeLabPanels(panels: LabResult[] | undefined): LabResult[] | undefined {
-  return panels?.map((panel, index) => panel.id ? panel : { ...panel, id: legacyLabId(index) });
+  if (!panels) return undefined;
+  const reservedIds = new Set(panels.map(panel => panel.id));
+  const seenIds = new Set<string>();
+  let nextLegacyId = 0;
+  return panels.map(panel => {
+    if (panel.id && !seenIds.has(panel.id)) {
+      seenIds.add(panel.id);
+      return panel;
+    }
+    let id: string;
+    do {
+      id = `legacy-lab-${nextLegacyId++}`;
+    } while (reservedIds.has(id));
+    reservedIds.add(id);
+    return { ...panel, id };
+  });
 }
 
 /**
- * Lab panels present in the saved record but absent from the draft. A panel
- * added and removed during the same edit is not a removal.
+ * Compare the normalized edit baseline with the draft. A panel added and
+ * removed during the same edit is not a removal.
  */
 export function removedLabPanels(saved: LabResult[] | undefined, draft: LabResult[] | undefined): LabResult[] {
-  const originals = normalizeLabPanels(saved) ?? [];
   const remaining = new Set((draft ?? []).map(panel => panel.id));
-  return originals.filter(panel => !remaining.has(panel.id));
+  return (saved ?? []).filter(panel => !remaining.has(panel.id));
 }

@@ -78,7 +78,6 @@ journey('patient directory is visible before intake; a draft survives list and d
   await button(page, 'Admit Patient to Directory').click();
   assert.equal(await focused(page.getByLabel('Breed *')), true);
   assert.equal(await page.getByLabel('Weight (kg) *').inputValue(), '201');
-  page.once('dialog', dialog => dialog.accept());
   await button(page, 'Back to patient directory').click();
   assert.equal(await loadedFilter.inputValue(), 'Dobby');
   await button(page, 'Dobby').click();

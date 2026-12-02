@@ -52,6 +52,13 @@ test('billable inventory prices follow the billing minor-unit rules', () => {
   assert.match(inventoryValidationError({ ...item, buyingPrice: 1.005 }), /two decimal places/i);
 });
 
+test('inventory prices reject amounts that lose cents in the stored number', () => {
+  assert.equal(parseInventoryInput('90071992547409.91', 'price'), null);
+  assert.ok(inventoryInputError('90071992547409.91', 'price', 'selling price'));
+  assert.equal(parseInventoryInput('90071992547409.89', 'price'), 90071992547409.89);
+  assert.equal(parseInventoryInput('90071992547409.90', 'price'), 90071992547409.9);
+});
+
 test('only stocked categories may have a real expiry date', () => {
   assert.equal(inventoryValidationError({ ...item, expiryDate: '2028-02-29' }), null);
   assert.match(inventoryValidationError({ ...item, expiryDate: '2026-02-29' }), /expiry date/i);

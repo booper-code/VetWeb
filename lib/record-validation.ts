@@ -1,6 +1,6 @@
 import type { PatientRecord, InventoryItem } from '@/types';
 import { isExpiryDate, isStockedCategory } from '@/lib/stock-alert-values';
-import { parsePhpMinor } from '@/lib/billing-values';
+import { parsePhpMinor, readLegacyBalance } from '@/lib/billing-values';
 
 export type PatientValidationField = 'name' | 'gender' | 'status' | 'weight' | 'phone' | 'email';
 
@@ -47,7 +47,10 @@ export function parseInventoryInput(raw: string, kind: InventoryNumberKind): num
   const normalized = raw.startsWith('.') ? `0${raw}` : raw;
   if (!priceInput.test(normalized)) return null;
   try {
-    return parsePhpMinor(normalized) / 100;
+    const minor = parsePhpMinor(normalized);
+    const value = minor / 100;
+    const stored = readLegacyBalance(value);
+    return stored.kind === 'valid' && stored.minor === minor ? value : null;
   } catch {
     return null;
   }
@@ -56,27 +59,14 @@ export function parseInventoryInput(raw: string, kind: InventoryNumberKind): num
 export function inventoryInputError(
   raw: string, kind: InventoryNumberKind, label: string, required = true, badInput = false
 ): string | null {
-  if (badInput) {
-    return kind === 'quantity'
-      ? `Enter ${label} as a whole number of units.`
-      : `Enter ${label} as a non-negative amount with up to two decimal places.`;
-  }
-  if (raw === '') return required ? `Enter ${label}.` : null;
-  if (parseInventoryInput(raw, kind) !== null) return null;
+  if (!badInput && raw === '') return required ? `Enter ${label}.` : null;
+  if (!badInput && parseInventoryInput(raw, kind) !== null) return null;
   return kind === 'quantity'
     ? `Enter ${label} as a whole number of units.`
-    : `Enter ${label} as a non-negative amount with up to two decimal places.`;
+    : `Enter ${label} as a non-negative amount with up to two decimal places within the supported range.`;
 }
 
-const isBillablePrice = (value: number) => {
-  if (!Number.isFinite(value) || value < 0) return false;
-  try {
-    parsePhpMinor(String(value));
-    return true;
-  } catch {
-    return false;
-  }
-};
+const isBillablePrice = (value: number) => readLegacyBalance(value).kind === 'valid';
 
 export function inventoryValidationError(item: InventoryItem): string | null {
   if (!item.itemName.trim() || item.itemName.length > 200) return 'Enter an item name of up to 200 characters.';

@@ -81,7 +81,7 @@ test('canceling a visit and closing edited dossier details protect unsaved draft
     await page.getByRole('dialog', { name: 'Patient Clinical Dossier' }).waitFor({ state: 'hidden' });
   }));
 
-test('admission and new inventory drafts warn on back and module navigation', { timeout: 50000 }, () =>
+test('admission and new inventory drafts warn before navigation discards them', { timeout: 50000 }, () =>
   withStaticDemoBrowser(async ({ page, button, go }) => {
     await go('Patients');
     await button(page, 'Add patient').click();
@@ -95,12 +95,9 @@ test('admission and new inventory drafts warn on back and module navigation', { 
     await nextDialog(page, () => go('Inventory'), /admission/i, false);
     await page.getByRole('heading', { name: 'Add Patient', exact: true }).waitFor();
     assert.equal(await name.inputValue(), 'Fictional Unfinished Admission');
-    await nextDialog(page, () => button(page, 'Back to patient directory').click(), /admission/i, false);
-    assert.equal(await name.inputValue(), 'Fictional Unfinished Admission');
-    await nextDialog(page, () => button(page, 'Back to patient directory').click(), /admission/i, true);
+    await button(page, 'Back to patient directory').click();
     await button(page, 'Add patient').waitFor();
-
-    await go('Inventory');
+    await nextDialog(page, () => go('Inventory'), /admission/i, true);
     await button(page, 'Add item or service').click();
     const itemName = page.getByRole('textbox', { name: /Name \/ Procedure Description/ });
     await itemName.fill('Fictional Unfinished Item');
@@ -113,7 +110,7 @@ test('admission and new inventory drafts warn on back and module navigation', { 
     await page.getByRole('heading', { name: 'Patients', exact: true }).waitFor();
   }));
 
-test('an admission draft stays guarded while the visit patient picker is open', { timeout: 40000 }, () =>
+test('an admission draft stays guarded through patient selection until discarded', { timeout: 40000 }, () =>
   withStaticDemoBrowser(async ({ page, button, go }) => {
     await go('Patients');
     await button(page, 'Add patient').click();
@@ -128,8 +125,29 @@ test('an admission draft stays guarded while the visit patient picker is open', 
     await nextDialog(page, () => go('Inventory'), /admission/i, false);
     await page.getByText('Choose a patient to record a visit', { exact: true }).waitFor();
     assert.equal(await page.getByPlaceholder('e.g. Buster').count(), 0);
-    await nextDialog(page, () => go('Inventory'), /admission/i, true);
-    await page.getByRole('heading', { name: 'Inventory & Service Control', exact: true }).waitFor();
+
+    await page.getByRole('searchbox', { name: 'Patient name, owner name, or patient ID' }).fill('Dobby');
+    await button(page.getByRole('form', { name: 'Search clinic patients' }), 'Search').click();
+    await button(page, 'Choose patient Dobby (PAT-00101)').click();
+    const dossier = page.getByRole('dialog', { name: 'Patient Clinical Dossier' });
+    await dossier.getByLabel('Clinical notes').waitFor();
+    const isUnloadGuarded = () => page.evaluate(() => {
+      const event = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+    assert.equal(await isUnloadGuarded(), true, 'selecting a patient must not unguard the admission');
+    await button(dossier, 'Cancel').click();
+    await button(page, 'Cancel patient selection').click();
+    await nextDialog(page, () => go('Inventory'), /admission/i, false);
+    await button(page, 'Add patient').click();
+    assert.equal(await page.getByPlaceholder('e.g. Buster').inputValue(), 'Fictional picker admission');
+    await nextDialog(page, () => button(page, 'Discard admission draft').click(), /admission/i, false);
+    assert.equal(await page.getByPlaceholder('e.g. Buster').inputValue(), 'Fictional picker admission');
+    await nextDialog(page, () => button(page, 'Discard admission draft').click(), /admission/i, true);
+    assert.equal(await isUnloadGuarded(), false);
+    await button(page, 'Add patient').click();
+    assert.equal(await page.getByPlaceholder('e.g. Buster').inputValue(), '');
   }));
 
 test('a successful non-medicine create clears the form before leaving', { timeout: 40000 }, () =>

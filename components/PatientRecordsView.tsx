@@ -236,12 +236,10 @@ export const PatientRecordsView = ({
   // History and billing see the current patient; a profile edit keeps its starting revision.
   const selectedPatient = isEditing && currentDossierPatient ? selectedPatientSnapshot : currentDossierPatient;
   const dossierPatientId = currentDossierPatient?.id;
-  const admissionDraftDirty = adding && (
-    name !== '' || species !== 'Canine' || breed !== '' || gender !== 'Male'
+  const admissionDraftDirty = name !== '' || species !== 'Canine' || breed !== '' || gender !== 'Male'
     || ownerName !== '' || ownerContact !== '' || weight !== '' || reason !== ''
     || selectedAdmissions.length !== 1 || selectedAdmissions[0] !== 'Medical Checkup'
-    || newPatientImage !== null
-  );
+    || newPatientImage !== null;
   const profileDraftDirty = isEditing && !!editForm && !!selectedPatientSnapshot
     && JSON.stringify(editForm) !== JSON.stringify(selectedPatientSnapshot);
   useUnsavedDraftGuard('patient-records',
@@ -540,28 +538,37 @@ const handleAdmitPatient = async (e: React.FormEvent) => {
 
   setAdding(false);
   setSavedAdmission(saved);
-  // Reset form states completely
-  setName('');
-  setSpecies('Canine');
-  setBreed('');
-  setGender('Male');
-  setOwnerName('');
-  setOwnerContact('');
-  setWeight('');
-  setReason('');
-  setSelectedAdmissions(['Medical Checkup']);
-  setAdmissionAttempted(false);
-  setNewPatientImage(null);
+  resetAdmission();
   } finally {
     setIsSavingPatient(false);
   }
 };
 
+  function resetAdmission() {
+    setName('');
+    setSpecies('Canine');
+    setBreed('');
+    setGender('Male');
+    setOwnerName('');
+    setOwnerContact('');
+    setWeight('');
+    setReason('');
+    setSelectedAdmissions(['Medical Checkup']);
+    setAdmissionAttempted(false);
+    setNewPatientImage(null);
+  }
+
   const leaveAdmission = () => {
     if (isSavingPatient || pendingImages > 0) return;
-    if (admissionDraftDirty && !window.confirm('Discard this unsaved patient admission? Your entries will be lost.')) return;
     setAdding(false);
     requestAnimationFrame(() => (addAction.current?.disabled ? patientsHeading.current : addAction.current)?.focus());
+  };
+
+  const discardAdmission = () => {
+    if (isSavingPatient || pendingImages > 0) return;
+    if (!window.confirm('Discard this unsaved patient admission? Your entries will be lost.')) return;
+    resetAdmission();
+    leaveAdmission();
   };
 
   const beginProfileEdit = () => {
@@ -673,8 +680,12 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
 
       <div>
         {showAdmission && <div className="h-fit rounded-[14px] border border-line bg-panel p-6 shadow-[0_2px_10px_#243e5607]">
-          <button type="button" className="vc-btn mb-3" disabled={isSavingPatient || pendingImages > 0}
-            onClick={leaveAdmission}>Back to patient directory</button>
+          <div className="mb-3 flex flex-wrap gap-2">
+            <button type="button" className="vc-btn" disabled={isSavingPatient || pendingImages > 0}
+              onClick={leaveAdmission}>Back to patient directory</button>
+            {admissionDraftDirty && <button type="button" className="vc-btn" disabled={isSavingPatient || pendingImages > 0}
+              onClick={discardAdmission}>Discard admission draft</button>}
+          </div>
           <h3 className="mb-4 flex items-center gap-2 text-lg font-bold text-ink">
             <Activity className="w-5 h-5 text-accent" />
             Add Patient
