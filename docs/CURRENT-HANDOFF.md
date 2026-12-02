@@ -1,5 +1,17 @@
 # VetCloudPro — current handoff
 
+> **Deployment status superseded 2026-12-02.** Use
+> [Production pilot cutover](PRODUCTION-CUTOVER.md) for the authoritative
+> release state. Current verified facts: Cloud Run `vetcloudpro-inventory`
+> exists in `vetcloudpro` / `asia-southeast1` at revision `00001-khl` and is
+> IAM-protected, but its `INVENTORY_LOT_APP_ORIGIN` is still
+> `https://app.example.invalid`; the approved pilot hostname
+> `https://vetcloudpro-pilot.jmferrari16.workers.dev` is not serving (404); the
+> isolated `vetcloudpro-staging-6f819b` preview is live; the old shared
+> Cloudflare staging site still targets `vetcloudpro`; and Session 2 owns
+> recovery. The historical claims below about no Git metadata, no Cloud Run
+> endpoint or only one staging environment are stale.
+
 **Remaining work for the next chat:** `docs/NEXT-TASKS.md` (actionable list only).
 
 **Latest AI status:** The [Phase 2B offline lab](ASSISTANT-PHASE-2B-RESULTS.md)
@@ -190,13 +202,17 @@ See `docs/TESTING.md` for repeatable credential-free checks and their limits.
   outsider only; the "I’ve verified" refresh then worked and actual UI
   acceptance succeeded. The temporary synthetic membership was removed
   afterwards. **Real verification-email delivery has not been tested.**
-- **Staging is live:** <https://vetcloudpro-staging.jmferrari16.workers.dev>,
+- **Legacy shared staging is live:** <https://vetcloudpro-staging.jmferrari16.workers.dev>,
   served by Cloudflare Workers Static Assets (not Pages), version
   `d8098314-5f66-41ed-9c3a-04d4997275aa`. It is a static-export build, not SSR,
   and adds no paid backend. It shows a visible TEST STAGING banner with a
   fictional-records notice and uses the shared existing Firebase backend, so
-  only fictional records are acceptable there. This is a test deployment, not a
-  production-ready environment.
+  only fictional records are acceptable there. It is not the isolated preview
+  and must be retired or isolated before production records.
+- **Isolated preview is live:** `vetcloudpro-staging-6f819b` serves
+  <https://vetcloudpro-staging-6f819b--phase3-rehearsal-nt9wadp2.web.app>,
+  verified 2026-12-02 with the **Isolated Firebase project** label. Use it for
+  hosted rehearsals; see `docs/STAGING.md`.
 - **Staging headers and CORS verified:** `Referrer-Policy: no-referrer`,
   `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `noindex`.
   A live `GET` returned `200` with the TEST STAGING warning, and a CORS
@@ -217,19 +233,24 @@ See `docs/TESTING.md` for repeatable credential-free checks and their limits.
   passes, ordinary `npm run build` passes, the staging static-export build
   passes, and `npm run lint -- --max-warnings=10` passes with 0 errors and 10
   warnings. A fresh audit is unchanged at 4 high, 7 moderate and 0 critical.
-- **CI workflow added locally:** `.github/workflows/verify.yml` uses pinned
-  action SHAs, Node 24.22.2 and Java 21, and performs no deployment, uses no
-  secrets, and runs no live tests. It has **not** run on GitHub yet and is not
-  pushed, because this workspace has no `.git`. See `docs/STAGING.md` for the
-  build/deploy procedure and staging caveats.
+- **CI workflow:** `.github/workflows/verify.yml` uses pinned action SHAs, Node
+  24.22.2 and Java 21, and performs no deployment, uses no secrets, and runs no
+  live tests. The workspace now has Git metadata, but the reconciled branch was
+  still ahead of `origin/main` when verified. Push and require a green CI run
+  before cutover. See `docs/STAGING.md` and
+  `docs/PRODUCTION-CUTOVER.md`.
 - **Build behavior:** the ordinary Next build (`npm run build`) remains the
   default. `build:staging` is an opt-in static export used for the staging
   deployment.
 - **Mobile check passed:** staging login layout, labelled navigation toggle and
   demo settings switch were exercised at a 390px viewport.
-- **Remaining production blockers:** full-bucket recoverability, strict quotas
-  versus approximate rate limits, orphan retention/cleanup, historical key
-  revocation, and real verification-email delivery. None of these is resolved.
+- **Remaining production blockers:** Cloud Run IAM/browser connectivity and the
+  placeholder app origin; the undeployed pilot hostname; stale rules and image
+  Worker versus current source; legacy shared staging isolation; Auth/image
+  allowlists missing the pilot origin; real verification-email delivery; and
+  Session 2 recovery sign-off. Full-bucket recoverability, strict quotas versus
+  approximate rate limits, orphan retention/cleanup and historical key
+  revocation also remain. See `docs/PRODUCTION-CUTOVER.md`.
 - **Readiness:** ready to proceed to the next development feature using
   synthetic/staging data; **not** production-ready for real clinic records.
 - **Next development feature:** pagination and query limits. Final regression
@@ -325,8 +346,9 @@ See `docs/TESTING.md` for repeatable credential-free checks and their limits.
 This document supersedes the session-state claims in `.opencode/HANDOFF.md`
 and the baseline descriptions in `docs/NEXT-FEATURES.md`; those documents were
 written before the R2, AI-toggle and staging work. The latter remains useful as a
-feature roadmap. This workspace currently has no Git metadata. Source changes
-from this follow-up have not been pushed to GitHub; do not assume GitHub `main`
+feature roadmap. The workspace now has Git metadata, but the reconciled branch
+was still ahead of `origin/main` when verified. Source changes from this
+follow-up have not been pushed to GitHub; do not assume GitHub `main`
 matches the deployed staging app or local rules. The CI workflow exists locally
 but has not been run on GitHub.
 
@@ -401,13 +423,15 @@ but has not been run on GitHub.
   a separate viewer client, and non-owner toggle denial, passed through the SDK.
   The owner/viewer browser UI path also passed in isolated Chromium contexts on
   live staging; this is not a physically separate browser.
-- The app is **deployed to staging only**, as a static-export build behind
-  Cloudflare Workers Static Assets at
+- The app is **deployed to the legacy shared staging site only**, as a
+  static-export build behind Cloudflare Workers Static Assets at
   <https://vetcloudpro-staging.jmferrari16.workers.dev> (version
-  `d8098314-5f66-41ed-9c3a-04d4997275aa`). There is no SSR and no paid backend.
-  The site shows a TEST STAGING fictional-records banner and has no
-  production-ready claim. Publishing code to GitHub does not deploy the app,
-  Firebase rules, or the Worker.
+  `d8098314-5f66-41ed-9c3a-04d4997275aa`). The isolated
+  `vetcloudpro-staging-6f819b` phase3 preview is also live. The approved pilot
+  hostname is not serving. There is no SSR and no paid backend. The legacy site
+  shows a TEST STAGING fictional-records banner and has no production-ready
+  claim. Publishing code to GitHub does not deploy the app, Firebase rules, or
+  the Worker.
 - The login page no longer pre-fills or displays demo credentials. The manual
   offline demo login remains available.
 

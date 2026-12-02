@@ -8,7 +8,8 @@ Current tree state: type-check, lint (0 errors, 1 known warning), workflows 72,
 appointments 21, consultations 9, rules/emulator 95 scenarios, offline browser 4,
 offline-policy 6, images 22, backup 18, records 2, prototype 1, and both builds
 pass. A real Chromium demo pass also verified the clinical-activity flow. The
-workspace has **no `.git`**, so nothing is committed, pushed, or CI-verified.
+workspace now has Git metadata, but the reconciled branch is still ahead of
+`origin/main` and has not been CI-verified on GitHub.
 
 ---
 
@@ -161,7 +162,8 @@ Likely files: `types.ts`, `components/PatientRecordsView.tsx`, `lib/pdf.ts`,
 
 ## 8. Local environment notes
 
-- Workspace has **no `.git`**; there is no diff history to review.
+- Workspace has Git metadata; the reconciled branch is ahead of `origin/main`, so
+  review the local branch diff until it is pushed and CI-verified.
 - Firestore emulator needs Java 21:
   `PATH="/tmp/opencode/java21/bin:$PATH"`.
 - Browser tests need the installed Chromium:
