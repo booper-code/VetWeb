@@ -293,6 +293,32 @@ test('the static export applies the saved or system theme before hydration', { t
         await page.getByRole('status').getByText(/no longer available/).waitFor();
       } finally { await page.close(); }
     });
+    await t.test('dossier Overview includes the confirmed visit shown in History before the list catches up', async () => {
+      fixtureScript ||= await buildThemeWorkspaceFixture();
+      const page = await browser.newPage();
+      try {
+        page.setDefaultTimeout(5000);
+        await page.goto(`${origin}/theme-fixture?patient-review&focused-visit`);
+        await page.getByRole('button', { name: /Former name/ }).click();
+        const dossier = page.getByRole('dialog');
+        const button = name => dossier.getByRole('button', { name, exact: true });
+        await button('Record visit for this patient').click();
+        const note = 'Fictional completed visit confirmed by ID';
+        await dossier.getByLabel('Clinical notes').fill(note);
+        await button('Save visit').click();
+        const visit = dossier.getByRole('article').filter({ hasText: note });
+        await visit.waitFor().catch(async error => {
+          assert.fail(`${error.message}\n${await dossier.innerText()}`);
+        });
+
+        await button('Overview').click();
+        const overview = dossier.getByRole('region', { name: 'Overview' });
+        assert.match(await overview.innerText(), /Fictional completed visit confirmed by ID/);
+        await button('Open visit').click();
+        await visit.waitFor();
+        assert.equal(await visit.count(), 1);
+      } finally { await page.close(); }
+    });
     await t.test('clinic creation waits for a server-confirmed empty membership list', async () => {
       fixtureScript ||= await buildThemeWorkspaceFixture();
       const context = await browser.newContext({ viewport: { width: 390, height: 844 } });

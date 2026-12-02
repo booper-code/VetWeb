@@ -146,10 +146,10 @@ function NextBooking({ clinicId, uid, patientId, demoBookings, online }: {
 }
 
 export function PatientDossierOverview({
-  patient, history, partialHistory, pending, partialPending, onOpen, demoBookings, clinicId, uid, online,
+  patient, historyItems, partialHistory, pending, partialPending, onOpen, demoBookings, clinicId, uid, online,
 }: {
   patient: PatientRecord;
-  history: ReturnType<typeof patientDossierHistory>;
+  historyItems: HistoryItem[];
   partialHistory: boolean;
   pending: ReturnType<typeof pendingVisitCharges>;
   partialPending: boolean;
@@ -159,12 +159,12 @@ export function PatientDossierOverview({
   uid: string;
   online: boolean;
 }) {
-  const latestVisit = history.items.find(item => item.kind === 'visits' && item.time !== null);
+  const latestVisit = historyItems.find(item => item.kind === 'visits' && item.time !== null);
   const visit = latestVisit?.kind === 'visits' ? latestVisit : undefined;
-  const latestLab = history.items.find(item => item.kind === 'labs' && item.time !== null);
+  const latestLab = historyItems.find(item => item.kind === 'labs' && item.time !== null);
   const lab = latestLab?.kind === 'labs' ? latestLab : undefined;
-  const hasUndatedVisit = history.items.some(item => item.kind === 'visits' && item.time === null);
-  const soleLab = history.items.filter(item => item.kind === 'labs');
+  const hasUndatedVisit = historyItems.some(item => item.kind === 'visits' && item.time === null);
+  const soleLab = historyItems.filter(item => item.kind === 'labs');
   const loneLab = soleLab.length === 1 ? soleLab[0] : undefined;
   const sourceLab = lab ?? loneLab;
 

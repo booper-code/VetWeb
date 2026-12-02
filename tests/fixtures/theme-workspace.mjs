@@ -54,16 +54,29 @@ const source = `
   const patient = { id: 'P-1', name: 'Former name', ownerName: 'Former guardian', ownerContact: '09111111111',
     revision: 1, status: 'Outpatient', species: 'Canine', breed: 'Aspin', gender: 'Unknown', weight: 10, balance: 0 };
   const freshPatient = { ...patient, revision: 2, name: 'Current name', ownerName: 'Current guardian', ownerContact: '09222222222' };
+  const billingGateway = {
+    pending: async () => null,
+    history: async () => ({ entries: [], next: null }),
+  };
   function PatientFixture() {
     const [listed, setListed] = useState(patient);
     const [picker, setPicker] = useState(null);
     window.listFixturePatient = revision => setListed({ ...patient, revision });
     return <>
       <button onClick={event => setPicker({ origin: event.currentTarget })}>Start fixture visit</button>
-      <PatientRecordsView patients={[listed]} clinicId="fixture-clinic" clinicName="Fixture clinic" staffUid={user.uid}
+      <PatientRecordsView patients={[listed]} clinicId="fixture-clinic" clinicName="Fixture clinic"
+        staffUid={user.uid} staffName={user.displayName}
         online canEdit searchQuery="" inventory={[]} consultations={[]} demoBookings={[]} visitPicker={picker}
+        billingGateway={billingGateway}
         onFinishVisitPicker={() => setPicker(null)} triggerToast={() => {}}
-        onSaveConsultation={async () => { window.visitFixtureWrites++; throw new Error('Unexpected visit write'); }}
+        onSaveConsultation={async (_patient, draft) => {
+          window.visitFixtureWrites++;
+          if (!scenario.has('focused-visit')) throw new Error('Unexpected visit write');
+          window.savedFixtureVisit = {
+            ...draft, patientId: patient.id, patient: patient.name, date: '2026-11-19', status: 'Completed',
+          };
+          return true;
+        }}
         onUpdatePatient={async (draft, reportError) => {
           reportError('Profile draft revision: ' + draft.revision);
           return false;
@@ -103,9 +116,28 @@ const adapters = {
       const user = { uid: 'fixture' };
       return { db: {}, auth: { currentUser: user, onAuthStateChanged: callback => { callback(user); return () => {}; } }, firestore: {
         orderBy: () => null, limit: () => null, startAfter: () => null,
-        where: () => null, documentId: () => 'documentId',
-        collection: (_db, ...path) => path.join('/'), query: path => path, doc: (_db, ...path) => path.join('/'),
+        where: (...where) => where, documentId: () => 'documentId',
+        collection: (_db, ...path) => path.join('/'), query: (path, ...constraints) =>
+          constraints.some(value => value?.[0] === 'documentId') && path.endsWith('/consultations')
+            ? path + '/focused' : path,
+        doc: (_db, ...path) => path.join('/'),
         onSnapshot: (path, _options, callback, onError) => {
+          if (new URLSearchParams(location.search).has('focused-visit')) {
+            const metadata = { fromCache: false, hasPendingWrites: false };
+            if (path.endsWith('/workspaceConfig/consultationHistory')) {
+              callback({ data: () => undefined, metadata });
+              return () => {};
+            }
+            if (path.endsWith('/consultations/focused') && window.savedFixtureVisit) {
+              const visit = window.savedFixtureVisit;
+              callback({ docs: [{ id: visit.operationId, data: () => visit }], size: 1, metadata });
+              return () => {};
+            }
+            if (path.endsWith('/consultations') || path.endsWith('/appointments')) {
+              callback({ docs: [], size: 0, metadata });
+              return () => {};
+            }
+          }
           if (path !== 'clinics/fixture-clinic/patients') throw new Error('Unexpected fixture subscription');
           window.confirmFixturePatient = row => callback({
             docs: row ? [{ id: 'P-1', data: () => row }] : [],

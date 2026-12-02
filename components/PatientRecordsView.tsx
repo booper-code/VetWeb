@@ -1037,7 +1037,7 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
 
               <section aria-labelledby="dossier-overview-title" hidden={dossierView !== 'Overview'} className="space-y-3 print:hidden">
                 <h3 id="dossier-overview-title" className="text-lg font-bold">Overview</h3>
-                <PatientDossierOverview patient={currentDossierPatient} history={history} partialHistory={partialHistory}
+                <PatientDossierOverview patient={currentDossierPatient} historyItems={historyItems} partialHistory={partialHistory}
                   pending={pending} partialPending={partialPending}
                   onOpen={changeDossierView} demoBookings={demoBookings} clinicId={clinicId} uid={staffUid} online={online} />
               </section>
