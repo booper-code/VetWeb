@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadSource } from './helpers/tsx-harness.mjs';
 
-const { basePayForPeriod, payrollBalanceForPeriod, payrollAdvanceObligations } = loadSource('../../lib/payroll.ts', {
-  '@/lib/firebase': {}, '@/lib/clinical-mutations': {},
-});
+const { basePayForPeriod, payrollBalanceForPeriod, payrollAdvanceObligations, closedPeriodCorrectionState } =
+  loadSource('../../lib/payroll.ts', {
+    '@/lib/firebase': {}, '@/lib/clinical-mutations': {},
+  });
 const monthly = { payBasis: 'monthly', rate: 21000 };
 const period = (startDate, endDate) => ({ startDate, endDate });
 
@@ -60,4 +61,54 @@ test('payout reversal restores the original advance even after a later repayment
   assert.deepEqual(structuredClone(payrollAdvanceObligations(entries, 'staff')), [
     { advanceId: 'old', minor: 20000 }, { advanceId: 'new', minor: 20000 },
   ]);
+});
+
+test('a closed-period reversal reopens only the reversed installment for correction', () => {
+  const closed = { id: 'closed', status: 'closed', ...period('2026-11-09', '2026-11-15') };
+  const entries = [
+    { id: 'valid', seq: 1, staffId: 'staff', type: 'payout', amount: 400, periodId: 'closed' },
+    { id: 'reversed', seq: 2, staffId: 'staff', type: 'payout', amount: 600, periodId: 'closed' },
+    { id: 'reversal', seq: 3, staffId: 'staff', type: 'payout-reversal', amount: 600, periodId: 'closed',
+      reversesEntryId: 'reversed' },
+  ];
+  const limit = { approvedMinor: 100000, paidMinor: 40000, advanceDeductionMinor: 0, deductionPosted: true };
+  assert.deepEqual(structuredClone(closedPeriodCorrectionState(closed, limit, entries, 'staff')),
+    { availableMinor: 60000, pendingDeductionMinor: 0 });
+  assert.equal(payrollBalanceForPeriod(undefined, closed, entries, 'staff').paidMinor, 40000,
+    'the untouched installment remains paid');
+
+  const partial = [...entries, { id: 'partial-fix', seq: 4, staffId: 'staff', type: 'payout',
+    amount: 250, periodId: 'closed', closedPeriodCorrection: true }];
+  assert.equal(closedPeriodCorrectionState(closed, { ...limit, paidMinor: 65000 }, partial, 'staff').availableMinor, 35000);
+  assert.equal(payrollBalanceForPeriod(undefined, closed, partial, 'staff').paidMinor, 65000);
+
+  const partialReversed = [...partial, { id: 'partial-fix-reversal', seq: 5, staffId: 'staff',
+    type: 'payout-reversal', amount: 250, periodId: 'closed', reversesEntryId: 'partial-fix' }];
+  assert.equal(closedPeriodCorrectionState(closed, { ...limit, paidMinor: 40000 }, partialReversed, 'staff').availableMinor,
+    60000, 'a reversed correction becomes available again');
+});
+
+test('closed-period correction ignores ordinary balances and open periods', () => {
+  const closed = { id: 'closed', status: 'closed', ...period('2026-11-09', '2026-11-15') };
+  const open = { ...closed, status: 'open' };
+  const limit = { approvedMinor: 100000, paidMinor: 0 };
+  const reversal = [{ id: 'reversal', seq: 1, staffId: 'staff', type: 'payout-reversal',
+    amount: 600, periodId: 'closed', reversesEntryId: 'missing' }];
+  assert.deepEqual(structuredClone(closedPeriodCorrectionState(closed, limit, [], 'staff')),
+    { availableMinor: 0, pendingDeductionMinor: 0 }, 'no reversed payout, no correction');
+  assert.deepEqual(structuredClone(closedPeriodCorrectionState(open, limit, reversal, 'staff')),
+    { availableMinor: 0, pendingDeductionMinor: 0 }, 'open periods use normal payouts');
+});
+
+test('a reversed deduction-only payout can post its deduction again after close', () => {
+  const closed = { id: 'closed', status: 'closed', ...period('2026-11-09', '2026-11-15') };
+  const entries = [
+    { id: 'deduction', seq: 1, staffId: 'staff', type: 'payout', amount: 0, periodId: 'closed',
+      advanceDeductionMinor: 50000 },
+    { id: 'deduction-reversal', seq: 2, staffId: 'staff', type: 'payout-reversal', amount: 0, periodId: 'closed',
+      advanceDeductionMinor: -50000, reversesEntryId: 'deduction' },
+  ];
+  const limit = { approvedMinor: 0, paidMinor: 0, advanceDeductionMinor: 50000, deductionPosted: false };
+  assert.deepEqual(structuredClone(closedPeriodCorrectionState(closed, limit, entries, 'staff')),
+    { availableMinor: 0, pendingDeductionMinor: 50000 });
 });

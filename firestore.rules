@@ -780,13 +780,22 @@ service cloud.firestore {
       }
 
       // The client orders stock lines first, with annotations storing display
-      // order. Rules bind both audited movements to their snapshot lines.
+      // order. Rules bind both audited movements to their snapshot lines. The
+      // trusted service validates every treatment row; direct catalog writes
+      // are rejected once this clinic requires that service (see below).
       function visitStockMatches(lines, moves) {
         let size = lines.size();
         let moved = moves.size();
         return moved <= size
           && (size < 1 || (moved > 0 ? visitStockLine(lines[0], moves[0]) : unstockedVisitLine(lines[0])))
           && (size < 2 || (moved > 1 ? visitStockLine(lines[1], moves[1]) : unstockedVisitLine(lines[1])));
+      }
+
+      // Catalog-backed visits rely on the trusted service's per-row catalog and
+      // stock checks. Once lots are enabled, direct client writes must not
+      // create those visits; notes-only history remains directly writable.
+      function visitUsesTrustedCatalog() {
+        return get(clinicPath(clinicId)).data.get('inventoryLotsEnabled', false) == true;
       }
 
       function validVisitBillingCreate(data, consultationId) {
@@ -815,6 +824,7 @@ service cloud.firestore {
           && data.occurredAt >= timestamp.date(2000, 1, 1) && data.occurredAt <= request.time
           && data.historySortAt == data.occurredAt
           && data.treatments is list && data.treatments.size() <= 12
+          && (data.treatments.size() == 0 || !visitUsesTrustedCatalog())
           && consultationPatientMatches(data) && consultationAppointmentMatches(data)
           && validVisitBillingCreate(data, consultationId) && stockMovesApplied(data);
       }

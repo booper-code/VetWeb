@@ -25,6 +25,13 @@ writes to payroll money records are disabled by the matching rules.
   payouts have been reversed; voiding releases its reservation and coverage.
   Any older cash payments merely assigned to the voided approval become
   available for reassignment. Create a fresh draft to replace a voided approval.
+- A closed period stays closed. If a recorded payout is reversed after the
+  close, only the reversed cash amount and its original advance deduction are
+  reopened for a correction payout. It requires a reason, is marked as a
+  closed-period correction in the ledger, and cannot exceed the amount reopened;
+  other installments and the period's closure remain intact. Ordinary payouts
+  still require an open period. This is a narrow correction, not a reopening of
+  the period; use a new period for any new pay.
 
 ## Local verification and rollout
 

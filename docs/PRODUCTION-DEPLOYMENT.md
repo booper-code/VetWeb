@@ -27,8 +27,11 @@ its backup/restore work. The exact coordinated release is in
 - **Cloud Run connectivity is unresolved.** The live service requires IAM
   authentication, while the app sends a Firebase ID token directly; Cloud Run
   IAM expects a Google OAuth identity. No trusted proxy exists. The service also
-  still uses the placeholder origin. Do not expose the service publicly as a
-  workaround; approve and implement a private connectivity design first.
+  still uses the placeholder origin. Do not expose the service publicly as an
+  unapproved workaround; approve a connectivity design first. A 2026-12-02
+  decision record recommends the already-rehearsed public Cloud Run
+  plus Firebase-auth option, pending a written exception to that guardrail; see
+  [Cloud Run connectivity decision](CLOUD-RUN-CONNECTIVITY-DECISION.md).
 - **The pilot frontend is not deployed.** The approved hostname returns 404 and
   no `vetcloudpro-pilot` Worker exists. It must be built from `out-production`
   and deployed only after the Cloud Run connectivity gate is cleared.

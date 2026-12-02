@@ -26,6 +26,7 @@ import type {
 import { parsePhpMinor } from '@/lib/billing-values';
 import {
   appendPayrollEntry,
+  closedPeriodCorrectionState,
   closePayrollPeriod,
   confirmPayrollPayoutLimit,
   createPayrollPeriod,
@@ -123,7 +124,7 @@ type PayrollReview = {
   paidMinor: number;
 } & (
   | { kind: 'limit'; availableMinor: number; outstandingMinor: number }
-  | ({ kind: 'payout'; requestedMinor: number; source: 'calculated' | 'manual'; note: string } & PayrollPayoutLimit)
+  | ({ kind: 'payout'; requestedMinor: number; source: 'calculated' | 'manual'; note: string; closedPeriodCorrection?: boolean } & PayrollPayoutLimit)
 );
 
 const emptyStaffDraft = (): StaffDraft => ({
@@ -279,7 +280,9 @@ export const StaffPayrollView = ({
   const hasUnpaidLimit = limits !== null && Object.values(limits).some(limit =>
     !limit.voided && (limit.paidMinor < limit.approvedMinor || pendingPayrollDeduction(limit) > 0));
   const currentReviewLimit = review ? limits?.[review.member.id] : undefined;
-  const staleReview = review && (!canManagePayroll || !selectedPeriodIsOpen || selectedPeriod?.id !== review.period.id
+  const staleReview = review && (!canManagePayroll
+    || (!selectedPeriodIsOpen && !(review.kind === 'payout' && review.closedPeriodCorrection))
+    || selectedPeriod?.id !== review.period.id
     || !staff.some(member => member.id === review.member.id && member.active)
     || !limits || (review.kind === 'limit' ? !!currentReviewLimit
       : currentReviewLimit?.approvedMinor !== review.approvedMinor || currentReviewLimit?.paidMinor !== review.paidMinor
@@ -587,7 +590,8 @@ export const StaffPayrollView = ({
     }
   };
 
-  const openPayoutReview = (member: StaffMember, period: PayrollPeriod, requestedMinor: number, source: 'calculated' | 'manual', note: string) => {
+  const openPayoutReview = (member: StaffMember, period: PayrollPeriod, requestedMinor: number,
+    source: 'calculated' | 'manual', note: string, closedPeriodCorrection = false) => {
     if (!clinicId || !user || !canManagePayroll || !isCurrent() || isWorking || reviewBusy.current) return;
     setError('');
     if (!limits) {
@@ -599,6 +603,20 @@ export const StaffPayrollView = ({
       setError('Confirm the payout limit for this staff member first.');
       return;
     }
+    const correction = closedPeriodCorrection
+      ? closedPeriodCorrectionState(period, limit, entries, member.id)
+      : null;
+    if (correction) {
+      if (!note.trim()) {
+        setError('Enter a reason for the closed-period correction.');
+        return;
+      }
+      if ((correction.availableMinor <= 0 && correction.pendingDeductionMinor <= 0)
+        || requestedMinor > correction.availableMinor) {
+        setError('No reversed payout is awaiting correction in this closed period.');
+        return;
+      }
+    }
     const remainingMinor = limit.approvedMinor - limit.paidMinor;
     if (requestedMinor < 0 || (requestedMinor === 0 && !pendingPayrollDeduction(limit)) || requestedMinor > remainingMinor) {
       setError(remainingMinor <= 0 ? 'No pay remains for this staff member in this period.'
@@ -608,7 +626,8 @@ export const StaffPayrollView = ({
     }
     reviewOrigin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setReviewError('');
-    setReview({ kind: 'payout', operationId: crypto.randomUUID(), member, period, ...limit, requestedMinor, source, note });
+    setReview({ kind: 'payout', operationId: crypto.randomUUID(), member, period, ...limit, requestedMinor, source, note,
+      ...(closedPeriodCorrection ? { closedPeriodCorrection: true } : {}) });
   };
 
   const confirmReview = async () => {
@@ -743,13 +762,16 @@ export const StaffPayrollView = ({
       >
         <div className="space-y-4">
           <h3 id="payroll-review-title" className="text-lg font-bold text-content-heading">
-            {review.kind === 'limit' ? 'Review payout limit' : 'Review salary payout'}
+            {review.kind === 'limit' ? 'Review payout limit'
+              : review.closedPeriodCorrection ? 'Correct closed-period payout' : 'Review salary payout'}
           </h3>
           <p className="break-words"><strong>{review.member.name}</strong>{review.member.position && ` · ${review.member.position}`}</p>
           <p className="text-sm">Payroll period: <strong>{review.period.startDate} to {review.period.endDate}</strong></p>
           <p className="vc-note">{review.kind === 'limit'
             ? 'Approval reserves any advance deduction. The first confirmed payout applies it to the ledger.'
-            : 'Confirming records this payout in the payroll ledger. It does not send money.'}</p>
+            : review.closedPeriodCorrection
+              ? 'This settles only the amount reopened by a reversed payout. The period stays closed and valid installments are unchanged.'
+              : 'Confirming records this payout in the payroll ledger. It does not send money.'}</p>
           {review.kind === 'limit' && review.outstandingMinor > 0 && <label className="block">
             <span className="vc-label">Advance deduction (PHP)</span>
             <input type="text" inputMode="decimal" className="vc-input" value={deductionAmount}
@@ -1128,6 +1150,12 @@ export const StaffPayrollView = ({
                       const paid = (limit ? limit.paidMinor : calculated.paidMinor) / 100;
                       const remaining = limit ? (limit.approvedMinor - limit.paidMinor) / 100 : calculated.remaining;
                       const awaitingDeduction = limit && pendingPayrollDeduction(limit) > 0;
+                      const closedCorrection = closedPeriodCorrectionState(selectedPeriod, limit, entries, member.id);
+                      const canCorrectClosed = !selectedPeriodIsOpen
+                        && (closedCorrection.availableMinor > 0 || closedCorrection.pendingDeductionMinor > 0);
+                      const canReviewPayout = !!limit && (selectedPeriodIsOpen
+                        ? remaining > 0 || !!awaitingDeduction
+                        : canCorrectClosed);
                       const needsHistoricalReview = role === 'owner' && entries.some(entry => entry.staffId === member.id && entry.type === 'advance')
                         && !entries.some(entry => entry.staffId === member.id && entry.type === 'advance-reconciliation')
                         && ((limit && limit.advanceDeductionMinor === undefined)
@@ -1148,14 +1176,27 @@ export const StaffPayrollView = ({
                           <td role="cell" className="col-span-2 lg:px-6 lg:py-3 lg:text-right">
                             <button
                               type="button"
-                              onClick={() => limit
-                                ? openPayoutReview(member, selectedPeriod, limit.approvedMinor - limit.paidMinor, 'calculated',
-                                  `Payroll ${selectedPeriod.startDate} to ${selectedPeriod.endDate}`)
-                                : void openLimitReview(member)}
-                              disabled={isWorking || !limits || (remaining <= 0 && !awaitingDeduction) || !selectedPeriodIsOpen || !!limit?.voided}
+                              onClick={() => {
+                                if (!limit) {
+                                  void openLimitReview(member);
+                                  return;
+                                }
+                                if (canCorrectClosed) {
+                                  const note = window.prompt('Reason for this closed-period correction? The period stays closed and the original reversal remains in the ledger.');
+                                  if (!note?.trim()) return;
+                                  openPayoutReview(member, selectedPeriod, closedCorrection.availableMinor, 'calculated',
+                                    `Closed-period correction: ${note.trim()}`, true);
+                                  return;
+                                }
+                                openPayoutReview(member, selectedPeriod, limit.approvedMinor - limit.paidMinor, 'calculated',
+                                  `Payroll ${selectedPeriod.startDate} to ${selectedPeriod.endDate}`);
+                              }}
+                              disabled={isWorking || !limits || !!limit?.voided
+                                || (limit ? !canReviewPayout : !selectedPeriodIsOpen)}
                               className="vc-btn vc-btn-sm"
                             >
-                              {limit?.voided ? 'Approval voided' : limit ? 'Review payout' : 'Review payout limit'}
+                              {limit?.voided ? 'Approval voided' : canCorrectClosed ? 'Correct closed-period payout'
+                                : limit ? 'Review payout' : 'Review payout limit'}
                             </button>
                             {limit?.voided && limit.voidReason && <p className="vc-note">{limit.voidReason}</p>}
                             {limit && !limit.voided && limit.paidMinor === (limit.unassignedPaidMinor ?? 0) && !limit.deductionPosted && <button
@@ -1312,6 +1353,7 @@ export const StaffPayrollView = ({
                           <td className="px-6 py-3 font-bold text-content-heading">{entry.staffName}</td>
                           <td className="px-6 py-3 text-content-secondary capitalize">
                             {entry.type} <span className="text-[10px] uppercase text-content-faint">({entry.direction})</span>
+                            {entry.closedPeriodCorrection && <span className="block text-[10px] text-content-faint">closed-period correction</span>}
                           </td>
                           <td className={`px-6 py-3 text-right font-bold ${entry.direction === 'out' ? 'text-danger-icon' : 'text-success-icon'}`}>
                             {entry.direction === 'out' ? '-' : '+'}{currency(entry.amount)}

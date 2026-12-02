@@ -268,5 +268,6 @@ export type PayrollEntry = {
   hash: string;
   advanceDeductionMinor?: number;
   reversesEntryId?: string;
+  closedPeriodCorrection?: boolean;
   advanceAllocations?: { advanceId: string; minor: number }[];
 };

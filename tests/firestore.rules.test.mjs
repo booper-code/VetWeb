@@ -765,6 +765,42 @@ try {
   }), /period is closed/i);
   assert.equal((await getDoc(payoutLimit)).data().paidMinor, 313333);
 
+  // A closed period can still reverse a mistaken installment. Only that
+  // reversed cash amount (and its original deduction) may be corrected.
+  const closedReverse = { action: 'reverse', entryId: firstSplit.id, note: 'Fictional cash recovered after close' };
+  const [closedReversal, duplicateClosedReversal] = await Promise.all([
+    sendPayroll(clinicId, payrollActor, closedReverse),
+    sendPayroll(clinicId, payrollActor, closedReverse),
+  ]);
+  assert.equal(closedReversal.id, duplicateClosedReversal.id);
+  assert.equal((await listPayrollEntries(clinicId)).filter(entry => entry.reversesEntryId === firstSplit.id).length, 1);
+  assert.equal((await getDoc(payoutLimit)).data().paidMinor, 253304);
+  assert.equal(advanceBalanceForStaff(await listPayrollEntries(clinicId), staff.id), 500);
+  const closedSummary = doc(db, 'clinics', clinicId, 'payrollPeriods', payoutPeriod.id, 'payoutState', 'summary');
+  assert.equal((await getDoc(closedSummary)).data().unpaidCount, 1);
+  const closedReview = { approvedMinor: 313333, paidMinor: 253304, advanceDeductionMinor: 20000, deductionPosted: false };
+  await assert.rejects(appendPayrollEntry({
+    clinicId, actor: payrollActor, type: 'payout', direction: 'out', staff, amount: 600.29,
+    periodId: payoutPeriod.id, reviewedLimit: closedReview, note: '', operationId: crypto.randomUUID(),
+  }), /reason/i);
+  const correction = {
+    clinicId, actor: payrollActor, type: 'payout', direction: 'out', staff, amount: 600.29,
+    periodId: payoutPeriod.id, reviewedLimit: closedReview,
+    note: 'Fictional closed-period correction after returned cash', operationId: crypto.randomUUID(),
+  };
+  const corrected = await appendPayrollEntry(correction);
+  assert.equal((await appendPayrollEntry(correction)).id, corrected.id);
+  assert.equal(corrected.closedPeriodCorrection, true);
+  assert.equal(corrected.advanceDeductionMinor, 20000);
+  assert.equal((await getDoc(payoutLimit)).data().paidMinor, 313333);
+  assert.equal(advanceBalanceForStaff(await listPayrollEntries(clinicId), staff.id), 300);
+  assert.equal((await getDoc(closedSummary)).data().unpaidCount, 0);
+  assert.equal((await getDoc(periodRef)).data().status, 'closed');
+  await assert.rejects(appendPayrollEntry({
+    clinicId, actor: payrollActor, type: 'payout', direction: 'out', staff, amount: 1, periodId: payoutPeriod.id,
+    reviewedLimit: { approvedMinor: 313333, paidMinor: 313333 }, note: 'Fictional repeat',
+  }), /period is closed/i);
+
   const nextPeriod = await createPayrollPeriod(clinicId, '2026-11-23', '2026-11-29', payrollActor);
   const overlap = await createPayrollPeriod(clinicId, '2026-11-27', '2026-11-29', payrollActor);
   const nextReview = { ...review, advanceDeductionMinor: 30000, approvedMinor: 303333 };
@@ -784,8 +820,12 @@ try {
   assert.equal(recovered.advanceDeductionMinor, 30000);
   assert.equal(advanceBalanceForStaff(await listPayrollEntries(clinicId), staff.id), 0);
   const reverse = { action: 'reverse', entryId: recovered.id, note: 'Fictional returned cash and reversed withholding' };
-  await sendPayroll(clinicId, payrollActor, reverse);
-  await sendPayroll(clinicId, payrollActor, reverse);
+  const [reversedRecovered, duplicateReversedRecovered] = await Promise.all([
+    sendPayroll(clinicId, payrollActor, reverse),
+    sendPayroll(clinicId, payrollActor, reverse),
+  ]);
+  assert.equal(reversedRecovered.id, duplicateReversedRecovered.id);
+  assert.equal((await listPayrollEntries(clinicId)).filter(entry => entry.reversesEntryId === recovered.id).length, 1);
   assert.equal(advanceBalanceForStaff(await listPayrollEntries(clinicId), staff.id), 300);
   const voidApproval = { action: 'void', staffId: staff.id, periodId: winningPeriod.id, note: 'Fictional incorrect payroll coverage' };
   await sendPayroll(clinicId, payrollActor, voidApproval);
@@ -804,7 +844,7 @@ try {
   assert.equal((await legacyLimit.get()).get('voided'), true);
   assert.deepEqual(await loadPayrollCoverageConflicts(clinicId, payrollActor), []);
   await assert.rejects(confirmPayrollPayoutLimit(clinicId, duplicatePeriod.id, staff.id, review, payrollActor), /already exists/i);
-  assert.deepEqual(await verifyPayrollChain(await listPayrollEntries(clinicId), await getPayrollHead(clinicId)), { ok: true, count: 5 });
+  assert.deepEqual(await verifyPayrollChain(await listPayrollEntries(clinicId), await getPayrollHead(clinicId)), { ok: true, count: 7 });
   const otherStaff = await saveStaffMember(clinicId, { ...staffPayload, name: 'Fictional deduction-only employee' },
     { payBasis: 'daily', rate: 100 }, payrollActor);
   const otherAdvance = await appendPayrollEntry({ clinicId, actor: payrollActor, staff: otherStaff, type: 'advance', direction: 'out', amount: 500 });
@@ -826,6 +866,38 @@ try {
   const historicalReview = { action: 'reconcile-advances', staffId: otherStaff.id, amountMinor: 2000, note: 'Fictional historical payroll evidence' };
   await assert.rejects(sendPayroll(clinicId, payrollActor, historicalReview), /payroll access/i);
 
+  // Closing and a reversal race without stranding money. The reversal remains
+  // valid after closure; if closure wins, only a reasoned correction can settle it.
+  const racePeriod = await createPayrollPeriod(clinicId, '2026-12-14', '2026-12-20', payrollActor);
+  const raceReview = { approvedMinor: 50000, paidMinor: 0, unassignedPaidMinor: 0, availableMinor: 0, advanceDeductionMinor: 0 };
+  await confirmPayrollPayoutLimit(clinicId, racePeriod.id, otherStaff.id, raceReview, payrollActor);
+  const racePayout = await appendPayrollEntry({
+    clinicId, actor: payrollActor, type: 'payout', direction: 'out', staff: otherStaff, amount: 500, periodId: racePeriod.id,
+    reviewedLimit: { approvedMinor: 50000, paidMinor: 0 }, operationId: crypto.randomUUID(),
+  });
+  const raceReverse = { action: 'reverse', entryId: racePayout.id, note: 'Fictional closure race reversal' };
+  const [closeRace, reverseRace] = await Promise.allSettled([
+    closePayrollPeriod(clinicId, racePeriod.id, racePeriod.revision, payrollActor),
+    sendPayroll(clinicId, payrollActor, raceReverse),
+  ]);
+  assert.equal(reverseRace.status, 'fulfilled', 'a reversal after closure remains settleable');
+  assert.equal((await getDoc(doc(db, 'clinics', clinicId, 'payrollPeriods', racePeriod.id))).data().status,
+    closeRace.status === 'fulfilled' ? 'closed' : 'open');
+  const raceLimit = doc(db, 'clinics', clinicId, 'payrollPeriods', racePeriod.id, 'payoutLimits', otherStaff.id);
+  const raceSummary = doc(db, 'clinics', clinicId, 'payrollPeriods', racePeriod.id, 'payoutState', 'summary');
+  assert.equal((await getDoc(raceLimit)).data().paidMinor, 0);
+  await appendPayrollEntry({
+    clinicId, actor: payrollActor, type: 'payout', direction: 'out', staff: otherStaff, amount: 500, periodId: racePeriod.id,
+    reviewedLimit: { approvedMinor: 50000, paidMinor: 0 }, note: 'Fictional race settlement', operationId: crypto.randomUUID(),
+  });
+  assert.equal((await getDoc(raceLimit)).data().paidMinor, 50000);
+  assert.equal((await getDoc(raceSummary)).data().unpaidCount, 0);
+  const raceSettlements = (await listPayrollEntries(clinicId))
+    .filter(entry => entry.periodId === racePeriod.id && entry.type === 'payout')
+    .sort((a, b) => a.seq - b.seq);
+  assert.equal(raceSettlements.at(-1).closedPeriodCorrection, closeRace.status === 'fulfilled');
+  assert.equal((await verifyPayrollChain(await listPayrollEntries(clinicId), await getPayrollHead(clinicId))).ok, true);
+
   // Both roles can read payroll.
   await signOut(auth);
   await signInWithEmailAndPassword(auth, emails.owner, password);
@@ -837,7 +909,7 @@ try {
   assert.equal((await oldOtherLimit.get()).get('approvedMinor'), 50000);
   assert.equal((await oldOtherLimit.get()).get('paidMinor'), 10000);
   assert.equal((await verifyPayrollChain(await listPayrollEntries(clinicId), await getPayrollHead(clinicId))).ok, true);
-  assert.equal((await getDocs(collection(db, 'clinics', clinicId, 'payrollPeriods'))).size, 6);
+  assert.equal((await getDocs(collection(db, 'clinics', clinicId, 'payrollPeriods'))).size, 7);
   assert.equal((await getDoc(payoutLimit)).data().approvedMinor, 313333);
   assert.equal((await getDoc(profileRef)).data().rate, 14000);
   await denied('Owner cannot delete payroll audit events', () => deleteDoc(payrollEvents[0].ref));

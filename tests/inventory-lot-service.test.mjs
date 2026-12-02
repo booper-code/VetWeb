@@ -289,6 +289,232 @@ test('trusted receiving, billing and visits use atomic, retry-safe lot mutations
     await assert.rejects(directEdit.commit(), { code: 'permission-denied' });
   });
 
+  await t.test('direct catalog visits cannot bypass trusted stock and pricing checks', async () => {
+    await patient('bypass').set({ id: 'bypass', name: 'Fixture patient', ownerName: 'Fixture client', balance: 0 });
+    const codes = Array.from({ length: 12 }, (_, index) => `BYPASS-${index}`);
+    await Promise.all(codes.map((code, index) => item(code).set(sku(code, 8, {
+      category: index < 10 ? 'Service' : 'Medicine', sellingPrice: 10,
+    }))));
+    const line = (code, index, unitPrice = 10) => ({
+      id: `line-${code}`, itemCode: code, itemName: code,
+      category: index < 10 ? 'Service' : 'Medicine', quantity: 1, unitPrice, dose: '', notes: '',
+    });
+    const direct = (id, treatments, stockMoves) => {
+      const batch = fs.writeBatch(clientStore);
+      const event = { actorUid: user.uid, action: 'create', entityType: 'consultations', entityId: id,
+        time: fs.serverTimestamp(), seq: 1, eventId: `${id}-audit` };
+      const at = fs.Timestamp.fromMillis(Date.now() - 60_000);
+      batch.set(fs.doc(clientStore, 'clinics', clinicId, 'consultations', id), {
+        id, revision: 1, date: '11/30/2026', client: 'Fixture client', patient: 'Fixture patient',
+        type: 'Consultation', status: 'Completed', notes: '', patientId: 'bypass', appointmentId: null,
+        occurredAt: at, historySortAt: at, recordedAt: fs.serverTimestamp(), staffUid: user.uid,
+        staffName: 'Fixture', requestFingerprint: 'b'.repeat(64), treatments, stockMoves,
+      });
+      batch.set(fs.doc(clientStore, 'clinics', clinicId, 'auditHeads', `consultations_${id}`), event);
+      batch.set(fs.doc(clientStore, 'clinics', clinicId, 'auditEvents', event.eventId), event);
+      return batch.commit();
+    };
+    const before = {
+      audit: (await clinic.collection('auditEvents').get()).size,
+      operations: (await clinic.collection('inventoryLotOperations').get()).size,
+      entries: (await clinic.collection('billingEntries').get()).size,
+      patient: await read(patient('bypass')),
+    };
+
+    // Later stock rows must not hide behind two unstocked rows.
+    const hiddenStock = codes.map((code, index) => line(code, index, index >= 10 ? 99 : 10));
+    await assert.rejects(direct('direct-hidden-stock', hiddenStock, []), { code: 'permission-denied' });
+    const lateStock = [line(codes[0], 0), line(codes[10], 10)];
+    await assert.rejects(direct('direct-late-stock', lateStock, []), { code: 'permission-denied' });
+    // Catalog prices are not trusted from a direct writer.
+    const forgedPrices = codes.slice(0, 10).map((code, index) => line(code, index, 0.01));
+    await assert.rejects(direct('direct-forged-prices', forgedPrices, []), { code: 'permission-denied' });
+    assert.equal((await visit('direct-hidden-stock').get()).exists, false);
+    assert.equal((await visit('direct-late-stock').get()).exists, false);
+    assert.equal((await visit('direct-forged-prices').get()).exists, false);
+    assert.equal((await read(item('BYPASS-10'))).stock, 8);
+    assert.equal((await clinic.collection('auditEvents').get()).size, before.audit);
+    assert.equal((await clinic.collection('inventoryLotOperations').get()).size, before.operations);
+    assert.equal((await clinic.collection('billingEntries').get()).size, before.entries);
+    assert.deepEqual(await read(patient('bypass')), before.patient);
+  });
+
+  await t.test('trusted visits validate and apply every treatment row, including later stock lines', async () => {
+    await patient('trusted-all').set({ id: 'trusted-all', name: 'Fixture patient', ownerName: 'Fixture client', balance: 0 });
+    const codes = Array.from({ length: 12 }, (_, index) => `ALL-${index}`);
+    await Promise.all(codes.map((code, index) => item(code).set(sku(code, 8, {
+      category: index < 10 ? 'Service' : 'Medicine', sellingPrice: 10,
+    }))));
+    const line = (code, index, unitPrice = 10) => ({
+      id: `line-${code}`, itemCode: code, itemName: code,
+      category: index < 10 ? 'Service' : 'Medicine', quantity: 1, unitPrice, dose: '', notes: '', noCharge: false,
+    });
+    const base = {
+      operationId: 'trusted-all', patientId: 'trusted-all', type: 'Consultation', notes: '',
+      occurredAt: '', useClinicTime: true, staffUid: user.uid, staffName: 'Fixture staff',
+      treatments: codes.map((code, index) => line(code, index)),
+    };
+    const before = {
+      audit: (await clinic.collection('auditEvents').get()).size,
+      operations: (await clinic.collection('inventoryLotOperations').get()).size,
+      entries: (await clinic.collection('billingEntries').get()).size,
+      patient: await read(patient('trusted-all')),
+      lots: (await item('ALL-10').collection('lots').get()).size,
+    };
+    const rejectLaterRow = async (draft, message) => {
+      const response = await request({ action: 'visit', draft });
+      assert.equal(response.status, 409, JSON.stringify(response.data));
+      if (message) assert.match(response.data.message, message);
+      assert.equal((await visit(draft.operationId).get()).exists, false);
+    };
+    await rejectLaterRow({
+      ...base, operationId: 'trusted-all-mismatch',
+      treatments: codes.map((code, index) => line(code, index, index === 9 ? 9.99 : 10)),
+    }, /catalog changed/i);
+    await rejectLaterRow({
+      ...base, operationId: 'trusted-all-type',
+      treatments: codes.map((code, index) => index === 9 ? { ...line(code, index), category: 'Grooming' } : line(code, index)),
+    }, /catalog changed/i);
+    await rejectLaterRow({
+      ...base, operationId: 'trusted-all-quantity',
+      treatments: codes.map((code, index) => index === 9 ? { ...line(code, index), quantity: 1.5 } : line(code, index)),
+    });
+    assert.equal((await clinic.collection('auditEvents').get()).size, before.audit);
+    assert.equal((await clinic.collection('inventoryLotOperations').get()).size, before.operations);
+    assert.equal((await clinic.collection('billingEntries').get()).size, before.entries);
+    assert.deepEqual(await read(patient('trusted-all')), before.patient);
+    assert.equal((await item('ALL-10').collection('lots').get()).size, before.lots);
+    assert.equal((await read(item('ALL-10'))).stock, 8);
+    assert.equal((await entry('VISIT-trusted-all').get()).exists, false);
+    assert.equal((await clinic.collection('auditHeads').doc('consultations_trusted-all').get()).exists, false);
+
+    await ok({ action: 'visit', draft: base });
+    const saved = await read(visit('trusted-all'));
+    assert.equal(saved.treatments.length, 12);
+    assert.deepEqual(saved.stockMoves, [{ itemCode: 'ALL-10', quantity: 1 }, { itemCode: 'ALL-11', quantity: 1 }]);
+    assert.equal(saved.treatments[0].itemCode, 'ALL-10');
+    assert.equal(saved.treatments[11].category, 'Service');
+    assert.equal((await read(item('ALL-10'))).stock, 7);
+    assert.equal((await read(item('ALL-11'))).stock, 7);
+  });
+
+  await t.test('trusted no-charge stocked rows still match the catalog and reject atomically', async () => {
+    await item('NOCHARGE-MED').set(sku('NOCHARGE-MED', 3, { category: 'Medicine', sellingPrice: 10 }));
+    await patient('no-charge').set({ id: 'no-charge', name: 'Fixture patient', ownerName: 'Fixture client', balance: 0 });
+    const before = {
+      audit: (await clinic.collection('auditEvents').get()).size,
+      operations: (await clinic.collection('inventoryLotOperations').get()).size,
+      entries: (await clinic.collection('billingEntries').get()).size,
+      patient: await read(patient('no-charge')),
+      lots: (await item('NOCHARGE-MED').collection('lots').get()).size,
+    };
+    const draft = {
+      operationId: 'invalid-no-charge-price', patientId: 'no-charge', type: 'Consultation', notes: '',
+      occurredAt: '', useClinicTime: true, staffUid: user.uid, staffName: 'Fixture staff', deferBilling: true,
+      treatments: [{ id: 'line-no-charge', itemCode: 'NOCHARGE-MED', itemName: 'NOCHARGE-MED',
+        category: 'Medicine', quantity: 1, unitPrice: 9.99, dose: '', notes: '', noCharge: true }],
+    };
+    const rejected = await request({ action: 'visit', draft });
+    assert.equal(rejected.status, 409);
+    assert.match(rejected.data.message, /catalog changed/i);
+    assert.equal((await visit(draft.operationId).get()).exists, false);
+    assert.equal((await read(item('NOCHARGE-MED'))).stock, 3);
+    assert.equal((await item('NOCHARGE-MED').collection('lots').get()).size, before.lots);
+    assert.equal((await clinic.collection('auditEvents').get()).size, before.audit);
+    assert.equal((await clinic.collection('inventoryLotOperations').get()).size, before.operations);
+    assert.equal((await clinic.collection('billingEntries').get()).size, before.entries);
+    assert.deepEqual(await read(patient('no-charge')), before.patient);
+    assert.equal((await clinic.collection('auditHeads').doc('consultations_invalid-no-charge-price').get()).exists, false);
+    assert.equal((await clinic.collection('auditHeads').doc('inventory_NOCHARGE-MED').get()).exists, false);
+  });
+
+  await t.test('trusted no-charge stock can defer billing without a ledger charge and retries once', async () => {
+    await item('CHARITY-MED').set(sku('CHARITY-MED', 2, { category: 'Medicine', sellingPrice: 10 }));
+    await item('CHARITY-SERVICE').set(sku('CHARITY-SERVICE', 0, { category: 'Service', sellingPrice: 25 }));
+    await patient('charity').set({ id: 'charity', name: 'Fixture patient', ownerName: 'Fixture client', balance: 0 });
+    const draft = {
+      operationId: 'charity-visit', patientId: 'charity', type: 'Consultation', notes: '',
+      occurredAt: '', useClinicTime: true, staffUid: user.uid, staffName: 'Fixture staff', deferBilling: true,
+      treatments: [
+        { id: 'line-charity-med', itemCode: 'CHARITY-MED', itemName: 'CHARITY-MED', category: 'Medicine',
+          quantity: 1, unitPrice: 10, dose: '', notes: '', noCharge: true },
+        { id: 'line-charity-service', itemCode: 'CHARITY-SERVICE', itemName: 'CHARITY-SERVICE', category: 'Service',
+          quantity: 1, unitPrice: 25, dose: '', notes: '', noCharge: false },
+      ],
+    };
+    const auditBefore = (await clinic.collection('auditEvents').get()).size;
+    await ok({ action: 'visit', draft });
+    const first = await read(visit('charity-visit'));
+    assert.equal(first.visitBilling.status, 'pending');
+    assert.deepEqual(first.stockMoves, [{ itemCode: 'CHARITY-MED', quantity: 1 }]);
+    assert.equal((await read(item('CHARITY-MED'))).stock, 1);
+    assert.equal((await entry('VISIT-charity-visit').get()).exists, false);
+    assert.equal((await read(patient('charity'))).billing, undefined);
+    assert.equal((await read(clinic.collection('auditHeads').doc('consultations_charity-visit'))).seq, 1);
+    assert.equal((await read(clinic.collection('auditHeads').doc('inventory_CHARITY-MED'))).seq, 1);
+    const auditAfterFirst = (await clinic.collection('auditEvents').get()).size;
+
+    await ok({ action: 'visit', draft });
+    const retried = await read(visit('charity-visit'));
+    assert.equal(retried.revision, first.revision);
+    assert.deepEqual(retried.stockMoves, first.stockMoves);
+    assert.equal((await read(item('CHARITY-MED'))).stock, 1);
+    assert.equal((await entry('VISIT-charity-visit').get()).exists, false);
+    assert.equal((await read(patient('charity'))).billing, undefined);
+    assert.equal((await clinic.collection('auditEvents').get()).size, auditAfterFirst);
+    assert.equal(auditAfterFirst, auditBefore + 2);
+    const conflict = await request({ action: 'visit', draft: { ...draft, notes: 'Different review for the same operation' } });
+    assert.equal(conflict.status, 409);
+    assert.equal((await read(item('CHARITY-MED'))).stock, 1);
+    assert.equal((await clinic.collection('auditEvents').get()).size, auditAfterFirst);
+  });
+
+  await t.test('concurrent trusted visits cannot dispense the last unit twice and retries stay idempotent', async () => {
+    await item('LAST-UNIT').set(sku('LAST-UNIT', 1, { category: 'Medicine', sellingPrice: 10 }));
+    await patient('last-unit').set({ id: 'last-unit', name: 'Fixture patient', ownerName: 'Fixture client', balance: 0 });
+    const draft = id => ({
+      operationId: id, patientId: 'last-unit', type: 'Consultation', notes: '', occurredAt: '', useClinicTime: true,
+      staffUid: user.uid, staffName: 'Fixture staff',
+      treatments: [{ id: `line-${id}`, itemCode: 'LAST-UNIT', itemName: 'LAST-UNIT', category: 'Medicine',
+        quantity: 1, unitPrice: 10, dose: '', notes: '', noCharge: false }],
+    });
+    const attempts = [{ id: 'last-unit-a', draft: draft('last-unit-a') }, { id: 'last-unit-b', draft: draft('last-unit-b') }];
+    const auditBefore = (await clinic.collection('auditEvents').get()).size;
+    const results = await Promise.all(attempts.map(attempt => request({ action: 'visit', draft: attempt.draft })));
+    assert.deepEqual(results.map(result => result.status).sort(), [200, 409], JSON.stringify(results));
+    const winner = attempts[results.findIndex(result => result.status === 200)];
+    const loser = attempts.find(attempt => attempt.id !== winner.id);
+    assert.equal((await read(item('LAST-UNIT'))).stock, 0);
+    assert.equal((await visit(winner.id).get()).exists, true);
+    assert.equal((await visit(loser.id).get()).exists, false);
+    assert.equal((await entry(`VISIT-${loser.id}`).get()).exists, false);
+    const charge = await read(entry(`VISIT-${winner.id}`));
+    assert.equal(charge.amountMinor, 1000);
+    assert.deepEqual(charge.stockMoves, []);
+    const winningVisit = await read(visit(winner.id));
+    const patientAfter = await read(patient('last-unit'));
+    assert.equal(patientAfter.billing.seq, 1);
+    assert.equal(patientAfter.billing.balanceMinor, 1000);
+    assert.equal(patientAfter.billing.lastEntryId, `VISIT-${winner.id}`);
+    assert.equal((await read(clinic.collection('auditHeads').doc(`consultations_${winner.id}`))).seq, 1);
+    assert.equal((await read(clinic.collection('auditHeads').doc('inventory_LAST-UNIT'))).seq, 1);
+    assert.equal((await read(clinic.collection('auditHeads').doc('patients_last-unit'))).seq, 1);
+    assert.equal((await clinic.collection('auditHeads').doc(`consultations_${loser.id}`).get()).exists, false);
+    const auditAfterFirst = (await clinic.collection('auditEvents').get()).size;
+    assert.equal(auditAfterFirst, auditBefore + 3);
+    const lot = await read(item('LAST-UNIT').collection('lots').doc('opening'));
+    assert.equal(lot.remaining, 0);
+
+    await ok({ action: 'visit', draft: winner.draft });
+    assert.equal((await read(item('LAST-UNIT'))).stock, 0);
+    assert.deepEqual(await read(visit(winner.id)), winningVisit);
+    assert.equal((await read(visit(winner.id))).revision, 1);
+    assert.deepEqual(await read(entry(`VISIT-${winner.id}`)), charge);
+    assert.deepEqual(await read(patient('last-unit')), patientAfter);
+    assert.equal((await clinic.collection('auditEvents').get()).size, auditAfterFirst);
+    assert.equal((await read(item('LAST-UNIT').collection('lots').doc('opening'))).remaining, 0);
+  });
+
   await t.test('standalone returns restore paid and financially reversed sales without touching billing', async () => {
     await item('PAID').set(sku('PAID', 3));
     await patient('paid').set({ name: 'Fixture', balance: 0 });

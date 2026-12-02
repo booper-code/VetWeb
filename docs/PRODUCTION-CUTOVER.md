@@ -72,20 +72,40 @@ tests against the shared project to recreate that evidence.
 8. **CSV receipt flag is fixed only in the local build.** The production build
    must run from this branch (or an equivalent change) and be verified before
    deployment.
+9. **Legacy non-lot treatment creation (release blocker).** Legacy clinics
+   without inventory lots still permit forged treatment creation through direct
+   Firestore writes. The trusted treatment candidate passed independent runtime
+   verification, including cross-actor replay protection, but that does not
+   cover this legacy path. The next implementation session must close the legacy
+   path and verify both legitimate treatment creation and rejection of untrusted
+   writes before release.
+10. **Closed-period payroll correction requires clinic accounting-policy
+    approval.** Independent runtime verification passed; obtain and record the
+    clinic's approval before production.
 
 ## Connectivity decision gate
 
-Do not build or deploy the pilot frontend until an approved private connectivity
-option is recorded. The live service must remain IAM-protected.
+Do not build or deploy the pilot frontend until an approved connectivity option
+is recorded. The live service must remain IAM-protected unless a written
+exception is approved.
 
 | Option | Shape | Status |
 | --- | --- | --- |
-| A. Trusted proxy | Cloudflare Worker or equivalent verifies the Firebase ID token, obtains a Google OAuth ID token for a service account with `roles/run.invoker`, and forwards the request to Cloud Run | Preferred if no app auth redesign; **not implemented in this repository** |
+| A. Trusted proxy | Cloudflare Worker or equivalent verifies the Firebase ID token, obtains a Google OAuth ID token for a service account with `roles/run.invoker`, and forwards the request to Cloud Run | Only if private ingress is mandatory; **not implemented in this repository** |
 | B. Google IAM/IAP identity flow | App or proxy uses Google identity/IAP instead of Firebase ID tokens | Requires auth redesign; not implemented |
-| C. Public Cloud Run + app-level Firebase auth | Removes IAM protection and relies on the service's Firebase verification | **Not authorized here**; this exposes the service publicly |
+| C. Public Cloud Run + app-level Firebase auth | Removes IAM protection and relies on the service's Firebase verification | **Recommended pending approval (2026-12-02)**; not authorized until the written exception is recorded. This exposes the service publicly. |
 
 Record the chosen option, owner, review evidence and rollback before the build
 gate.
+
+**Recorded recommendation (2026-12-02, pending approval):** Option C — public
+Cloud Run ingress with the existing application-level Firebase authentication —
+is the smallest secure architecture for the pilot. It is the shape already
+deployed in the isolated staging project, while Option A has no implementation
+or rehearsal in this repository. The guardrail above remains in force until a
+written exception is recorded. See
+[Cloud Run connectivity decision](CLOUD-RUN-CONNECTIVITY-DECISION.md) for the
+comparison, exact steps, evidence gates and rollback.
 
 ## Exact coordinated cutover sequence
 
@@ -140,17 +160,20 @@ do not continue to the next step.
 - [ ] Update `INVENTORY_LOT_APP_ORIGIN` to
       `https://vetcloudpro-pilot.jmferrari16.workers.dev` on a new approved
       revision; do not rebuild the service merely to update documentation.
-- [ ] Verify an unauthenticated request still fails (expected 403) and an
-      authorized request through the approved path succeeds.
+- [ ] Verify an unauthenticated request still fails: **403** while IAM remains
+      on, or the service's **401** after the explicitly approved Option C
+      binding. It must never return 200. An authorized request through the
+      approved path must succeed.
 - [ ] Verify an `OPTIONS` preflight from the pilot origin returns the required
-      CORS headers after the approved origin update.
+      CORS headers after the approved origin update. Under Option C this is
+      **204** with the exact allow-origin; while IAM is on it is **403**.
 
 Reference checks (run only after the approved change):
 
 ```sh
 curl -sS -o /dev/null -w '%{http_code}\n' -X POST \
   https://vetcloudpro-inventory-2281264630.asia-southeast1.run.app/inventory-lots
-# Expected without the approved identity path: 403
+# Expected: 403 before the approved change; 401 after the approved Option C binding
 
 curl -sS -D - -o /dev/null -X OPTIONS \
   -H 'Origin: https://vetcloudpro-pilot.jmferrari16.workers.dev' \

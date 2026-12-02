@@ -4,6 +4,7 @@ import { getFirestore, Timestamp } from 'firebase-admin/firestore';
 import { createServer, type IncomingMessage } from 'node:http';
 import { commitBillingWithConnection, type BillingOperation } from '@/lib/billing';
 import { saveConsultationWithConnection } from '@/lib/consultations';
+import { MAX_TREATMENT_LINES } from '@/lib/consultation-values';
 import type { InventoryLotChange } from '@/lib/inventory-lot-contract';
 import type { ConsultationDraft, InventoryItem } from '@/types';
 import { adminFirestore } from './inventory-lot-firestore';
@@ -27,8 +28,11 @@ function validVisitDraft(draft: ConsultationDraft) {
     && typeof draft.type === 'string' && typeof draft.notes === 'string' && typeof draft.occurredAt === 'string'
     && (draft.deferBilling === undefined || typeof draft.deferBilling === 'boolean')
     && (draft.useClinicTime === undefined || typeof draft.useClinicTime === 'boolean')
-    && Array.isArray(draft.treatments) && draft.treatments.every(line => line && validSegment(line.itemCode)
+    && Array.isArray(draft.treatments) && draft.treatments.length <= MAX_TREATMENT_LINES
+    && draft.treatments.every(line => line && validSegment(line.itemCode)
       && validSegment(line.id) && typeof line.itemName === 'string' && typeof line.notes === 'string' && typeof line.dose === 'string'
+      && typeof line.category === 'string' && ['Medicine', 'Supplies', 'Service', 'Grooming'].includes(line.category)
+      && Number.isSafeInteger(line.quantity) && line.quantity >= 1 && line.quantity <= 10_000
       && typeof line.unitPrice === 'number' && Number.isFinite(line.unitPrice) && line.unitPrice >= 0
       && (line.noCharge === undefined || typeof line.noCharge === 'boolean'));
 }

@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { FieldValue, type DocumentData, type Firestore } from 'firebase-admin/firestore';
 import {
-  advanceBalanceForStaff, allocatePayrollAdvances, canonicalEntry, entryFromData, GENESIS, payProfileFromData,
-  payrollAdvanceObligations, payrollBalanceForPeriod, payrollPeriodsOverlap,
+  advanceBalanceForStaff, allocatePayrollAdvances, canonicalEntry, closedPeriodCorrectionState, entryFromData, GENESIS,
+  payProfileFromData, payrollAdvanceObligations, payrollBalanceForPeriod, payrollPeriodsOverlap,
   payrollMinor, pendingPayrollDeduction, periodFromData, type PayrollCommand, type PayrollPayoutLimit,
 } from '@/lib/payroll';
 import type { PayrollEntry } from '@/types';
@@ -99,7 +99,8 @@ export async function commitPayroll(db: Firestore, clinicId: string, uid: string
     let nextLimit: PayrollPayoutLimit | undefined;
     let newLimit: DocumentData | undefined;
     let appliedMinor: number | undefined;
-    let movement: Pick<PayrollEntry, 'type' | 'direction' | 'amount' | 'note' | 'advanceDeductionMinor' | 'reversesEntryId' | 'advanceAllocations'> | undefined;
+    let movement: Pick<PayrollEntry, 'type' | 'direction' | 'amount' | 'note' | 'advanceDeductionMinor'
+      | 'reversesEntryId' | 'closedPeriodCorrection' | 'advanceAllocations'> | undefined;
 
     function allocateAdvances(amountMinor: number) {
       const allocations = allocatePayrollAdvances(payrollAdvanceObligations(history, staffId), amountMinor);
@@ -167,8 +168,20 @@ export async function commitPayroll(db: Firestore, clinicId: string, uid: string
         break;
       }
       case 'payout': {
-        if (period?.get('status') !== 'open') throw new Error('This payroll period is closed or unavailable.');
+        const closedCorrection = period?.get('status') === 'closed';
+        if (period?.get('status') !== 'open' && !closedCorrection) {
+          throw new Error('This payroll period is closed or unavailable.');
+        }
         if (!limit || limit.voided) throw new Error('Confirm an active payout limit first.');
+        const correction = closedCorrection
+          ? closedPeriodCorrectionState(periodFromData(period!.id, period!.data()!), limit, history, staffId)
+          : { availableMinor: 0, pendingDeductionMinor: 0 };
+        if (closedCorrection) {
+          if (correction.availableMinor <= 0 && correction.pendingDeductionMinor <= 0) {
+            throw new Error('This payroll period is closed or unavailable.');
+          }
+          if (!command.note.trim()) throw new Error('Enter a reason for the closed-period correction.');
+        }
         assertCoverage();
         if (ambiguous || (firstAdvance && limit.advanceDeductionMinor === undefined && !hasReconciliation)) {
           throw new Error('Reconcile historical salary advances before making another payroll payment.');
@@ -181,12 +194,15 @@ export async function commitPayroll(db: Firestore, clinicId: string, uid: string
         }
         const { amountMinor } = command;
         if (!whole(amountMinor) || (amountMinor === 0 && deduction === 0)
-          || amountMinor > limit.approvedMinor - limit.paidMinor || (deduction > 0 && outstanding < reserved)) {
+          || amountMinor > limit.approvedMinor - limit.paidMinor
+          || (closedCorrection && amountMinor > correction.availableMinor)
+          || (deduction > 0 && outstanding < reserved)) {
           throw new Error('The reviewed payout exceeds the amount available or has nothing to post.');
         }
         nextLimit = { ...limit, paidMinor: limit.paidMinor + amountMinor, deductionPosted: !!limit.deductionPosted || deduction > 0 };
         movement = { type: 'payout', direction: 'out', amount: amountMinor / 100, advanceDeductionMinor: deduction,
-          ...(deduction ? { advanceAllocations: allocateAdvances(deduction) } : {}), note: command.note.trim() };
+          ...(deduction ? { advanceAllocations: allocateAdvances(deduction) } : {}),
+          ...(closedCorrection ? { closedPeriodCorrection: true } : {}), note: command.note.trim() };
         break;
       }
       case 'reverse': {

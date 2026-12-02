@@ -122,7 +122,7 @@ export async function saveConsultationWithConnection(
       const item = reviewedServices && !isStockTreatment(line) ? reviewedServices.get(line.itemCode)
         : (await tx.get(fs.doc(db, 'clinics', clinicId, 'inventory', line.itemCode))).data();
       if (!item || item.itemCode !== line.itemCode) throw new Error(`${line.itemName} is no longer in the catalog.`);
-      if ((!line.noCharge && item.sellingPrice !== line.unitPrice) || item.category !== line.category || item.itemName !== line.itemName) {
+      if (item.sellingPrice !== line.unitPrice || item.category !== line.category || item.itemName !== line.itemName) {
         throw new Error(`The catalog changed for ${line.itemName}. Remove and add the line again to review the current item.`);
       }
       const current = inventoryFromDocument(line.itemCode, item);

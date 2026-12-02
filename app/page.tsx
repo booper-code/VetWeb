@@ -28,7 +28,6 @@ import { inventoryFromDocument, loadClinicScanPage, loadDemoClinicScanPage, load
 import { changeConsultation, saveConsultation } from '@/lib/consultations';
 import {
   buildConsultationRecord,
-  isStockTreatment,
   compareConsultationHistory,
   consultationChangeError,
   consultationValidationError,
@@ -924,7 +923,7 @@ export default function App() {
       publishConsultation(record);
       setInventory(previous => previous.map(item => changes.find(change => change.itemCode === item.itemCode) ?? item));
     } else {
-      const result = draft.treatments.some(isStockTreatment) && await usesTrustedInventory(clinicId, billingActor)
+      const result = draft.treatments.length > 0 && await usesTrustedInventory(clinicId, billingActor)
         ? await saveStockVisit(clinicId, billingActor, draft)
         : await saveConsultation({ clinicId, draft, ...billingActor });
       if (!mutationScope.isCurrent(workspaceGeneration)) return false;

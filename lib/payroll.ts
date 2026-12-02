@@ -77,6 +77,7 @@ export const entryFromData = (id: string, data: DocumentData): PayrollEntry => (
   hash: typeof data.hash === 'string' ? data.hash : '',
   ...(typeof data.advanceDeductionMinor === 'number' ? { advanceDeductionMinor: data.advanceDeductionMinor } : {}),
   ...(typeof data.reversesEntryId === 'string' ? { reversesEntryId: data.reversesEntryId } : {}),
+  ...(data.closedPeriodCorrection === true ? { closedPeriodCorrection: true } : {}),
   ...(Array.isArray(data.advanceAllocations) ? { advanceAllocations: data.advanceAllocations } : {}),
 });
 
@@ -211,6 +212,7 @@ export const canonicalEntry = (entry: Omit<PayrollEntry, 'id' | 'hash' | 'create
     entry.prevHash,
     ...(entry.advanceDeductionMinor !== undefined || entry.reversesEntryId
       ? [entry.advanceDeductionMinor ?? 0, entry.reversesEntryId ?? ''] : []),
+    ...(entry.closedPeriodCorrection ? [true] : []),
     ...(entry.advanceAllocations ? [entry.advanceAllocations.map(({ advanceId, minor }) => [advanceId, minor])] : []),
   ]);
 
@@ -516,6 +518,43 @@ export const payrollBalanceForPeriod = (
 
 export const currentPeriodEntries = (entries: PayrollEntry[], periodId: string): PayrollEntry[] =>
   entries.filter(entry => entry.periodId === periodId);
+
+export type ClosedPeriodCorrection = { availableMinor: number; pendingDeductionMinor: number };
+
+/** A closed period stays final, but reversing one of its payouts reopens only
+ *  that reversed cash amount (and its original deduction) for a recorded
+ *  correction. Valid installments are left untouched. */
+export const closedPeriodCorrectionState = (
+  period: Pick<PayrollPeriod, 'id' | 'status'>,
+  limit: PayrollPayoutLimit | undefined,
+  entries: PayrollEntry[],
+  staffId: string
+): ClosedPeriodCorrection => {
+  if (period.status !== 'closed' || !limit || limit.voided) {
+    return { availableMinor: 0, pendingDeductionMinor: 0 };
+  }
+  const remainingMinor = Math.max(limit.approvedMinor - limit.paidMinor, 0);
+  const byId = new Map(entries.map(entry => [entry.id, entry]));
+  let reversedMinor = 0;
+  let hasReversal = false;
+  for (const entry of entries) {
+    if (entry.staffId !== staffId || entry.periodId !== period.id || entry.type !== 'payout-reversal') continue;
+    hasReversal = true;
+    const original = entry.reversesEntryId ? byId.get(entry.reversesEntryId) : undefined;
+    if (!original?.closedPeriodCorrection) reversedMinor += payrollMinor(entry.amount);
+  }
+  let correctedMinor = 0;
+  for (const entry of entries) {
+    if (entry.staffId !== staffId || entry.periodId !== period.id || entry.type !== 'payout' || !entry.closedPeriodCorrection) continue;
+    const returnedMinor = entries.reduce((total, row) => row.type === 'payout-reversal' && row.reversesEntryId === entry.id
+      ? total + payrollMinor(row.amount) : total, 0);
+    correctedMinor += payrollMinor(entry.amount) - returnedMinor;
+  }
+  return {
+    availableMinor: Math.min(Math.max(reversedMinor - correctedMinor, 0), remainingMinor),
+    pendingDeductionMinor: hasReversal ? pendingPayrollDeduction(limit) : 0,
+  };
+};
 
 export const payBasisLabel = (basis: PayBasis): string =>
   basis === 'monthly' ? 'Monthly' : 'Daily';
