@@ -4,7 +4,8 @@ metadata:
   name: vetcloudpro-inventory
   annotations:
     run.googleapis.com/ingress: all
-    run.googleapis.com/invoker-iam-disabled: 'true'
+    # Keep IAM authentication on. The live pilot revision 00001-khl requires it;
+    # do not add invoker-iam-disabled without an approved connectivity change.
     run.googleapis.com/minScale: '0'
     run.googleapis.com/maxScale: '1'
 spec:
@@ -17,6 +18,9 @@ spec:
       containerConcurrency: 8
       timeoutSeconds: 30
       containers:
+        # The live pilot uses revision 00001-khl. Do not rebuild or replace it
+        # as part of the documentation cutover; use the recorded Artifact
+        # Registry digest only for a separately approved revision.
         - image: REPLACE_WITH_APPROVED_IMAGE_DIGEST
           ports:
             - containerPort: 8080
@@ -31,4 +35,4 @@ spec:
             - name: GOOGLE_CLOUD_PROJECT
               value: vetcloudpro
             - name: INVENTORY_LOT_APP_ORIGIN
-              value: https://REPLACE_WITH_APPROVED_APP_HOST
+              value: https://vetcloudpro-pilot.jmferrari16.workers.dev

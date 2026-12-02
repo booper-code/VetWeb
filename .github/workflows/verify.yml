@@ -34,6 +34,7 @@ jobs:
       - run: npm run test:rules
       - run: npm run test:images
       - run: npm run test:backup
+      - run: npm run test:production
       - run: npm run test:offline
       - run: npm run test:records
       - run: npm run test:workflows

@@ -35,6 +35,7 @@
     "test:images": "node --test tests/image-migration.test.mjs tests/image-service.test.mjs tests/image-service-hardening.test.mjs tests/image-service-body-limit.test.mjs tests/image-service-rate-limit.test.mjs tests/image-value.test.mjs",
     "migrate:images": "node scripts/migrate-patient-images.mjs",
     "test:backup": "node --test tests/image-backup.test.mjs tests/image-restore.test.mjs",
+    "test:production": "node --test tests/production-build-env.test.mjs",
     "backup:images": "node scripts/backup-referenced-images.mjs",
     "restore:images": "node scripts/restore-referenced-images.mjs"
   },
