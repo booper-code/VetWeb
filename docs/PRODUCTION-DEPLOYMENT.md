@@ -1,47 +1,60 @@
 # VetCloudPro production deployment and recovery
 
-Prepared from `df628cf`. **This is an approval-gated runbook.** Provisioning, live
-settings, deployments, and data operations below require separate approval.
-Run recovery drills with fictional records and isolated credentials.
+Last verified 2026-12-02 from `2053920`. **This is an approval-gated runbook.**
+Provisioning, live settings, deployments, and data operations below require
+separate approval. Recovery execution is owned by Session 2; do not duplicate
+its backup/restore work. The exact coordinated release is in
+[Production pilot cutover](PRODUCTION-CUTOVER.md).
+
+## Current verified state (2026-12-02)
+
+| Item | Verified state |
+| --- | --- |
+| Cloud Run | `vetcloudpro-inventory` exists in `vetcloudpro` / `asia-southeast1`; revision `00001-khl`; URL `https://vetcloudpro-inventory-2281264630.asia-southeast1.run.app`; IAM requires authentication (unauthenticated requests returned 403). |
+| Cloud Run origin | Revision env `INVENTORY_LOT_APP_ORIGIN=https://app.example.invalid`. This is still a placeholder, not the approved pilot origin. |
+| Pilot frontend | Approved hostname `https://vetcloudpro-pilot.jmferrari16.workers.dev`; **not serving** at 2026-12-02 05:20Z (HTTP 404, no `vetcloudpro-pilot` Worker). |
+| Isolated staging | `vetcloudpro-staging-6f819b`; web app `VetCloudPro Staging Web`; preview `https://vetcloudpro-staging-6f819b--phase3-rehearsal-nt9wadp2.web.app` returns 200 with **Isolated Firebase project**. |
+| Legacy staging | `https://vetcloudpro-staging.jmferrari16.workers.dev` still serves the older shared-backend export (Worker `d8098314…`). Retire or isolate before real records. |
+| Firestore | Deletion protection and PITR enabled. Daily 14-day and weekly 56-day schedules created `2026-12-02T01:01:58Z`; no native backup was listed at `05:14Z`. |
+| Indexes | All repo indexes are live; `consultations(patientId ASC, historySortAt DESC)` is `READY`. |
+| Rules | Live rules are older than current source; role predicates differ. See the cutover checklist. |
+| Production build | `build:production` now forces `NEXT_PUBLIC_CSV_IMPORT_RECEIPTS=0`; the previous build could inherit a set value. |
 
 ## Handoff: blockers and next steps
 
-**Production cutover is pending.** These are the blockers from the last
-read-only cloud check and local verification:
+**Production cutover is still pending.** The remaining blockers are:
 
-- Firestore deletion protection, PITR, and both native schedules are enabled
-  (read-only check, 2026-12-02). No native backup was listed yet. The fictional
+- **Cloud Run connectivity is unresolved.** The live service requires IAM
+  authentication, while the app sends a Firebase ID token directly; Cloud Run
+  IAM expects a Google OAuth identity. No trusted proxy exists. The service also
+  still uses the placeholder origin. Do not expose the service publicly as a
+  workaround; approve and implement a private connectivity design first.
+- **The pilot frontend is not deployed.** The approved hostname returns 404 and
+  no `vetcloudpro-pilot` Worker exists. It must be built from `out-production`
+  and deployed only after the Cloud Run connectivity gate is cleared.
+- **Live rules and the deployed image Worker are behind current source.** The
+  live rules and Worker predate the owner/member role change. Coordinate rules,
+  Worker, app and pending Viewer-invitation migration; the previously missing
+  index is now ready.
+- **Legacy shared staging still targets `vetcloudpro`.** The old Cloudflare
+  site must be isolated or retired before real clinic records. Use the isolated
+  `vetcloudpro-staging-6f819b` preview for rehearsals.
+- **The pilot hostname is absent from live allowlists.** Add it to Firebase Auth
+  authorized domains and the image Worker `ALLOWED_ORIGINS` only as an approved
+  cutover step. Verification emails use the current page URL as the continue
+  URL, so verification will fail from an unauthorized pilot origin.
+- **Recovery is a separate Session 2 workstream.** The fictional
   [independent restore rehearsal](RECOVERY-REHEARSAL.md) passed locally and
   covered cross-project import, a synthetic Auth password, private R2 delivery,
   and fixture ledger reconciliation in the cloud. A verified production copy
-  and the remaining recovery sign-off checks are still pending.
-- The live Firestore rules do not match this release, and the collection-scope
-  `consultations(patientId ASC, historySortAt DESC)` index is missing. Keep
-  legacy history readiness markers off until the index and data are verified.
-- No production Cloud Run endpoint was verified. The Node bundle ran locally,
-  but the Docker image has not been built. The final app hostname, service
-  origin and image Worker origin still need approval and matching Auth/CORS
-  configuration. Shared staging must be isolated from real clinic records.
-- Local checks covered the production offline shell and AI lock, staging
-  offline behavior, the Cloudflare dry run and Node endpoint smoke checks.
-  Next.js logged a nonfatal `theme.css` resolution warning; the two exports
-  emitted byte-identical CSS. A visit-selection browser test timed out on both
-  `df628cf` and the updated source. Hosted verification is still pending.
+  and [remaining sign-off checks](RECOVERY-REHEARSAL.md#cost-and-open-gates)
+  are still pending. Do not duplicate the recovery work from this runbook.
 
-**After separate deployment approval, in order:**
+**After separate deployment approval, in order:** follow
+[Production pilot cutover](PRODUCTION-CUTOVER.md). It records the exact owner,
+evidence gate, rollback and stop conditions for each step.
 
-1. Assign backup custodians, confirm the domains and budget, verify the first
-   `READY` native backup and an independent encrypted production copy, and
-   close the [remaining recovery sign-off checks](RECOVERY-REHEARSAL.md#cost-and-open-gates).
-2. Build and validate the `linux/amd64` image, record its digest, prepare Cloud
-   Run and Cloudflare, configure the Auth and image allowlists, and isolate
-   shared staging. Keep the AI assistant disabled.
-3. Apply the missing index and wait for `READY`. Coordinate the rules,
-   service, image Worker and UI release in a write-pause window. Verify both
-   trusted endpoints and offline reopening from the final origin before
-   enabling inventory lots for the pilot clinic.
-
-## Cost and recovery policy
+## Cost and recovery policy (recovery execution owned by Session 2)
 
 Size baseline, 2026-12-01: `vetcloudpro/(default)` is Firestore Standard in
 Singapore (`asia-southeast1`). Cloud Monitoring’s
@@ -49,6 +62,12 @@ Singapore (`asia-southeast1`). Cloud Monitoring’s
 daily maximum of **1,296,416 bytes (1.24 MiB)**. The
 [2026-12-02 read-only check](RECOVERY-REHEARSAL.md#production-read-only-check)
 records the current protection settings and backup availability.
+
+Verified 2026-12-02: deletion protection and PITR are enabled; daily and weekly
+backup schedules exist; no native backup was listed yet. PITR coverage began
+`2026-12-02T00:02:00Z`. Session 2 owns first-backup verification, the
+independent encrypted copy, Auth recovery material and the restore drill. This
+section records cost policy only; do not duplicate Session 2's recovery work.
 
 | Item | Pilot setting and projected USD cost |
 | --- | --- |
@@ -79,39 +98,57 @@ See [Firestore](https://firebase.google.com/docs/firestore/pricing),
 
    | Variable | Value |
    | --- | --- |
-   | `VETCLOUD_PRODUCTION_NODE_ORIGIN` | Approved Cloud Run HTTPS origin, with no path or trailing slash. The build derives the public `/inventory-lots` and `/payroll` URLs from this one value. |
-   | `VETCLOUD_PRODUCTION_IMAGE_ORIGIN` | Approved image Worker HTTPS origin, with no path or trailing slash. The build sets `NEXT_PUBLIC_IMAGE_WORKER_URL` from this value. |
+   | `VETCLOUD_PRODUCTION_NODE_ORIGIN` | Live Cloud Run HTTPS origin: `https://vetcloudpro-inventory-2281264630.asia-southeast1.run.app`, with no path or trailing slash. The build derives `/inventory-lots` and `/payroll` from this value. Do not build until the Cloud Run connectivity gate is cleared. |
+   | `VETCLOUD_PRODUCTION_IMAGE_ORIGIN` | Live image Worker HTTPS origin: `https://vetcloudpro-images.jmferrari16.workers.dev`, with no path or trailing slash. The build sets `NEXT_PUBLIC_IMAGE_WORKER_URL` from this value. |
    | `NEXT_PUBLIC_FIREBASE_STAGING_CONFIG` | Unset, including in production `.env*` files. The production SDK configuration is `vetcloudpro`. |
-   | `NEXT_PUBLIC_CSV_IMPORT_RECEIPTS` | Leave off unless receipt history is explicitly approved. |
+   | `NEXT_PUBLIC_CSV_IMPORT_RECEIPTS` | Forced to `0` by `build:production`; do not set it. Receipt history is not approved for the pilot. |
 
 2. `npm run build:production` produces `out-production/`. Run
+   `npm run test:production` and
    `node --test tests/production-static.browser.test.mjs`. The build enforces
-   the production AI lock and clears the assistant-tools URL. Do not publish
-   the assistant-tools Worker or provision provider keys. Normal and staging
-   builds keep their existing behavior. The production artifact includes the
-   anonymous offline shell, its revalidation headers, and `noindex`.
-3. Build the existing Node service as a container:
-   `docker build --platform linux/amd64 -f deploy/inventory.Dockerfile -t vetcloudpro-inventory:local .`.
-   The [Cloud Run manifest](../deploy/cloud-run.inventory.yaml) requires an
-   approved image digest and exact frontend origin. Use the dedicated
-   `vetcloudpro-inventory` service account with Firestore read/write access
-   (`roles/datastore.user`) and `firebaseauth.users.get` for revoked-token
-   checks (custom role where supported, otherwise `roles/firebaseauth.viewer`).
-   Admin SDK access bypasses Firestore rules and is not clinic-scoped by IAM;
-   the service enforces clinic authorization.
-   Use attached credentials and platform `PORT`. The HTTPS service accepts
-   browser requests at ingress and authorizes Firebase bearer tokens and
-   clinic membership in the application. Do not send token or request-body
-   contents to logs. Keep Artifact Registry retention for current and known-good
-   deployable digests; expire older images under an approved policy.
+   the production AI lock, clears the assistant-tools URL, and forces receipt
+   history off. Do not publish the assistant-tools Worker or provision provider
+   keys. Normal and staging builds keep their existing behavior. The production
+   artifact includes the anonymous offline shell, its revalidation headers, and
+   `noindex`.
+3. **Do not rebuild the existing Node service for this cutover.** It is already
+   deployed as revision `00001-khl`. The service is IAM-protected, so browser
+   Firebase bearer tokens do not reach the application; see the connectivity
+   gate in [Production pilot cutover](PRODUCTION-CUTOVER.md). If a replacement
+   revision is separately approved, build
+   `docker build --platform linux/amd64 -f deploy/inventory.Dockerfile -t vetcloudpro-inventory:local .`
+   and use the dedicated `vetcloudpro-inventory` service account with Firestore
+   read/write access (`roles/datastore.user`) and `firebaseauth.users.get` for
+   revoked-token checks (custom role where supported, otherwise
+   `roles/firebaseauth.viewer`). Admin SDK access bypasses Firestore rules and
+   is not clinic-scoped by IAM; the service enforces clinic authorization.
+   Use attached credentials and platform `PORT`. Do not send token or
+   request-body contents to logs. Keep Artifact Registry retention for current
+   and known-good deployable digests; expire older images under an approved
+   policy.
 
-## Establish recovery before exposing production
+## Recovery reference (execution owned by Session 2)
 
-- Verify PITR coverage and the first `READY` native backup for `(default)`.
-  Record its snapshot time, expiry, size, and document count; an enabled
-  schedule is not a recovery point. Keep database and backup deletion
-  privileges out of routine app and backup identities. Deletion protection
-  does not prevent document deletes.
+**Do not duplicate recovery work.** Session 2 owns first-backup verification,
+the independent encrypted copy, Auth recovery material, R2 inventory/object
+copy and the restore drill. The cutover gate is Session 2's recorded sign-off.
+The commands below are retained as reference only.
+
+- Firestore deletion protection and PITR are already enabled, and daily/weekly
+  schedules exist (verified 2026-12-02). Verify with Session 2 that the first
+  native backup is `READY` and PITR coverage is adequate. Record the backup's
+  snapshot time, expiry, size, and document count. If a schedule is missing in a
+  future rebuild, use the reference commands:
+
+  ```sh
+  gcloud firestore databases update --project=vetcloudpro --database='(default)' --delete-protection --enable-pitr
+  gcloud firestore backups schedules create --project=vetcloudpro --database='(default)' --recurrence=daily --retention=14d
+  gcloud firestore backups schedules create --project=vetcloudpro --database='(default)' --recurrence=weekly --day-of-week=SUN --retention=56d
+  ```
+
+  If a schedule already exists, compare and update it rather than creating a
+  duplicate. Keep database and backup deletion privileges out of routine app
+  and backup identities. Deletion protection does not prevent document deletes.
 - **Weekly independent copy:** Assign an operator and a deputy. Pause clinic
   writes (including trusted service writes), Auth roster changes, and image
   changes long enough to establish and record a common recovery cutoff. Start
@@ -154,69 +191,40 @@ See [Firestore](https://firebase.google.com/docs/firestore/pricing),
 
 ## Release and rollback
 
-1. After approval, set up the Cloud Run service in `asia-southeast1` from the
-   reviewed manifest and immutable image digest. Add the final hostname to
-   Firebase Auth authorized domains, and the exact app origin to the image
-   Worker allowlist. Keep the R2 binding and signing secret intact. Isolate or
-   retire any staging frontend that targets `vetcloudpro`.
-2. Apply the reviewed [indexes](../firestore.indexes.json) to `vetcloudpro` and
-   wait for all to be ready. Do not mark legacy history ready without a verified
-   backfill. In a write-pause window, ensure the service and Worker are ready,
-   publish the matching [rules](../firestore.rules), then publish the frontend
-   via `wrangler.production.jsonc` and bind the approved custom domain.
-   Keep the staging artifact and configuration separate. Ask staff to finish
-   pending work and close all app tabs so the new service worker can activate.
-3. Verify sign-in/verification/reset links, CORS, images, frontend headers,
-   offline reopening and read-only behavior, and both trusted endpoints on
-   disposable records. Confirm AI remains off. Activate `inventoryLotsEnabled`
-   only after the matching rules and service are verified.
-4. Record frontend deployment ID, Cloud Run revision/digest, Worker versions,
-   ruleset, indexes and backup timestamp. On regression, pause writes and
-   reconcile uncertain operations by their original IDs. Restore compatible
-   frontend and Worker versions and route Cloud Run traffic to a compatible
-   revision. If prior builds cannot handle posted stock or payroll, keep the
-   newer data contract and fix forward. Rollbacks do not revert data; preserve
-   verified-email admission rules and never disable protection or revert rules
-   just to make an older UI work.
+The authoritative exact sequence, owners, evidence gates and stop conditions are
+in [Production pilot cutover](PRODUCTION-CUTOVER.md). High-level order:
 
-## Restore rehearsal and sign-off
+1. Obtain Session 2 recovery sign-off; do not duplicate recovery.
+2. Isolate or retire the legacy shared staging site. Confirm the isolated
+   `vetcloudpro-staging-6f819b` preview is the only rehearsal target.
+3. Coordinate the Firestore rules, image Worker and app role migration. The
+   current live rules and Worker predate the owner/member change; indexes are
+   already `READY`. Do not enable inventory lots until the service and rules are
+   verified.
+4. Resolve Cloud Run connectivity without exposing the service publicly. The
+   live revision is IAM-protected and its app origin is still
+   `https://app.example.invalid`; see the checklist.
+5. Build `out-production` with the approved origins, deploy the
+   `vetcloudpro-pilot` Worker, bind the approved hostname, and add it to Auth
+   and image Worker allowlists.
+6. Verify sign-in/verification/reset links, CORS, images, frontend headers,
+   offline reopening, inventory/payroll authorization and AI-off on disposable
+   records.
+7. Record frontend deployment ID, Cloud Run revision/digest, Worker versions,
+   ruleset, indexes, Session 2 recovery sign-off and timestamps.
 
-See the [rehearsal results and operator runbook](RECOVERY-REHEARSAL.md) for
-local evidence, estimated costs, and hosted sign-off gaps.
+On regression, pause writes and reconcile uncertain operations by their
+original IDs. Restore compatible frontend and Worker versions and route Cloud
+Run traffic to a compatible revision. If prior builds cannot handle posted stock
+or payroll, keep the newer data contract and fix forward. Rollbacks do not
+revert data; preserve verified-email admission rules and never disable
+protection or revert rules just to make an older UI work.
 
-1. Use an empty, isolated destination with no production routing or messaging.
-   For localized errors use a reviewed PITR read and targeted repair after
-   comparison. A native backup restores to a new database **in the source
-   project**; rehearse that path with a fictional backup in a disposable
-   project. To exercise cross-project recovery, decrypt the independent copy,
-   verify its manifest, upload its intact
-   export prefix to a private bucket in the recovery project, and run its
-   managed import. Apply and verify rules and indexes independently.
-   The app, Node service and image Worker target the default database;
-   a named restore is an inspection target, not an app cutover. For an app-level
-   independent drill, import into an isolated project’s `(default)` and point
-   the UI, Auth, Node and image Worker together at that project and test bucket.
-   The existing staging override suppresses app image integration; verify the
-   isolated Worker separately or use a reviewed recovery-only build for the full
-   app check. A real cutover to a replacement default database needs a separately
-   approved target/build or a reviewed, selective repair of the current database.
-2. **Authentication:** restore representative fictional owner, editor and viewer
-   accounts with original UIDs. Match clinic and user-side membership records,
-   verification/disabled states and permissions. Verify sign-in, accepted
-   invitation and reset links against controlled mailboxes, including rejection
-   of outsiders and revoked users. Treat sessions as requiring reauthentication.
-3. **Images:** copy objects to the private recovery bucket under their original
-   keys. Compare counts, sizes and SHA-256 for all restored files; open a patient
-   record and verify signed URLs resolve for members and new URLs are denied to
-   outsiders. Include an unreferenced object and test signed URL expiration.
-4. **Financial records:** compare document IDs and types; reconcile charges,
-   settlements, reversals, receipts, end-of-day totals, payroll advances,
-   payouts, balances, and ledger heads, sequence numbers and hashes. Verify
-   inventory lot quantities and linked stock returns, and verify audit head
-   continuity. Rehearse one retry with the original operation ID and confirm no
-   duplicate payment, payout or stock movement.
-5. Record measured recovery time, data-loss window, export and restore costs,
-   and all discrepancies. Leave production untouched during the drill.
-   During a real incident, pause both direct client writes and privileged
-   service writes; retain the incident database, reconcile post-cutoff changes,
-   and reopen only after checks and separate approval.
+## Recovery sign-off (Session 2)
+
+Recovery is not part of this cutover checklist. Record Session 2's measured
+coverage, RTO/RPO, independent-copy and Auth recovery evidence, and its explicit
+sign-off. If Session 2 reports an unresolved gap, block the cutover. Do not run
+duplicate exports, copies or restore drills from this session. See the
+[rehearsal evidence and operator runbook](RECOVERY-REHEARSAL.md),
+[Clinic recovery](CLINIC-RECOVERY.md), and [Image backup](IMAGE-BACKUP.md).

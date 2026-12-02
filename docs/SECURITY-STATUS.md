@@ -48,8 +48,11 @@ live `GET` returned `200` with the TEST STAGING warning, and a CORS `OPTIONS`
 preflight returned `204` reflecting the exact staging origin (not a wildcard).
 See `docs/STAGING.md` for the build/deploy procedure and caveats.
 
-Staging uses the **shared existing Firebase backend**. It is not an isolated
-data environment; use fictional records only. The ordinary Next build remains
+The **legacy shared Cloudflare staging site** uses the existing `vetcloudpro`
+Firebase backend; it is not an isolated data environment. The separate
+`vetcloudpro-staging-6f819b` preview is isolated. Use fictional records only on
+both, and retire or isolate the legacy site before real clinic data. See
+`docs/STAGING.md` and `docs/PRODUCTION-CUTOVER.md`. The ordinary Next build remains
 the default and `build:staging` is an opt-in static export.
 
 ## Dependency review (updated 2026-12-01)

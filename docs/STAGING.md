@@ -1,21 +1,32 @@
 # Test staging
 
-URL: <https://vetcloudpro-staging.jmferrari16.workers.dev>
+There are two different staging systems. Do not confuse them.
 
-This is a static Next.js export served through Cloudflare Workers Static Assets,
-not a Next.js SSR server or a Pages Functions backend. Static asset serving does
-not require a Workers Paid plan. No subscription upgrade was performed.
+| System | URL | Firebase project | Status and use |
+| --- | --- | --- | --- |
+| Legacy shared Cloudflare staging | <https://vetcloudpro-staging.jmferrari16.workers.dev> | `vetcloudpro` (shared with production) | Old Worker `d8098314…`; serves the TEST STAGING banner; fictional records only. Retire or isolate before real clinic data. |
+| Isolated Firebase preview | <https://vetcloudpro-staging-6f819b--phase3-rehearsal-nt9wadp2.web.app> | `vetcloudpro-staging-6f819b` | Current hosted rehearsal target. Verified 2026-12-02: HTTP 200 and **Isolated Firebase project**. Use fictional accounts and records only. |
 
-**The site uses the existing `vetcloudpro` Firebase project and private image
-Worker. It is not a separate database environment. Use fictional test accounts
-and records only.** The public login page has a test-staging warning and
-no-index headers. These are not access controls or a compliance guarantee.
+The legacy site is a static Next.js export served through Cloudflare Workers
+Static Assets, not a Next.js SSR server or a Pages Functions backend. Static
+asset serving does not require a Workers Paid plan. No subscription upgrade was
+performed. **The legacy site uses the existing `vetcloudpro` Firebase project
+and private image Worker. It is not a separate database environment.** The
+public login page has a test-staging warning and no-index headers. These are not
+access controls or a compliance guarantee.
+
+The isolated preview is the correct hosted rehearsal target. It has its own
+`vetcloudpro-staging-6f819b` Auth and Firestore project and does not use
+production data. The approved production pilot hostname
+`https://vetcloudpro-pilot.jmferrari16.workers.dev` is not a staging site; it
+was not serving at 2026-12-02 05:20Z (HTTP 404) and is handled in
+[Production pilot cutover](PRODUCTION-CUTOVER.md).
 
 The existing application owner is retained. Test credentials are held privately
 outside this repository; never copy them into this document or a CI secret
 unless an explicit, reviewed automation setup requires it.
 
-## Isolated Firebase preview
+## Isolated Firebase preview setup
 
 For hosted tests, use the separate `vetcloudpro-staging-6f819b` project. It has a registered **VetCloudPro Staging Web** app, email/password Auth, and Firestore in Singapore. Set `NEXT_PUBLIC_FIREBASE_STAGING_CONFIG` to the app's JSON web SDK configuration before building with `npm run build:staging`. Get it by app ID with the Firebase CLI and explicitly select the staging project. Do not use a service account key as web configuration.
 
@@ -55,7 +66,7 @@ After verifying that the export shows **Isolated Firebase project**, publish it 
 npx firebase-tools@15.36.0 hosting:channel:deploy checkout --expires 30d --project vetcloudpro-staging-6f819b --config firebase.staging.json
 ```
 
-This does not update the shared site above. The preview URL is shareable, not access-controlled; do not enter real clinic records.
+This does not update the legacy shared site above. The preview URL is shareable, not access-controlled; do not enter real clinic records.
 
 For the payroll and checkout release, build and verify the isolated export
 before changing the backend. Publish the matching Firestore rules first, then
@@ -129,8 +140,11 @@ The public variable is embedded into the generated app. Rebuild after changes.
 `output: export` and generates `out/_headers`. New features requiring server
 runtime APIs will need a different deployment plan.
 
-The image Worker allows this exact staging origin. Firebase's authorized domains
-also include its hostname for verification-email continue URLs. Existing domains
+The image Worker currently allows the exact legacy staging origin. The approved
+pilot origin `https://vetcloudpro-pilot.jmferrari16.workers.dev` is **not** in its
+live allowlist yet; add it only as an approved cutover step. Firebase's
+authorized domains also include the legacy staging hostname for
+verification-email continue URLs, but not the pilot hostname. Existing domains
 were preserved; do not use wildcards or replace the domain list on future edits.
 
 ## Release verification — 2026-11-27
