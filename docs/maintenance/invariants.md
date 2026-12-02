@@ -22,7 +22,9 @@ and tests while the matching production gate is still open.
   the sole owner account. Any transfer needs a separate, explicit instruction.
 - **Owner-only data lives in owner-only collections.** Rules cannot hide a field
   inside a document the member can read. Pay rates, frozen compensation snapshots,
-  and audit enumeration therefore use separate owner-only collections and checks.
+  payroll periods, payout limits, payroll summaries, reservations, the ledger,
+  ledger metadata, and audit enumeration therefore use separate owner-only
+  collections and checks.
 - **Current roles are transitional.** Source normalizes to `owner` and `member`;
   stored `editor` and `viewer` normalize to `member`. The current rules helper
   accepts all four values as writable. Do not describe `viewer` as read-only, and
@@ -143,11 +145,15 @@ and tests while the matching production gate is still open.
   new pay.
 - **Advances and deductions remain distinguishable.** Payments apply to the oldest
   outstanding advance first; reversals restore the original allocations.
-- **Pay rates are owner-only.** Roster editing, payroll financial workflows, and
-  compensation confidentiality are separate permissions. Payroll financial
-  workflows remain member-authorized pending an explicit clinic permission-policy
-  decision; rates, pay basis, and frozen gross compensation stay in owner-only
-  documents.
+- **Payroll administration is owner-only.** Members retain staff roster access and
+  ordinary clinic work. Pay rates, pay basis, frozen gross compensation, payroll
+  periods, approvals and previews, advances, payouts, reversals, corrections,
+  payout limits, summaries, reservations, ledger, and ledger metadata are
+  owner-only in the app, Firestore rules, and the trusted `/payroll` service.
+  Member-accessible reports, JSON exports, and service responses omit or deny
+  compensation and payroll-administration data. Audit metadata remains readable to
+  members but records only actor, time, action, entity, and revision — never a
+  rate, gross, or amount.
 - **Accounting policy is an external decision.** Written clinic approval is
   required for closed-period correction policy. Do not infer it from code.
 - **Reconcile legacy data before switching a clinic.** Back up ledger, limits,

@@ -964,9 +964,12 @@ service cloud.firestore {
         return /databases/$(database)/documents/clinics/$(clinicId)/payrollPeriods/$(periodId)/payoutState/summary;
       }
 
+      // Payroll administration is owner-only: periods, approvals, ledger,
+      // advances, payouts, reversals and corrections. Members retain the staff
+      // roster and ordinary clinic work.
       match /payrollPeriods/{periodId} {
-        allow read: if isClinicMember(clinicId);
-        allow create: if isClinicMember(clinicId)
+        allow read: if isClinicOwner(clinicId);
+        allow create: if isClinicOwner(clinicId)
           && request.resource.data.keys().hasAll(['startDate', 'endDate', 'status', 'createdAt'])
           && request.resource.data.keys().hasOnly(['startDate', 'endDate', 'status', 'createdAt', 'revision'])
           && request.resource.data.startDate is string
@@ -975,7 +978,7 @@ service cloud.firestore {
           && request.resource.data.status == 'open'
           && request.resource.data.createdAt == request.time
           && auditedMutation('payrollPeriods', periodId);
-        allow update: if isClinicMember(clinicId)
+        allow update: if isClinicOwner(clinicId)
           && resource.data.status == 'open'
           && request.resource.data.status == 'closed'
           && request.resource.data.closedAt == request.time
@@ -985,17 +988,17 @@ service cloud.firestore {
         allow delete: if false;
 
         match /payoutState/{summaryId} {
-          allow get: if summaryId == 'summary' && isClinicMember(clinicId);
+          allow get: if summaryId == 'summary' && isClinicOwner(clinicId);
           allow write: if false;
         }
 
         match /payoutLimits/{staffId} {
-          allow read: if isClinicMember(clinicId);
+          allow read: if isClinicOwner(clinicId);
           allow write: if false;
         }
 
         // Approved gross compensation and the rate/basis used to calculate it
-        // stay owner-only. Financial payout limits remain member-readable.
+        // stay owner-only alongside the payout limit that references them.
         match /compensations/{staffId} {
           allow read: if isClinicOwner(clinicId);
           allow write: if false;
@@ -1003,18 +1006,18 @@ service cloud.firestore {
       }
 
       match /payrollReconciliations/{staffId} {
-        allow get: if isClinicMember(clinicId);
+        allow get: if isClinicOwner(clinicId);
         allow write: if false;
       }
 
       // The trusted payroll transaction maintains the append-only ledger and head.
       match /payrollMeta/{metaId} {
-        allow read: if isClinicMember(clinicId);
+        allow read: if isClinicOwner(clinicId);
         allow write: if false;
       }
 
       match /payrollLedger/{entryId} {
-        allow read: if isClinicMember(clinicId);
+        allow read: if isClinicOwner(clinicId);
         allow write: if false;
       }
     }

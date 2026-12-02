@@ -55,7 +55,7 @@ export const Sidebar = ({
 
   const clinicItems: NavItem[] = [
     ...(aiEnabled ? [{ id: 'laboratory', label: 'Laboratory & AI', icon: TestTube }] : []),
-    { id: 'staff', label: 'Staff & Payroll', icon: Briefcase },
+    { id: 'staff', label: isDemo || currentClinicRole === 'owner' ? 'Staff & Payroll' : 'Staff', icon: Briefcase },
   ];
 
   const adminItems: NavItem[] = [

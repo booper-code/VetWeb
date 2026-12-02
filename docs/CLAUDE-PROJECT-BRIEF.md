@@ -135,16 +135,19 @@ Do not assume a menu label proves its entire intended business workflow exists.
 
 ## 4. Roles and permissions
 
-Current application roles are **owner, editor and viewer**, not separate
-receptionist/veterinarian/cashier roles.
+Current application roles are **owner and member**; stored `editor` and `viewer`
+values normalize to member. They are not separate receptionist/veterinarian/
+cashier roles.
 
 - All members can read the clinic's permitted patient/schedule/inventory data.
-- Owners/editors can perform permitted clinical, scheduling and inventory writes
-  online. A future daily-entry or AI workflow must obey the same restrictions.
-- Viewers must not gain writes through alternate screens, imports, hotkeys or AI.
+- Owners and members can perform permitted clinical, scheduling and inventory
+  writes online. A future daily-entry or AI workflow must obey the same
+  restrictions.
 - Owners manage memberships/invitations/ownership, clinic-wide AI settings and
-  upload pause. Pay profiles/payroll and audit-event enumeration are owner-only.
-- Roster editing and payroll administration are not the same permission.
+  upload pause. Pay profiles, payroll administration, and audit-event enumeration
+  are owner-only.
+- Roster editing and payroll administration are not the same permission. Members
+  retain roster access and everyday clinic work.
 - Financial void/refund permissions and any new staff-specific role model are
   policy decisions, not permission changes to slip into a UI redesign.
 - Hiding a button is not authorization. Firestore rules enforce access; secret

@@ -108,14 +108,19 @@ is not approved for the production pilot.
 ## ADR-07 — Append-only payroll ledger with a hash chain
 
 **Decision:** Keep payroll periods, payout limits, and an append-only
-hash-chained ledger. Post money movements through the trusted service. A closed
-period stays closed except for a narrow reversed-payout correction.
+hash-chained ledger. Payroll administration is owner-only: periods, approvals
+and previews, advances, payouts, reversals, and corrections require the clinic
+Owner in the app, Firestore rules, and the trusted service. Members retain staff
+roster access. Post money movements through the trusted service. A closed period
+stays closed except for a narrow reversed-payout correction.
 
 **Why:** Payroll is the highest-consequence financial workflow. Rewriting or
 deleting entries would destroy the audit trail.
 
 **Consequence:** Corrections require a reason and preserve the original. Advances
-and deductions remain distinguishable. Legacy payroll data requires
+and deductions remain distinguishable. Pay rates, compensation snapshots, and
+payroll administration data are not readable by members. Member reports, exports,
+and service responses exclude or deny them. Legacy payroll data requires
 reconciliation before switching a clinic. Accounting policy is an external
 decision, not something the code can assume.
 

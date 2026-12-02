@@ -248,8 +248,7 @@ export type PayrollCommand =
   | { action: 'entry'; staffId: string; periodId: string; operationId: string; type: ManualPayrollType; direction: 'in' | 'out'; amountMinor: number; note: string }
   | { action: 'reverse'; entryId: string; note: string }
   | { action: 'void'; staffId: string; periodId: string; note: string }
-  | { action: 'reconcile-advances'; staffId: string; amountMinor: number; note: string }
-  | { action: 'preview'; staffId: string; periodId: string };
+  | { action: 'reconcile-advances'; staffId: string; amountMinor: number; note: string };
 
 export function pendingPayrollDeduction(limit: PayrollPayoutLimit) {
   return limit.voided || limit.deductionPosted ? 0 : limit.advanceDeductionMinor ?? 0;
@@ -332,19 +331,6 @@ export const watchPayrollCompensations = async (
     })));
   }, onError);
 };
-
-export type PayrollLimitPreview = {
-  approvedMinor: number; paidMinor: number; unassignedMinor: number; advanceMinor: number;
-};
-
-/** Members keep their existing payroll authority but never read the pay
- *  profile. The trusted service computes the cash limit they are approving. */
-export const previewPayrollLimit = async (
-  clinicId: string,
-  periodId: string,
-  staffId: string,
-  actor: PayrollActor
-): Promise<PayrollLimitPreview> => sendPayroll(clinicId, actor, { action: 'preview', staffId, periodId });
 
 export const confirmPayrollPayoutLimit = async (
   clinicId: string,

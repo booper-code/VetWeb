@@ -110,13 +110,14 @@ this source. Treat role semantics as a coordinated migration, not a UI-only
 change. See [`invariants.md`](invariants.md#authorization-and-roles) and
 [`production.md`](production.md).
 
-Owner-only capabilities include team and invitation management, pay profiles and
-their frozen compensation snapshots, the clinic-wide AI switch, image upload
-pause, audit enumeration, and ownership transfer. Payroll financial workflows
-remain available to members until an explicit clinic permission-policy decision.
-Members perform ordinary clinical, scheduling, inventory, and billing writes. A
-member may be an editor by another name; there is no separate receptionist,
-veterinarian, or cashier role.
+Owner-only capabilities include team and invitation management, pay profiles,
+frozen compensation snapshots, payroll periods, approvals and previews, advances,
+payouts, reversals, corrections, the clinic-wide AI switch, image upload pause,
+audit enumeration, and ownership transfer. Payroll administration is owner-only
+in the app, Firestore rules, and the trusted `/payroll` service. Members retain
+staff roster access and perform ordinary clinical, scheduling, inventory, and
+billing writes. A member may be an editor (or legacy viewer) by another name;
+there is no separate receptionist, veterinarian, or cashier role.
 
 ## Firestore data model
 
@@ -130,7 +131,7 @@ All clinic data is under `clinics/{clinicId}`. The main collections are:
 | Scheduling | `appointments/{appointmentId}` |
 | Inventory | `inventory/{itemId}`, `inventory/{itemId}/lots/{lotId}`, `inventoryLotOperations/{operationId}`, `inventoryImportReceipts/{itemId}` |
 | Billing | `billingEntries/{entryId}`, `billingStockReturns/{entryId}`, `patientVisitBilling/{patientId}`, `billingPaymentRecovery/{uid}/patients/{patientId}` |
-| Payroll | `staff/{staffId}`, `payProfiles/{staffId}`, `payrollPeriods/{periodId}`, `payrollLedger/{entryId}`, `payrollMeta/ledger`, `payoutLimits/{staffId}`, `payoutState/{summaryId}`, `payrollReconciliations/{staffId}` |
+| Payroll | Member-readable roster `staff/{staffId}`; owner-only `payProfiles/{staffId}`, `payrollPeriods/{periodId}` (with `payoutLimits/{staffId}`, `payoutState/{summaryId}`, and `compensations/{staffId}`), `payrollLedger/{entryId}`, `payrollMeta/ledger`, and `payrollReconciliations/{staffId}` |
 | Audit | `auditHeads/{headId}`, `auditEvents/{eventId}` |
 | Workspace config | `workspaceConfig/consultationHistory` |
 

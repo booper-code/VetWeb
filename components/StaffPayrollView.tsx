@@ -40,7 +40,6 @@ import {
   loadPayrollReservations,
   payrollBalanceForPeriod,
   pendingPayrollDeduction,
-  previewPayrollLimit,
   PayrollPayoutLimitError,
   saveStaffMember,
   sendPayroll,
@@ -160,11 +159,11 @@ export const StaffPayrollView = ({
   isCurrent: () => boolean;
   triggerToast: (msg: string) => void;
 }) => {
-  // Financial payroll workflows remain available to members. Raw compensation
-  // (rates, basis, frozen gross) is owner-only.
-  const canManagePayroll = role !== null && !isDemo;
+  // Payroll administration, including rates and frozen gross, is owner-only.
+  // Members keep the staff roster and ordinary clinic work.
+  const canManagePayroll = role === 'owner' && !isDemo;
   const canViewCompensation = role === 'owner' && !isDemo;
-  const canEditRoster = isDemo || canManagePayroll;
+  const canEditRoster = isDemo || role !== null;
   const payrollActor = { uid: user?.uid ?? '', isCurrent };
 
   const [staff, setStaff] = useState<StaffMember[]>([]);
@@ -599,20 +598,15 @@ export const StaffPayrollView = ({
     setError('');
     setIsWorking(true);
     try {
-      let preview: { approvedMinor: number; paidMinor: number; unassignedMinor: number; advanceMinor: number };
-      if (canViewCompensation) {
-        const local = payrollBalanceForPeriod(profiles[member.id], selectedPeriod, entries, member.id);
-        if (local.approvedMinor === null) {
-          setError('Set a valid pay rate before confirming the payout limit.');
-          return;
-        }
-        preview = {
-          approvedMinor: local.approvedMinor, paidMinor: local.paidMinor,
-          unassignedMinor: local.unassignedMinor, advanceMinor: Math.round(local.advance * 100)
-        };
-      } else {
-        preview = await previewPayrollLimit(clinicId, selectedPeriod.id, member.id, payrollActor);
+      const local = payrollBalanceForPeriod(profiles[member.id], selectedPeriod, entries, member.id);
+      if (local.approvedMinor === null) {
+        setError('Set a valid pay rate before confirming the payout limit.');
+        return;
       }
+      const preview = {
+        approvedMinor: local.approvedMinor, paidMinor: local.paidMinor,
+        unassignedMinor: local.unassignedMinor, advanceMinor: Math.round(local.advance * 100)
+      };
       if (!isCurrent() || preview.approvedMinor - preview.paidMinor <= 0) return;
       const { appliedMinor, reservedAdvanceMinor } = preview.unassignedMinor > 0 || preview.advanceMinor > 0
         ? await loadPayrollReservations(clinicId, member.id, payrollActor)
@@ -775,9 +769,14 @@ export const StaffPayrollView = ({
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 ref={payrollHeading} tabIndex={-1} className="text-2xl font-bold text-content-heading">Staff &amp; Payroll</h2>
+          <h2 ref={payrollHeading} tabIndex={-1} className="text-2xl font-bold text-content-heading">
+            {canManagePayroll || isDemo ? 'Staff & Payroll' : 'Staff'}
+          </h2>
           <p className="text-content-hint font-medium">
-            {clinicName || 'Clinic'} roster, pay rates, advances, and an append-only payroll ledger.
+            {clinicName || 'Clinic'} {canManagePayroll
+              ? 'roster, pay rates, advances, and an append-only payroll ledger.'
+              : isDemo ? 'roster. Payroll history needs a real clinic.'
+                : 'clinic roster. Payroll administration is owner-only.'}
           </p>
         </div>
         {canEditRoster && (
@@ -1209,7 +1208,7 @@ export const StaffPayrollView = ({
                       const canReviewPayout = !!limit && (selectedPeriodIsOpen
                         ? (remaining ?? 0) > 0 || !!awaitingDeduction
                         : canCorrectClosed);
-                      const needsHistoricalReview = role === 'owner' && entries.some(entry => entry.staffId === member.id && entry.type === 'advance')
+                      const needsHistoricalReview = canManagePayroll && entries.some(entry => entry.staffId === member.id && entry.type === 'advance')
                         && !entries.some(entry => entry.staffId === member.id && entry.type === 'advance-reconciliation')
                         && ((limit && limit.advanceDeductionMinor === undefined)
                           || entries.some(entry => entry.staffId === member.id && entry.type === 'payout' && entry.advanceDeductionMinor === undefined));
@@ -1439,7 +1438,7 @@ export const StaffPayrollView = ({
       ) : (
         <div className="rounded-2xl border border-outline-soft bg-panel px-6 py-5 text-sm text-content-hint flex items-center gap-2">
           <BadgeCheck className="w-4 h-4 text-content-faint" />
-          Payroll requires a connected clinic.
+          {isDemo ? 'Payroll history needs a real clinic.' : 'Payroll administration is owner-only.'}
         </div>
       )}
     </div>

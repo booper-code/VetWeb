@@ -169,7 +169,7 @@ the repository tools.
 
 | Artifact | Covers | Does not cover |
 | --- | --- | --- |
-| Clinic JSON export (v2) | Clinic, members, invitations, patients, inventory and lots, consultations, appointments, billing, staff, pay profiles, payroll, audit, corrections, stock returns | User-side membership index, import receipts, Auth users, image bytes, rules, indexes; paged, not point-in-time |
+| Clinic JSON export (v2) | Clinic, members, invitations, patients, inventory and lots, consultations, appointments, billing, staff, audit, corrections, stock returns; pay profiles and payroll only in an Owner export | Member exports omit owner-only payroll collections. No user-side membership index, import receipts, Auth users, image bytes, rules, indexes; paged, not point-in-time |
 | Referenced-image tools | Images named by a clinic JSON export, with hashes | Unreferenced/orphan objects; does not rewrite references |
 | Full-bucket R2 tool | Every object, original keys, sizes, content types, SHA-256 | Firestore/Auth; encryption/custody are separate |
 | Full recovery set | Typed Firestore export/backup, Auth recovery plan, R2 bytes, matching app/rules/indexes/Worker config | Must be verified; coverage gaps must be explicit |

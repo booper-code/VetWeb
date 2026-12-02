@@ -31,7 +31,7 @@ interchangeable. A passing local build does not close a live gate.
 | Inventory catalogue | **Verified** on emulator and browser checks | Visit and checkout pickers load the next catalog page without losing selections or drafts; exercised in Chromium with 51 fictional catalog records. Lot and return history remains available. |
 | Inventory lots and expiry | **Implemented and isolated-verified; not activated in production** | FEFO, receipts, dispensing, returns, held lots, reconciliation, Manila expiry. Production flag is off; trusted service and rules must be live before activation. |
 | Billing and checkout | **Implemented; production receipts disabled** | The end-of-day report surfaces clinic-wide pending visit charges and opens patient Billing directly. Confirmed locally with fictional records. Existing posting, settlement, reversal and recovery boundaries still apply. |
-| Payroll | **Implemented; release gates open** | Roster, owner-only pay profiles, periods, payout limits, hash-chained ledger, advances, corrections. Payroll review and written accounting-policy approval are pending. |
+| Payroll | **Implemented; release gates open** | Member-readable staff roster; owner-only pay profiles, periods, approvals, payout limits, compensation snapshots, hash-chained ledger, advances, payouts, reversals, and corrections. Payroll review and written accounting-policy approval are pending. |
 | Audit | **Implemented metadata protocol; hosted checkpoints deferred** | Immutable head/event records, emulator tests, external Ed25519 checkpoint rehearsal. No clinical-content snapshots. Project admins can bypass rules. |
 | Patient images | **Implemented; live Worker lags source** | Private R2, signed URLs, membership checks, upload hardening, deletion disabled. Full-bucket recovery, orphan cleanup, strict quotas, live expiry, and live base64 migration are open. |
 | Offline / PWA | **Implemented and locally verified; no write queue** | Public shell, trusted-device read cache, memory-only default, cross-tab clear. Not a physically separate-device or real-outage proof. |
@@ -59,8 +59,9 @@ above:
 - Inventory catalogue, CSV import idempotency, expiry notices, and audit.
 - Billing charges/payments/settlements/reversals, recovery markers, ledger check,
   and end-of-day close, verified locally and in synthetic hosted checks.
-- Payroll periods, advances, payouts, reversal, and hash-chain verification,
-  verified locally/emulator; production policy approval is open.
+- Owner-only payroll periods, approvals, advances, payouts, reversal, corrections,
+  and hash-chain verification, verified locally/emulator; members retain roster
+  access. Production accounting-policy approval is open.
 - Private image upload/read/signed URL path, with the recorded live caveats.
 - Offline read-only shell and trusted-device behaviour, verified locally.
 - Fictional local and hosted restore drill, including cross-project Firestore,

@@ -83,7 +83,7 @@ const clinicalUrl = await loadClientModule('../lib/clinical-mutations.ts', {
 const { mutateClinicalRecord, mutateClinicalRecords } = await import(clinicalUrl);
 const { saveStaffMember, createPayrollPeriod, closePayrollPeriod, confirmPayrollPayoutLimit, appendPayrollEntry,
   sendPayroll, advanceBalanceForStaff, listPayrollEntries, listPayrollPeriods, getPayrollHead, verifyPayrollChain,
-  payrollBalanceForPeriod, payrollCompensationFromData, previewPayrollLimit, loadPayrollCoverageConflicts } =
+  payrollBalanceForPeriod, payrollCompensationFromData, loadPayrollCoverageConflicts } =
   await import(await loadClientModule('../lib/payroll.ts', {
   '@/lib/firebase': handlesUrl,
   '@/lib/clinical-mutations': clinicalUrl
@@ -893,14 +893,74 @@ try {
   await assert.rejects(appendPayrollEntry(oldOtherPayout), /reconcile historical/i);
   const historicalReview = { action: 'reconcile-advances', staffId: otherStaff.id, amountMinor: 2000, note: 'Fictional historical payroll evidence' };
   const memberProfileRevision = (await getDoc(profileRef)).data().revision;
+  const payoutCompensationRef = doc(db, 'clinics', clinicId, 'payrollPeriods', payoutPeriod.id,
+    'compensations', staff.id);
   await signInWithEmailAndPassword(auth, emails.editor, password);
+  const memberActor = { uid: editor.uid, isCurrent: () => true };
+
+  // Members keep the staff roster and their ordinary audit access.
+  assert.equal((await getDoc(staffRef)).data().name, staff.name);
+  const memberRoster = await saveStaffMember(clinicId,
+    { ...editedStaff, position: 'Member roster update' }, undefined, memberActor);
+  assert.equal(memberRoster.position, 'Member roster update', 'members retain roster editing');
+  const memberAudit = await getDocs(collection(db, 'clinics', clinicId, 'auditEvents'));
+  assert.ok(memberAudit.size > 0, 'members retain audit access');
+  assert.equal(memberAudit.docs.some(row => ['rate', 'payBasis', 'amount', 'baseMinor']
+    .some(field => field in row.data())), false, 'audit payloads never carry compensation values');
+
+  // Pay rates, payroll periods, approvals, ledger, advances and corrections are
+  // owner-only in Firestore itself, not just in the UI.
   await denied('a member cannot read pay rates', () => getDoc(profileRef));
+  await denied('a member cannot list pay rates', () => getDocs(collection(db, 'clinics', clinicId, 'payProfiles')));
   await denied('a member cannot save pay rates', () => saveStaffMember(clinicId,
-    { ...editedStaff, position: 'Member rate edit' },
+    { ...memberRoster, position: 'Member rate edit' },
     { payBasis: 'monthly', rate: 15000, revision: memberProfileRevision },
-    { uid: editor.uid, isCurrent: () => true }));
-  await assert.rejects(sendPayroll(clinicId, { uid: editor.uid, isCurrent: () => true }, historicalReview),
-    /payroll access/i);
+    memberActor));
+  await denied('a member cannot read a payroll period', () => getDoc(periodRef));
+  await denied('a member cannot list payroll periods', () =>
+    getDocs(collection(db, 'clinics', clinicId, 'payrollPeriods')));
+  await denied('a member cannot read a payout limit', () => getDoc(payoutLimit));
+  await denied('a member cannot read the payroll ledger', () =>
+    getDocs(collection(db, 'clinics', clinicId, 'payrollLedger')));
+  await denied('a member cannot read the payroll ledger head', () => getDoc(ledgerHead));
+  await denied('a member cannot read payroll reservations', () =>
+    getDoc(doc(db, 'clinics', clinicId, 'payrollReconciliations', staff.id)));
+  await denied('a member cannot read gross compensation', () => getDoc(payoutCompensationRef));
+  await denied('a member cannot read the period-close summary', () =>
+    getDoc(doc(db, 'clinics', clinicId, 'payrollPeriods', payoutPeriod.id, 'payoutState', 'summary')));
+
+  // Direct client writes are denied even when a member bypasses the UI.
+  await denied('a member cannot create a payroll period', () =>
+    createPayrollPeriod(clinicId, '2027-01-04', '2027-01-10', memberActor));
+  await denied('a member cannot close a payroll period', () =>
+    closePayrollPeriod(clinicId, duplicatePeriod.id, duplicatePeriod.revision, memberActor));
+  await denied('a member cannot write a payout limit', () =>
+    setDoc(payoutLimit, { approvedMinor: 1, paidMinor: 0 }));
+  await denied('a member cannot write a payroll ledger entry', () =>
+    setDoc(doc(collection(db, 'clinics', clinicId, 'payrollLedger')), {
+      seq: 99, type: 'adjustment', direction: 'in', staffId: staff.id, staffName: staff.name,
+      amount: 1, periodId: '', note: '', createdBy: editor.uid, prevHash: hash64, hash: hash64,
+      createdAt: serverTimestamp()
+    }));
+  await denied('a member cannot write gross compensation', () =>
+    setDoc(payoutCompensationRef, { baseMinor: 250000, rate: 500, payBasis: 'daily' }));
+
+  // The trusted service rejects direct member commands for every payroll action.
+  const memberCommands = [
+    { action: 'approve', staffId: staff.id, periodId: duplicatePeriod.id, operationId: crypto.randomUUID(),
+      reviewed: { approvedMinor: 1, paidMinor: 0, unassignedPaidMinor: 0, availableMinor: 0, advanceDeductionMinor: 0 } },
+    { action: 'payout', staffId: staff.id, periodId: duplicatePeriod.id, operationId: crypto.randomUUID(),
+      amountMinor: 100, reviewed: { approvedMinor: 1, paidMinor: 0 }, note: 'Fictional member attempt' },
+    { action: 'entry', staffId: staff.id, periodId: duplicatePeriod.id, operationId: crypto.randomUUID(),
+      type: 'advance', direction: 'out', amountMinor: 100, note: 'Fictional member attempt' },
+    { action: 'reverse', entryId: advance.id, note: 'Fictional member attempt' },
+    { action: 'void', staffId: staff.id, periodId: duplicatePeriod.id, note: 'Fictional member attempt' },
+    historicalReview,
+  ];
+  for (const command of memberCommands) {
+    await assert.rejects(sendPayroll(clinicId, memberActor, command), /payroll access/i);
+  }
+  pass('direct member payroll commands are denied by the trusted service');
   await signInWithEmailAndPassword(auth, emails.owner, password);
 
   // Closing and a reversal race without stranding money. The reversal remains
@@ -935,15 +995,15 @@ try {
   assert.equal(raceSettlements.at(-1).closedPeriodCorrection, closeRace.status === 'fulfilled');
   assert.equal((await verifyPayrollChain(await listPayrollEntries(clinicId), await getPayrollHead(clinicId))).ok, true);
 
-  // Another account cannot replay the owner's payroll operation.
+  // A member cannot replay or inspect the owner's payroll operation.
+  const headBeforeActorReplay = await getPayrollHead(clinicId);
   await signOut(auth);
   await signInWithEmailAndPassword(auth, emails.editor, password);
   const editorActor = { uid: editor.uid, isCurrent: () => true };
-  const headBeforeActorReplay = await getPayrollHead(clinicId);
-  await assert.rejects(appendPayrollEntry({ ...recordedCorrection, actor: editorActor }), /operation was already recorded/i);
-  await assert.rejects(sendPayroll(clinicId, editorActor, closedReverse), /operation was already recorded/i);
-  assert.deepEqual(await getPayrollHead(clinicId), headBeforeActorReplay);
+  await assert.rejects(appendPayrollEntry({ ...recordedCorrection, actor: editorActor }), /payroll access/i);
+  await assert.rejects(sendPayroll(clinicId, editorActor, closedReverse), /payroll access/i);
   await signInWithEmailAndPassword(auth, emails.owner, password);
+  assert.deepEqual(await getPayrollHead(clinicId), headBeforeActorReplay);
   const ownerActor = { uid: owner.uid, isCurrent: () => true };
   const reconciliation = await sendPayroll(clinicId, ownerActor, historicalReview);
   assert.equal((await sendPayroll(clinicId, ownerActor, historicalReview)).id, reconciliation.id);
@@ -1039,28 +1099,15 @@ try {
   assert.equal(payrollBalanceForPeriod({ payBasis: 'daily', rate: 700 }, closedHistory,
     historyEntries, historyStaff.id, 40000, afterCloseFrozen).base, 2500);
 
-  const memberStaff = await saveStaffMember(clinicId,
-    { ...staffPayload, name: 'Fictional member-approved employee' },
-    { payBasis: 'daily', rate: 500 }, ownerActor);
-  const memberPeriod = await createPayrollPeriod(clinicId, '2026-12-28', '2027-01-01', ownerActor);
-  const memberCompensationRef = doc(db, 'clinics', clinicId, 'payrollPeriods', memberPeriod.id,
-    'compensations', memberStaff.id);
   await signInWithEmailAndPassword(auth, emails.editor, password);
-  const memberActor = { uid: editor.uid, isCurrent: () => true };
-  const memberPreview = await previewPayrollLimit(clinicId, memberPeriod.id, memberStaff.id, memberActor);
-  assert.deepEqual(memberPreview, { approvedMinor: 250000, paidMinor: 0, unassignedMinor: 0, advanceMinor: 0 });
-  await confirmPayrollPayoutLimit(clinicId, memberPeriod.id, memberStaff.id, {
-    approvedMinor: 250000, paidMinor: 0, unassignedPaidMinor: 0, availableMinor: 0, advanceDeductionMinor: 0,
-  }, memberActor);
-  assert.equal((await getDoc(doc(db, 'clinics', clinicId, 'payrollPeriods', memberPeriod.id,
-    'payoutLimits', memberStaff.id))).exists(), true, 'members keep their existing approval authority');
   await denied('a member cannot read a confidential compensation snapshot', () => getDoc(historyCompensationRef));
   await denied('a member cannot list confidential compensation snapshots', () =>
     getDocs(collection(db, 'clinics', clinicId, 'payrollPeriods', historyPeriod.id, 'compensations')));
-  await denied('a member cannot read a member-approved compensation snapshot', () => getDoc(memberCompensationRef));
-  assert.equal((await getDoc(doc(db, 'clinics', clinicId, 'payrollPeriods', historyPeriod.id))).exists(), true,
-    'members retain payroll period access');
-  assert.equal((await getDoc(historyLimitRef)).exists(), true, 'members retain payout-limit access');
+  await denied('a member cannot read the historical payout limit', () => getDoc(historyLimitRef));
+  await denied('a member cannot read the historical payroll period', () =>
+    getDoc(doc(db, 'clinics', clinicId, 'payrollPeriods', historyPeriod.id)));
+  assert.equal((await getDoc(doc(db, 'clinics', clinicId, 'staff', historyStaff.id))).exists(), true,
+    'members retain staff roster access after payroll closes');
   await signInWithEmailAndPassword(auth, emails.owner, password);
 
   const legacyClosed = (await listPayrollPeriods(clinicId)).find(row => row.id === period.id);
@@ -1097,7 +1144,8 @@ try {
 
   await signInWithEmailAndPassword(auth, emails.editor, password);
   assert.equal((await getDoc(clinicRef)).data().ownerId, owner.uid);
-  assert.equal((await getDoc(ledgerRef)).exists(), true);
+  await denied('a member cannot read the payroll ledger after rejoining', () => getDoc(ledgerRef));
+  assert.equal((await getDoc(staffRef)).exists(), true, 'a rejoined member retains roster access');
 
   const newClinic = await createClientClinic({ uid: editor.uid, email: editor.email, displayName: 'Fictional creator' }, 'Empty chronology clinic');
   const historyMarker = doc(db, 'clinics', newClinic.clinicId, 'workspaceConfig', 'consultationHistory');

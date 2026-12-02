@@ -824,12 +824,21 @@ test('a disconnect after acknowledgement keeps a posted payment confirmed and re
 test('payroll enforces the same remaining balance for calculated and manual payouts', { timeout: 90000 }, async () => {
   const app = await financeFixture(false, true);
   try {
-    const [member, owner] = await Promise.all(['member', 'owner'].map(async role => {
+    const [secondOwner, firstOwner] = await Promise.all(['owner', 'owner'].map(async role => {
       const page = await app.open(await app.newContext());
       await app.signIn(page, role);
       await page.getByRole('button', { name: 'Staff & Payroll' }).click();
       return page;
     }));
+    const memberPage = await app.open(await app.newContext());
+    await app.signIn(memberPage, 'member');
+    await memberPage.getByRole('button', { name: 'Staff', exact: true }).click();
+    await memberPage.getByText('Payroll administration is owner-only.', { exact: true }).waitFor();
+    assert.equal(await memberPage.getByRole('button', { name: 'New period', exact: true }).count(), 0,
+      'members do not see payroll period controls');
+    assert.equal(await memberPage.getByRole('button', { name: 'Review payout limit' }).count(), 0,
+      'members do not see payout approvals');
+    await memberPage.getByRole('button', { name: 'Edit Fictional Earlier Staff' }).waitFor();
     const payrollRow = (page, name) => page.getByRole('table')
       .filter({ has: page.getByRole('columnheader', { name: 'Remaining payable' }) })
       .getByRole('row', { name: new RegExp(name) });
@@ -851,15 +860,15 @@ test('payroll enforces the same remaining balance for calculated and manual payo
       await form.getByLabel('Amount (PHP)').fill(String(amount));
       return form.getByRole('button', { name: 'Review payout', exact: true });
     };
-    const memberPayout = payout(member, 'Fictional Staff');
-    const ownerPayout = payout(owner, 'Fictional Staff');
-    member.on('dialog', dialog => dialog.accept()); // Close-period guard.
-    await owner.waitForFunction(() => [...document.querySelectorAll('button')]
+    const secondPayout = payout(secondOwner, 'Fictional Staff');
+    const firstPayout = payout(firstOwner, 'Fictional Staff');
+    secondOwner.on('dialog', dialog => dialog.accept()); // Close-period guard.
+    await firstOwner.waitForFunction(() => [...document.querySelectorAll('button')]
       .some(button => button.textContent === 'Review payout limit' && !button.disabled));
-    await (await prepareManual(owner, app.staffId, 2100)).click();
-    await owner.getByText(/confirm the payout limit for this staff member first/i).waitFor();
-    await limitAction(member, 'Fictional Staff').click();
-    const review = limitReview(member);
+    await (await prepareManual(firstOwner, app.staffId, 2100)).click();
+    await firstOwner.getByText(/confirm the payout limit for this staff member first/i).waitFor();
+    await limitAction(secondOwner, 'Fictional Staff').click();
+    const review = limitReview(secondOwner);
     await review.getByText(/Approval reserves any advance deduction\. The first confirmed payout applies it to the ledger\./).waitFor();
     assert.match(await review.innerText(), /Fictional Staff.*Payroll period:.*Proposed cash limit.*PHP 2,500\.00.*Already paid.*PHP 0\.00/s);
     await review.getByLabel('Advance deduction (PHP)').fill('400');
@@ -867,14 +876,14 @@ test('payroll enforces the same remaining balance for calculated and manual payo
     assert.equal((await app.rows(`payrollPeriods/${app.periodId}/payoutLimits`)).length, 0);
     await review.getByRole('button', { name: 'Cancel' }).click();
     assert.equal((await app.rows(`payrollPeriods/${app.periodId}/payoutLimits`)).length, 0);
-    await limitAction(member, 'Fictional Staff').click();
+    await limitAction(secondOwner, 'Fictional Staff').click();
     await review.getByLabel('Advance deduction (PHP)').fill('400');
     await review.getByRole('button', { name: 'Approve payout limit' }).click();
-    await Promise.all([memberPayout.waitFor(), ownerPayout.waitFor(), review.waitFor({ state: 'hidden' })]);
+    await Promise.all([secondPayout.waitFor(), firstPayout.waitFor(), review.waitFor({ state: 'hidden' })]);
     assert.equal((await app.rows('payrollLedger')).length, 3);
-    const ownerManual = await prepareManual(owner, app.staffId, 2100);
+    const ownerManual = await prepareManual(firstOwner, app.staffId, 2100);
     await ownerManual.click();
-    const ownerReview = payoutReview(owner);
+    const ownerReview = payoutReview(firstOwner);
     assert.match(await ownerReview.innerText(), /Requested payout.*PHP 2,100\.00.*Remaining after payout.*PHP 0\.00/s);
     const cancelManual = ownerReview.getByRole('button', { name: 'Cancel' });
     assert.equal(await cancelManual.evaluate(button => button === document.activeElement), true);
@@ -883,59 +892,59 @@ test('payroll enforces the same remaining balance for calculated and manual payo
       const styles = (await readdir(chunks)).filter(file => file.endsWith('.css'));
       assert.ok(styles.length);
       for (const file of styles) {
-        await owner.addStyleTag({ content: await readFile(join(chunks, file), 'utf8') });
+        await firstOwner.addStyleTag({ content: await readFile(join(chunks, file), 'utf8') });
       }
-      const desktop = owner.viewportSize();
-      await owner.setViewportSize({ width: 390, height: 844 });
+      const desktop = firstOwner.viewportSize();
+      await firstOwner.setViewportSize({ width: 390, height: 844 });
       const panel = await ownerReview.boundingBox();
       const confirm = await ownerReview.getByRole('button', { name: 'Confirm payout' }).boundingBox();
       assert.ok(panel.x >= 0 && panel.x + panel.width <= 390);
       assert.ok(confirm.y >= 0 && confirm.y + confirm.height <= 844);
-      await owner.screenshot({ path: join(process.env.BATCH_C_SCREENSHOTS, 'payroll-review-after.png'), animations: 'disabled' });
-      await owner.setViewportSize(desktop);
+      await firstOwner.screenshot({ path: join(process.env.BATCH_C_SCREENSHOTS, 'payroll-review-after.png'), animations: 'disabled' });
+      await firstOwner.setViewportSize(desktop);
     }
-    await owner.keyboard.press('Escape');
+    await firstOwner.keyboard.press('Escape');
     await ownerReview.waitFor({ state: 'hidden' });
     assert.equal((await app.rows('payrollLedger')).length, 3);
     assert.equal(await ownerManual.evaluate(button => button === document.activeElement), true);
     await ownerManual.click();
-    await memberPayout.click();
-    await confirmPayout(member);
-    await waitForSavedPayout(member);
+    await secondPayout.click();
+    await confirmPayout(secondOwner);
+    await waitForSavedPayout(secondOwner);
     await ownerReview.getByRole('alert').getByText(/payroll amounts or access changed/i).waitFor();
     assert.equal(await ownerReview.getByRole('button', { name: 'Confirm payout' }).isDisabled(), true);
     await ownerReview.getByRole('button', { name: 'Cancel' }).click();
-    await payrollRow(member, 'Fictional Staff').getByRole('cell').nth(5).getByText('PHP 0.00', { exact: true }).waitFor();
-    assert.equal(await memberPayout.isDisabled(), true);
+    await payrollRow(secondOwner, 'Fictional Staff').getByRole('cell').nth(5).getByText('PHP 0.00', { exact: true }).waitFor();
+    assert.equal(await secondPayout.isDisabled(), true);
     assert.equal((await app.rows('payrollLedger')).filter(row =>
       row.fields.staffId.stringValue === app.staffId && row.fields.type.stringValue === 'payout').length, 1);
 
-    await limitAction(member, 'Fictional Earlier Staff').click();
+    await limitAction(secondOwner, 'Fictional Earlier Staff').click();
     await review.getByLabel('Older payouts assigned to this period (PHP)').fill('101');
     assert.equal(await review.getByRole('button', { name: 'Approve payout limit' }).isDisabled(), true);
     await review.getByLabel('Older payouts assigned to this period (PHP)').fill('100');
     assert.match(await review.innerText(), /Proposed cash limit.*PHP 2,500\.00.*Already paid.*PHP 400\.00.*Remaining after approval.*PHP 2,100\.00/s);
     await review.getByRole('button', { name: 'Approve payout limit' }).click();
-    await Promise.all([member, owner].map(page => payout(page, 'Fictional Earlier Staff').waitFor()));
-    const closePeriod = member.getByRole('button', { name: 'Close period', exact: true });
+    await Promise.all([secondOwner, firstOwner].map(page => payout(page, 'Fictional Earlier Staff').waitFor()));
+    const closePeriod = secondOwner.getByRole('button', { name: 'Close period', exact: true });
     assert.equal(await closePeriod.isDisabled(), true, 'do not close a period with a confirmed amount still payable');
-    await (await prepareManual(owner, app.pastStaffId, 2101)).click();
-    await owner.getByText(/only.*2,100\.00.*remains/i).waitFor();
-    await (await prepareManual(member, app.pastStaffId, 1000)).click();
-    await confirmPayout(member);
-    await waitForSavedPayout(member);
-    const pages = [member, owner];
+    await (await prepareManual(firstOwner, app.pastStaffId, 2101)).click();
+    await firstOwner.getByText(/only.*2,100\.00.*remains/i).waitFor();
+    await (await prepareManual(secondOwner, app.pastStaffId, 1000)).click();
+    await confirmPayout(secondOwner);
+    await waitForSavedPayout(secondOwner);
+    const pages = [secondOwner, firstOwner];
     await Promise.all(pages.map(page => payrollRow(page, 'Fictional Earlier Staff')
       .getByRole('cell').nth(5).getByText('PHP 1,100.00', { exact: true }).waitFor()));
-    const ownerSave = await prepareManual(owner, app.pastStaffId, 1100);
+    const ownerSave = await prepareManual(firstOwner, app.pastStaffId, 1100);
     await Promise.all([
-      payout(member, 'Fictional Earlier Staff').click(),
+      payout(secondOwner, 'Fictional Earlier Staff').click(),
       ownerSave.click(),
     ]);
     // Delay both submissions before the trusted transaction so neither review
     // can be invalidated by a ledger update before it reaches the service.
     const release = Promise.withResolvers();
-    const payrollUrl = new URL('/payroll', member.url()).href;
+    const payrollUrl = new URL('/payroll', secondOwner.url()).href;
     const isPayrollPost = request => request.url() === payrollUrl && request.method() === 'POST';
     let responses;
     try {
@@ -970,28 +979,28 @@ test('payroll enforces the same remaining balance for calculated and manual payo
       row.fields.staffId.stringValue === app.pastStaffId && row.fields.type.stringValue === 'payout');
     assert.deepEqual(paid.map(row => Number(row.fields.amount.integerValue ?? row.fields.amount.doubleValue)).sort((a, b) => a - b),
       [100, 300, 1000, 1100]);
-    for (const page of [member, owner]) {
+    for (const page of [secondOwner, firstOwner]) {
       const cancel = payoutReview(page).getByRole('button', { name: 'Cancel' });
       if (await cancel.isVisible()) await cancel.click();
     }
     await closePeriod.click();
-    await member.getByRole('columnheader', { name: 'Remaining (period closed)', exact: true }).waitFor({ timeout: 5000 }).catch(async error => {
-      const alert = await member.getByRole('alert').allTextContents();
+    await secondOwner.getByRole('columnheader', { name: 'Remaining (period closed)', exact: true }).waitFor({ timeout: 5000 }).catch(async error => {
+      const alert = await secondOwner.getByRole('alert').allTextContents();
       throw new Error(`Payroll period did not close: ${alert.join(' ')}`, { cause: error });
     });
-    assert.equal(await (await prepareManual(member, app.pastStaffId, 1)).isDisabled(), true);
+    assert.equal(await (await prepareManual(secondOwner, app.pastStaffId, 1)).isDisabled(), true);
 
-    await member.getByRole('button', { name: 'New period', exact: true }).click();
-    await member.getByLabel('Start', { exact: true }).fill('2026-11-30');
-    await member.getByLabel('End', { exact: true }).fill('2026-12-04');
-    await member.getByRole('button', { name: 'Create period', exact: true }).click();
-    await limitAction(member, 'Fictional Earlier Staff').click();
+    await secondOwner.getByRole('button', { name: 'New period', exact: true }).click();
+    await secondOwner.getByLabel('Start', { exact: true }).fill('2026-11-30');
+    await secondOwner.getByLabel('End', { exact: true }).fill('2026-12-04');
+    await secondOwner.getByRole('button', { name: 'Create period', exact: true }).click();
+    await limitAction(secondOwner, 'Fictional Earlier Staff').click();
     await review.waitFor();
     assert.equal(await review.getByLabel('Older payouts assigned to this period (PHP)').count(), 0,
       'the legacy payout must not be offered again');
     assert.match(await review.innerText(), /Already paid.*PHP 0\.00/s);
     await review.getByRole('button', { name: 'Approve payout limit' }).click();
-    await payout(member, 'Fictional Earlier Staff').waitFor();
+    await payout(secondOwner, 'Fictional Earlier Staff').waitFor();
   } finally { await app.close(); }
 });
 

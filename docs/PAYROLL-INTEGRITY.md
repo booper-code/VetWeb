@@ -1,9 +1,15 @@
 # Payroll integrity
 
+Payroll administration is owner-only. Members retain the staff roster and
+ordinary clinic work. Pay rates, compensation snapshots, periods, approvals and
+previews, advances, payouts, reversals, corrections, payout limits, summaries,
+reservations, ledger, and ledger metadata require the clinic Owner in the app,
+Firestore rules, and the trusted service.
+
 Payroll approvals and money movements use the authenticated `/payroll` route
 on the existing inventory service. Firestore still stores the clinic's
 append-only payroll ledger, period payout limits, and period-close summary.
-The service checks clinic membership inside each transaction. Direct client
+The service verifies the clinic Owner inside each transaction. Direct client
 writes to payroll money records are disabled by the matching rules.
 
 ## Settlement and coverage
@@ -41,8 +47,9 @@ service and matching rules together in an isolated project. Configure
 service's existing project and exact app-origin settings.
 
 Before switching an existing clinic, back up the ledger, limits, summaries and
-reconciliation documents. In Staff & Payroll, use **Check overlapping approvals**
-to find shared dates, including closed periods. Compare advances and repayments
+reconciliation documents as the Owner. Member JSON exports omit owner-only
+payroll collections. In Staff & Payroll, use **Check overlapping approvals** to
+find shared dates, including closed periods. Compare advances and repayments
 against payroll evidence for any off-ledger salary deductions.
 The old ledger did not identify salary deductions, so their amounts cannot be
 inferred from old payouts. Keep the original entries; record the verified

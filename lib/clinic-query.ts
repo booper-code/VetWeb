@@ -14,7 +14,7 @@ import { isExpiryDate, isReorderDue, isStockedCategory } from '@/lib/stock-alert
 import { consultationFromDocument, inventoryFromDocument } from '@/lib/clinic-pages';
 
 export type FieldType = 'string' | 'number' | 'boolean' | 'date' | 'enum';
-export type RequiredRole = 'member';
+export type RequiredRole = 'member' | 'owner';
 export type FieldId = string;
 export type Scalar = string | number | boolean;
 
@@ -105,7 +105,7 @@ export const CLINIC_TABLES: Record<TableId, ClinicTable> = {
     },
   },
   payrollLedger: {
-    label: 'payroll ledger entries', role: 'member',
+    label: 'payroll ledger entries', role: 'owner',
     fields: {
       id: 'string', seq: 'number', type: 'enum', direction: 'enum', staffId: 'string', staffName: 'string',
       amount: 'number', periodId: 'string', createdAt: 'date',
@@ -113,7 +113,7 @@ export const CLINIC_TABLES: Record<TableId, ClinicTable> = {
     enums: { type: ['advance', 'repayment', 'payout', 'adjustment'], direction: ['in', 'out'] },
   },
   payrollPeriods: {
-    label: 'payroll periods', role: 'member',
+    label: 'payroll periods', role: 'owner',
     fields: {
       id: 'string', startDate: 'string', endDate: 'string', status: 'enum',
       createdAt: 'date', closedAt: 'date',
@@ -121,7 +121,7 @@ export const CLINIC_TABLES: Record<TableId, ClinicTable> = {
     enums: { status: ['open', 'closed'] },
   },
   payProfiles: {
-    label: 'staff pay profiles', role: 'member',
+    label: 'staff pay profiles', role: 'owner',
     fields: { staffId: 'string', payBasis: 'enum', rate: 'number' },
     enums: { payBasis: ['daily', 'monthly'] },
   },
@@ -634,5 +634,6 @@ export async function executeClinicQueries(
 }
 
 export function roleAllowed(role: unknown, need: RequiredRole): boolean {
-  return need === 'member' && normalizeClinicRole(role) !== null;
+  const normalized = normalizeClinicRole(role);
+  return need === 'owner' ? normalized === 'owner' : normalized !== null;
 }

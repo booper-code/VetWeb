@@ -10,7 +10,6 @@ import { validSegment } from './inventory-lot-transactions';
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const whole = (value: number) => Number.isSafeInteger(value) && value >= 0;
-const roles = ['owner', 'member', 'editor', 'viewer'];
 
 function validDay(day: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day.startsWith('0000')) return false;
@@ -30,12 +29,11 @@ export async function commitPayroll(db: Firestore, clinicId: string, uid: string
     throw new Error('Choose an online payroll workspace.');
   }
   const { action } = command;
-  if (!['approve', 'payout', 'entry', 'reverse', 'void', 'reconcile-advances', 'preview'].includes(action)
+  if (!['approve', 'payout', 'entry', 'reverse', 'void', 'reconcile-advances'].includes(action)
     || ('operationId' in command && !/^[a-f0-9-]{36}$/.test(command.operationId))
     || ((action === 'approve' || action === 'payout' || action === 'entry') && !validSegment(command.operationId))
     || ('amountMinor' in command && !whole(command.amountMinor))
-    || (action !== 'approve' && action !== 'preview'
-      && (typeof command.note !== 'string' || command.note.length > 500))
+    || (action !== 'approve' && (typeof command.note !== 'string' || command.note.length > 500))
     || ((action === 'reverse' || action === 'void' || action === 'reconcile-advances') && !command.note.trim())) {
     throw new Error('Review the payroll details and enter a reason for any correction.');
   }
@@ -47,8 +45,7 @@ export async function commitPayroll(db: Firestore, clinicId: string, uid: string
 
   return db.runTransaction(async tx => {
     const [settings, member] = await tx.getAll(clinic, clinic.collection('members').doc(uid));
-    if (!settings.exists || !roles.includes(member.get('role'))
-      || (action === 'reconcile-advances' && (member.get('role') !== 'owner' || settings.get('ownerId') !== uid))) {
+    if (!settings.exists || member.get('role') !== 'owner' || settings.get('ownerId') !== uid) {
       throw new Error('Payroll access is unavailable for this clinic.');
     }
 
@@ -182,23 +179,6 @@ export async function commitPayroll(db: Firestore, clinicId: string, uid: string
           confirmedAt: FieldValue.serverTimestamp(),
         };
         break;
-      }
-      case 'preview': {
-        if (period?.get('status') !== 'open') throw new Error('This payroll period is closed or unavailable.');
-        if (staff.get('active') === false) throw new Error('Choose an active employee for a new approval.');
-        if (limit) throw new Error('This approval already exists. After voiding it, use a new period.');
-        assertCoverage();
-        if (ambiguous || outstanding < 0) throw new Error('Reconcile historical salary advances before approving payroll.');
-        const previewProfile = (await tx.get(clinic.collection('payProfiles').doc(staffId))).data();
-        if (!validPayProfile(previewProfile)) throw new Error('Set a valid pay rate before confirming the payout limit.');
-        const preview = payrollBalanceForPeriod(
-          payProfileFromData(previewProfile!), periodFromData(period.id, period.data()), history, staffId
-        );
-        if (preview.approvedMinor === null) throw new Error('The pay rate could not be calculated.');
-        return {
-          approvedMinor: preview.approvedMinor, paidMinor: preview.paidMinor,
-          unassignedMinor: preview.unassignedMinor, advanceMinor: outstanding,
-        };
       }
       case 'payout': {
         const closedCorrection = period?.get('status') === 'closed';
