@@ -1,0 +1,10 @@
+**
+!package.json
+!package-lock.json
+!tsconfig.json
+!types.ts
+!constants.ts
+!lib/
+!lib/**
+!server/
+!server/**

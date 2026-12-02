@@ -4,8 +4,10 @@ import { readFile } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import { chromium } from 'playwright';
 
-export async function withStaticDemoBrowser(run, { timezoneId = 'America/Los_Angeles' } = {}) {
-  const root = resolve('out');
+export async function withStaticDemoBrowser(run, {
+  timezoneId = 'America/Los_Angeles', exportDirectory = 'out', serviceWorkers = 'block',
+} = {}) {
+  const root = resolve(exportDirectory);
   await readFile(resolve(root, 'index.html'));
   const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2' };
   const server = createServer(async (request, response) => {
@@ -22,7 +24,7 @@ export async function withStaticDemoBrowser(run, { timezoneId = 'America/Los_Ang
   try {
     browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined, args: ['--no-sandbox'] });
     const context = await browser.newContext({
-      viewport: { width: 390, height: 844 }, ...(timezoneId ? { timezoneId } : {}), serviceWorkers: 'block',
+      viewport: { width: 390, height: 844 }, ...(timezoneId ? { timezoneId } : {}), serviceWorkers,
     });
     const unexpected = [], errors = [];
     await context.route('**/*', route => {
@@ -53,7 +55,7 @@ export async function withStaticDemoBrowser(run, { timezoneId = 'America/Los_Ang
       }
       await button(nav, label).click();
     }
-    await run({ page, button, go });
+    await run({ page, button, go, context });
     assert.equal(await page.locator('main').evaluate(main => [document.documentElement, main].every(el => el.scrollWidth <= el.clientWidth + 1)), true);
     assert.deepEqual(unexpected, []);
     assert.deepEqual(errors, []);

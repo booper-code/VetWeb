@@ -188,9 +188,10 @@ export default function App() {
   if (shortcut && (!activeShortcut || (activeShortcut.kind === 'record-visit' && !canChangeRecords))) {
     setShortcut(null);
   }
-  const aiEnabled = currentClinicId === 'demo-clinic'
+  const aiAvailable = process.env.NEXT_PUBLIC_VETCLOUD_AI_DISABLED !== '1';
+  const aiEnabled = aiAvailable && (currentClinicId === 'demo-clinic'
     ? demoAIEnabled
-    : clinicAI?.clinicId === currentClinicId && clinicAI.enabled;
+    : clinicAI?.clinicId === currentClinicId && clinicAI.enabled);
   const isDemoWorkspace = currentClinicId === 'demo-clinic';
   const assistantWorkspace = JSON.stringify([currentClinicId, sessionUser?.uid, currentClinicRole, workspaceGeneration]);
   const shouldWatchAssistant = aiEnabled && canReadClinic && !isDemoWorkspace;
@@ -258,7 +259,7 @@ export default function App() {
   }, [mutationScope]);
 
   useEffect(() => {
-    if (!isAuthenticated || !currentClinicId || currentClinicId === 'demo-clinic') return;
+    if (!aiAvailable || !isAuthenticated || !currentClinicId || currentClinicId === 'demo-clinic') return;
     let cancelled = false;
     let unsubscribe: (() => void) | undefined;
     subscribeClinicAI(
@@ -273,7 +274,7 @@ export default function App() {
       else unsubscribe = stop;
     }).catch(error => console.error('[Clinic] Could not load AI settings:', error));
     return () => { cancelled = true; unsubscribe?.(); };
-  }, [isAuthenticated, currentClinicId]);
+  }, [aiAvailable, isAuthenticated, currentClinicId]);
 
   // --- RECONCILED IN-MEMORY STATE FOR TEAM PRESENTATION ---
   const [patients, setPatients] = useState<PatientRecord[]>([
@@ -1352,7 +1353,7 @@ export default function App() {
             beginImport={beginInventoryImport}
             canImport={canChangeRecords}
             aiEnabled={aiEnabled}
-            canManageAI={canChangeRecords}
+            canManageAI={aiAvailable && canChangeRecords}
             isDemo={sessionUser?.isDemo ?? false}
             onSetAIEnabled={async enabled => {
               if (currentClinicId === 'demo-clinic') setDemoAIEnabled(enabled);
