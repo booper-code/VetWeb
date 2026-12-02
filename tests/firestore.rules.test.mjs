@@ -42,12 +42,18 @@ import {
 const projectId = 'demo-vetcloud-rules';
 const password = 'VetDemoPass2026!';
 const hash64 = 'a'.repeat(64);
+const authHost = process.env.FIREBASE_AUTH_EMULATOR_HOST;
+const firestoreHost = process.env.FIRESTORE_EMULATOR_HOST;
+for (const host of [authHost, firestoreHost]) {
+  assert.match(host ?? '', /^(127\.0\.0\.1|localhost):\d+$/);
+}
+const [firestoreHostname, firestorePort] = firestoreHost.split(':');
 
 const app = initializeApp({ apiKey: 'fake-api-key', authDomain: 'localhost', projectId }, `rules-${Date.now()}`);
 const auth = getAuth(app);
-connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+connectAuthEmulator(auth, `http://${authHost}`, { disableWarnings: true });
 const db = getFirestore(app);
-connectFirestoreEmulator(db, '127.0.0.1', 8080);
+connectFirestoreEmulator(db, firestoreHostname, Number(firestorePort));
 
 // Execute the real client functions against emulator handles, never production.
 globalThis.__invitationTestHandles = { auth, db, firestore: firestoreModule };
@@ -84,7 +90,7 @@ const { saveStaffMember, createPayrollPeriod, closePayrollPeriod, confirmPayroll
 
 async function verifyCurrentEmail() {
   await sendEmailVerification(auth.currentUser);
-  const response = await fetch(`http://127.0.0.1:9099/emulator/v1/projects/${projectId}/oobCodes`);
+  const response = await fetch(`http://${authHost}/emulator/v1/projects/${projectId}/oobCodes`);
   assert.equal(response.ok, true);
   const { oobCodes } = await response.json();
   const code = oobCodes.filter(item => item.email === auth.currentUser.email && item.requestType === 'VERIFY_EMAIL').at(-1);
@@ -107,10 +113,10 @@ async function adversarialClaim(clinicId, invitationRef, uid, email, verified) {
   const root = `projects/${projectId}/databases/(default)/documents`;
   const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
   const invitePath = `${root}/clinics/${clinicId}/invitations/${invitationRef.id}`;
-  const read = await fetch(`http://127.0.0.1:8080/v1/${invitePath}`, { headers });
+  const read = await fetch(`http://${firestoreHost}/v1/${invitePath}`, { headers });
   assert.equal(read.status, 403, `invite get denied for email_verified=${verified}`);
   const fields = data => Object.fromEntries(Object.entries(data).map(([key, value]) => [key, { stringValue: value }]));
-  const response = await fetch(`http://127.0.0.1:8080/v1/projects/${projectId}/databases/(default)/documents:commit`, {
+  const response = await fetch(`http://${firestoreHost}/v1/projects/${projectId}/databases/(default)/documents:commit`, {
     method: 'POST', headers,
     body: JSON.stringify({ writes: [
        { update: { name: `${root}/clinics/${clinicId}/members/${uid}`, fields: fields({ uid, email, displayName: 'Adversary', role: 'member', invitationId: invitationRef.id }) },
@@ -270,7 +276,7 @@ async function seedLegacyInvite(clinicId, clinicName, email, role, owner) {
     clinicId, clinicName, email, role, status: 'pending', createdBy: owner.uid, createdByEmail: owner.email
   }).map(([name, stringValue]) => [name, { stringValue }]));
   fields.expiresAt = { timestampValue: new Date(Date.now() + 86400000).toISOString() };
-  const response = await fetch(`http://127.0.0.1:8080/v1/projects/${projectId}/databases/(default)/documents/${ref.path}`, {
+  const response = await fetch(`http://${firestoreHost}/v1/projects/${projectId}/databases/(default)/documents/${ref.path}`, {
     method: 'PATCH',
     headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' },
     body: JSON.stringify({ fields })
@@ -440,19 +446,6 @@ try {
     recordedAt: serverTimestamp(), staffUid: viewer.uid, staffName: 'Rules Editor',
     requestFingerprint: 'a'.repeat(64)
   };
-  await mutateClinicalRecord({
-    clinicId, collection: 'consultations', id: 'CONS-SERVICE', expectedRevision: null, action: 'save',
-    data: {
-      ...treatmentBase,
-      treatments: [{
-        id: 'TRT-SVC', itemCode: 'SRV-CONS', itemName: 'Consultation', category: 'Service',
-        quantity: 1, unitPrice: 500, noCharge: true, dose: '', notes: ''
-      }],
-      stockMoves: []
-    }
-  });
-  pass('editor records a structured treatment with a service line');
-
   const appointmentBase = {
     patientId: consultPatientId, patientName: 'Consult Patient', ownerName: 'Consult Owner',
     ownerContact: '', ownerEmail: '', type: 'Checkup', durationMinutes: 30, notes: '',
@@ -489,7 +482,7 @@ try {
     clinicId, collection: 'inventory', id: 'MED-CONS', expectedRevision: null, action: 'save',
     data: { itemName: 'Amoxicillin', category: 'Medicine', stock: 10, buyingPrice: 1, sellingPrice: 5, threshold: 1 }
   });
-  await mutateClinicalRecords([
+  await denied('a direct visit cannot dispense stock even in an audited transaction', () => mutateClinicalRecords([
     {
       clinicId, collection: 'consultations', id: 'CONS-STOCK', expectedRevision: null, action: 'save',
       data: {
@@ -505,47 +498,41 @@ try {
       clinicId, collection: 'inventory', id: 'MED-CONS', expectedRevision: 1, action: 'save',
       data: { itemName: 'Amoxicillin', category: 'Medicine', stock: 8, buyingPrice: 1, sellingPrice: 5, threshold: 1 }
     }
-  ]);
-  assert.equal((await getDoc(doc(db, 'clinics', clinicId, 'inventory', 'MED-CONS'))).data().stock, 8);
-  pass('stock is dispensed exactly once in the same audited transaction');
+  ]));
+  assert.equal((await getDoc(doc(db, 'clinics', clinicId, 'inventory', 'MED-CONS'))).data().stock, 10);
+  assert.equal((await getDoc(doc(db, 'clinics', clinicId, 'consultations', 'CONS-STOCK'))).exists(), false);
 
-  await denied('a declared stock move must actually update inventory', () =>
+  await denied('a notes-only visit cannot declare a stock move', () =>
     mutateClinicalRecord({
       clinicId, collection: 'consultations', id: 'CONS-NO-STOCK', expectedRevision: null, action: 'save',
       data: {
         ...treatmentBase,
-        treatments: [{
-          id: 'TRT-MED-2', itemCode: 'MED-CONS', itemName: 'Amoxicillin', category: 'Medicine',
-          quantity: 1, unitPrice: 5, noCharge: true, dose: '', notes: ''
-        }],
+        treatments: [],
         stockMoves: [{ itemCode: 'MED-CONS', quantity: 1 }]
       }
     })
   );
+  const futureVisitTime = Timestamp.fromDate(new Date(Date.now() + 3_600_000));
   await denied('future actual visit time is denied', () =>
     mutateClinicalRecord({
       clinicId, collection: 'consultations', id: 'CONS-FUTURE', expectedRevision: null, action: 'save',
       data: {
         ...treatmentBase,
-        occurredAt: Timestamp.fromDate(new Date(Date.now() + 3_600_000)),
-        treatments: []
+        occurredAt: futureVisitTime, historySortAt: futureVisitTime,
+        treatments: [], stockMoves: []
       }
     })
   );
   await denied('consultation hard delete is denied even for an editor', () =>
-    deleteDoc(doc(db, 'clinics', clinicId, 'consultations', 'CONS-SERVICE'))
+    deleteDoc(doc(db, 'clinics', clinicId, 'consultations', 'CONS-APPT-LINK'))
   );
-  await denied('treatment lines cannot be changed after stock has moved', () =>
+  const notesVisit = (await getDoc(doc(db, 'clinics', clinicId, 'consultations', 'CONS-APPT-LINK'))).data();
+  await denied('treatment lines cannot be added to a completed notes-only visit', () =>
     mutateClinicalRecord({
-      clinicId, collection: 'consultations', id: 'CONS-STOCK', expectedRevision: 1, action: 'save',
+      clinicId, collection: 'consultations', id: 'CONS-APPT-LINK', expectedRevision: 1, action: 'save',
       data: {
-        ...treatmentBase,
-        revision: 1,
-        treatments: [{
-          id: 'TRT-MED', itemCode: 'MED-CONS', itemName: 'Amoxicillin', category: 'Medicine',
-          quantity: 1, unitPrice: 5, dose: '', notes: ''
-        }],
-        stockMoves: [{ itemCode: 'MED-CONS', quantity: 2 }]
+        ...notesVisit,
+        treatments: [{ itemCode: 'MED-CONS', quantity: 1 }]
       }
     })
   );
@@ -608,9 +595,6 @@ try {
   await updateDoc(clinicRef, { name: 'Member Renamed Clinic' });
 
   // --- Staff & payroll ---
-  for (const host of [process.env.FIRESTORE_EMULATOR_HOST, process.env.FIREBASE_AUTH_EMULATOR_HOST]) {
-    assert.match(host ?? '', /^(127\.0\.0\.1|localhost):\d+$/);
-  }
   payrollService = await openInventoryLotService(projectId, 'http://localhost:3000');
   if (!payrollService.server.listening) await once(payrollService.server, 'listening');
   process.env.NEXT_PUBLIC_PAYROLL_ENDPOINT = `http://127.0.0.1:${payrollService.server.address().port}/payroll`;
@@ -784,14 +768,32 @@ try {
     periodId: payoutPeriod.id, reviewedLimit: closedReview, note: '', operationId: crypto.randomUUID(),
   }), /reason/i);
   const correction = {
-    clinicId, actor: payrollActor, type: 'payout', direction: 'out', staff, amount: 600.29,
+    clinicId, actor: payrollActor, type: 'payout', direction: 'out', staff, amount: 200.29,
     periodId: payoutPeriod.id, reviewedLimit: closedReview,
     note: 'Fictional closed-period correction after returned cash', operationId: crypto.randomUUID(),
   };
-  const corrected = await appendPayrollEntry(correction);
-  assert.equal((await appendPayrollEntry(correction)).id, corrected.id);
+  const competingCorrection = { ...correction, operationId: crypto.randomUUID() };
+  const headBeforeCorrection = await getPayrollHead(clinicId);
+  const corrections = await Promise.allSettled([appendPayrollEntry(correction), appendPayrollEntry(competingCorrection)]);
+  assert.equal(corrections.filter(result => result.status === 'fulfilled').length, 1);
+  assert.match(corrections.find(result => result.status === 'rejected').reason.message, /payroll changed.*review/is,
+    'a still-affordable correction with a different operation ID must reject the stale review');
+  const corrected = corrections.find(result => result.status === 'fulfilled').value;
+  const recordedCorrection = { ...correction, operationId: corrected.id };
+  const headAfterCorrection = await getPayrollHead(clinicId);
+  assert.deepEqual(headAfterCorrection, { seq: headBeforeCorrection.seq + 1, hash: corrected.hash });
+  assert.deepEqual(await appendPayrollEntry(recordedCorrection), corrected);
+  await assert.rejects(appendPayrollEntry({ ...recordedCorrection, amount: 200.28 }), /operation was already recorded/i);
+  await assert.rejects(sendPayroll(clinicId, payrollActor, { ...closedReverse, note: 'Changed reversal reason' }),
+    /operation was already recorded/i);
+  assert.deepEqual(await getPayrollHead(clinicId), headAfterCorrection);
   assert.equal(corrected.closedPeriodCorrection, true);
   assert.equal(corrected.advanceDeductionMinor, 20000);
+  assert.equal((await getDoc(payoutLimit)).data().paidMinor, 273333);
+  assert.equal((await getDoc(closedSummary)).data().unpaidCount, 1);
+  const finalCorrection = await appendPayrollEntry({ ...correction, amount: 400, operationId: crypto.randomUUID(),
+    reviewedLimit: { ...closedReview, paidMinor: 273333, deductionPosted: true } });
+  assert.equal(finalCorrection.advanceDeductionMinor, 0);
   assert.equal((await getDoc(payoutLimit)).data().paidMinor, 313333);
   assert.equal(advanceBalanceForStaff(await listPayrollEntries(clinicId), staff.id), 300);
   assert.equal((await getDoc(closedSummary)).data().unpaidCount, 0);
@@ -844,7 +846,7 @@ try {
   assert.equal((await legacyLimit.get()).get('voided'), true);
   assert.deepEqual(await loadPayrollCoverageConflicts(clinicId, payrollActor), []);
   await assert.rejects(confirmPayrollPayoutLimit(clinicId, duplicatePeriod.id, staff.id, review, payrollActor), /already exists/i);
-  assert.deepEqual(await verifyPayrollChain(await listPayrollEntries(clinicId), await getPayrollHead(clinicId)), { ok: true, count: 7 });
+  assert.deepEqual(await verifyPayrollChain(await listPayrollEntries(clinicId), await getPayrollHead(clinicId)), { ok: true, count: 8 });
   const otherStaff = await saveStaffMember(clinicId, { ...staffPayload, name: 'Fictional deduction-only employee' },
     { payBasis: 'daily', rate: 100 }, payrollActor);
   const otherAdvance = await appendPayrollEntry({ clinicId, actor: payrollActor, staff: otherStaff, type: 'advance', direction: 'out', amount: 500 });
@@ -856,6 +858,29 @@ try {
   assert.deepEqual(deductionOnly.advanceAllocations, [{ advanceId: otherAdvance.id, minor: 50000 }]);
   assert.equal(advanceBalanceForStaff(await listPayrollEntries(clinicId), otherStaff.id), 0);
   await closePayrollPeriod(clinicId, afterBoth.id, afterBoth.revision, payrollActor);
+  const deductionLimit = doc(db, 'clinics', clinicId, 'payrollPeriods', afterBoth.id, 'payoutLimits', otherStaff.id);
+  const deductionSummary = doc(db, 'clinics', clinicId, 'payrollPeriods', afterBoth.id, 'payoutState', 'summary');
+  const deductionReservation = doc(db, 'clinics', clinicId, 'payrollReconciliations', otherStaff.id);
+  const reverseDeductionOnly = await sendPayroll(clinicId, payrollActor, {
+    action: 'reverse', entryId: deductionOnly.id, note: 'Fictional withholding reversed after close',
+  });
+  assert.equal(reverseDeductionOnly.amount, 0);
+  assert.deepEqual(reverseDeductionOnly.advanceAllocations, [{ advanceId: otherAdvance.id, minor: -50000 }]);
+  assert.equal(advanceBalanceForStaff(await listPayrollEntries(clinicId), otherStaff.id), 500);
+  assert.equal((await getDoc(deductionSummary)).data().unpaidCount, 1);
+  assert.equal((await getDoc(deductionReservation)).data().reservedAdvanceMinor, 50000);
+  const deductionCorrection = { ...firstPayout, staff: otherStaff, periodId: afterBoth.id, amount: 0,
+    reviewedLimit: deductionOnlyReview, note: 'Fictional deduction-only correction', operationId: crypto.randomUUID() };
+  const restoredDeduction = await appendPayrollEntry(deductionCorrection);
+  assert.equal(restoredDeduction.amount, 0);
+  assert.equal(restoredDeduction.closedPeriodCorrection, true);
+  assert.equal(restoredDeduction.advanceDeductionMinor, 50000);
+  assert.deepEqual(restoredDeduction.advanceAllocations, [{ advanceId: otherAdvance.id, minor: 50000 }]);
+  assert.equal(advanceBalanceForStaff(await listPayrollEntries(clinicId), otherStaff.id), 0);
+  assert.equal((await getDoc(deductionLimit)).data().paidMinor, 0);
+  assert.equal((await getDoc(deductionLimit)).data().deductionPosted, true);
+  assert.equal((await getDoc(deductionSummary)).data().unpaidCount, 0);
+  assert.equal((await getDoc(deductionReservation)).data().reservedAdvanceMinor, 0);
   const oldOtherLimit = admin.doc(`clinics/${clinicId}/payrollPeriods/${duplicatePeriod.id}/payoutLimits/${otherStaff.id}`);
   await oldOtherLimit.set({ approvedMinor: 50000, paidMinor: 0 });
   await legacySummary.set({ unpaidCount: 1, lastStaffId: otherStaff.id });
@@ -902,12 +927,52 @@ try {
   await signOut(auth);
   await signInWithEmailAndPassword(auth, emails.owner, password);
   const ownerActor = { uid: owner.uid, isCurrent: () => true };
+  const headBeforeActorReplay = await getPayrollHead(clinicId);
+  await assert.rejects(appendPayrollEntry({ ...recordedCorrection, actor: ownerActor }), /operation was already recorded/i);
+  await assert.rejects(sendPayroll(clinicId, ownerActor, closedReverse), /operation was already recorded/i);
+  assert.deepEqual(await getPayrollHead(clinicId), headBeforeActorReplay);
   const reconciliation = await sendPayroll(clinicId, ownerActor, historicalReview);
   assert.equal((await sendPayroll(clinicId, ownerActor, historicalReview)).id, reconciliation.id);
   assert.equal(advanceBalanceForStaff(await listPayrollEntries(clinicId), otherStaff.id), 80);
   await appendPayrollEntry({ ...oldOtherPayout, actor: ownerActor });
   assert.equal((await oldOtherLimit.get()).get('approvedMinor'), 50000);
   assert.equal((await oldOtherLimit.get()).get('paidMinor'), 10000);
+
+  const voidDeductionApproval = { action: 'void', staffId: otherStaff.id, periodId: afterBoth.id,
+    note: 'Fictional incorrect closed-period approval' };
+  await assert.rejects(sendPayroll(clinicId, ownerActor, voidDeductionApproval), /reverse recorded payouts and deductions/i);
+  await sendPayroll(clinicId, ownerActor, {
+    action: 'reverse', entryId: restoredDeduction.id, note: 'Fictional second withholding reversal',
+  });
+  const racingCorrection = { ...deductionCorrection, actor: ownerActor, operationId: crypto.randomUUID() };
+  const headBeforeVoidRace = await getPayrollHead(clinicId);
+  const [correctionRace, voidRace] = await Promise.allSettled([
+    appendPayrollEntry(racingCorrection), sendPayroll(clinicId, ownerActor, voidDeductionApproval),
+  ]);
+  assert.equal([correctionRace, voidRace].filter(result => result.status === 'fulfilled').length, 1);
+  const voidWon = voidRace.status === 'fulfilled';
+  if (voidWon) {
+    assert.match(correctionRace.reason.message, /active payout limit/i);
+    assert.deepEqual(await getPayrollHead(clinicId), headBeforeVoidRace);
+  } else {
+    assert.match(voidRace.reason.message, /reverse recorded payouts and deductions/i);
+    assert.deepEqual(await getPayrollHead(clinicId), { seq: headBeforeVoidRace.seq + 1, hash: correctionRace.value.hash });
+  }
+  const settledLimit = (await getDoc(deductionLimit)).data();
+  assert.equal(!!settledLimit.voided, voidWon);
+  assert.equal(settledLimit.deductionPosted, !voidWon);
+  assert.equal(settledLimit.paidMinor, 0);
+  assert.equal(advanceBalanceForStaff(await listPayrollEntries(clinicId), otherStaff.id), voidWon ? 580 : 80);
+  assert.equal((await getDoc(deductionSummary)).data().unpaidCount, 0);
+  assert.equal((await getDoc(deductionReservation)).data().reservedAdvanceMinor, 0);
+  assert.equal((await getDoc(doc(db, 'clinics', clinicId, 'payrollPeriods', afterBoth.id))).data().status, 'closed');
+  if (!voidWon) {
+    await sendPayroll(clinicId, ownerActor, {
+      action: 'reverse', entryId: correctionRace.value.id, note: 'Fictional correction reversed before void',
+    });
+    await sendPayroll(clinicId, ownerActor, voidDeductionApproval);
+  }
+  await assert.rejects(appendPayrollEntry({ ...racingCorrection, operationId: crypto.randomUUID() }), /active payout limit/i);
   assert.equal((await verifyPayrollChain(await listPayrollEntries(clinicId), await getPayrollHead(clinicId))).ok, true);
   assert.equal((await getDocs(collection(db, 'clinics', clinicId, 'payrollPeriods'))).size, 7);
   assert.equal((await getDoc(payoutLimit)).data().approvedMinor, 313333);

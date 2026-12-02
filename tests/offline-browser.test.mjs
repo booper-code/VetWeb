@@ -13,7 +13,10 @@ const openDossierView = (page, name) => page.getByRole('navigation', { name: 'Pa
   .getByRole('button', { name, exact: true }).click();
 
 const host = process.env.FIRESTORE_EMULATOR_HOST;
-if (!host || !/^(127\.0\.0\.1|localhost):\d+$/.test(host)) throw new Error('A local Firestore/Auth emulator is required.');
+const authHost = process.env.FIREBASE_AUTH_EMULATOR_HOST;
+if (![host, authHost].every(value => /^(127\.0\.0\.1|localhost):\d+$/.test(value ?? ''))) {
+  throw new Error('Local Firestore and Auth emulators are required.');
+}
 const projectId = 'demo-vetcloud-rules';
 const sdk = name => JSON.stringify(resolve(`node_modules/firebase/${name}/dist/esm/index.esm.js`));
 const fixture = `
@@ -74,7 +77,6 @@ const inventoryFixture = `
       window.loseInventoryImportResponse = id;
       window.importResponseGate = new Promise(resolve => { window.releaseImportResponse = resolve; });
     },
-    holdPayrollSave() { window.payrollSaveGate = new Promise(resolve => { window.releasePayrollSave = resolve; }); },
     async verifyEmail(code) {
       const { auth } = await firebase.initializeFirebase();
       await applyActionCode(auth, code);
@@ -87,7 +89,7 @@ const inventoryFixture = `
 `;
 const gatewayOrigin = 'http://127.0.0.1:8787';
 
-async function startFixture(contents = fixture, handleTools, inventoryLots = false) {
+async function startFixture(contents = fixture, handleTools, inventoryLots = false, trustedPayroll = false) {
   const output = await build({
     stdin: { contents, resolveDir: process.cwd(), loader: 'tsx' },
     bundle: true, write: false, platform: 'browser', format: 'esm',
@@ -99,6 +101,7 @@ async function startFixture(contents = fixture, handleTools, inventoryLots = fal
       'process.env.NEXT_PUBLIC_VETCLOUD_AI_DISABLED': 'undefined',
       'process.env.NEXT_PUBLIC_CSV_IMPORT_RECEIPTS': contents === inventoryFixture ? '"1"' : 'undefined',
       'process.env.NEXT_PUBLIC_INVENTORY_LOT_ENDPOINT': inventoryLots ? '"/inventory-lots"' : 'undefined',
+      'process.env.NEXT_PUBLIC_PAYROLL_ENDPOINT': trustedPayroll ? '"/payroll"' : 'undefined',
     },
     plugins: [{
       name: 'emulator-only-sdk',
@@ -134,15 +137,7 @@ async function startFixture(contents = fixture, handleTools, inventoryLots = fal
               export async function runTransaction(db, update, options) {
                 window.checkoutTransactions = (window.checkoutTransactions ?? 0) + 1;
                 const number = window.checkoutTransactions;
-                const result = await real.runTransaction(db, async tx => {
-                  const result = await update(tx);
-                  if (window.payrollSaveGate && result?.hash && result?.seq) {
-                    window.payrollSaveReady = true;
-                    await window.payrollSaveGate;
-                    window.payrollSaveGate = null;
-                  }
-                  return result;
-                }, options);
+                const result = await real.runTransaction(db, update, options);
                 // The second transaction after arming is the payment
                 // acknowledgement. Lose its response only after it committed.
                 if (number === 2 && window.loseAckResponse) {
@@ -185,7 +180,7 @@ async function startFixture(contents = fixture, handleTools, inventoryLots = fal
   const script = output.outputFiles[0].text;
   let lotService;
   const server = createServer((request, response) => {
-    if (request.url === '/inventory-lots' && lotService) {
+    if (lotService && (request.url === '/inventory-lots' || request.url === '/payroll')) {
       lotService.server.emit('request', request, response);
     } else if (request.url === '/fixture.js') {
       response.writeHead(200, { 'Content-Type': 'text/javascript' }); response.end(script);
@@ -196,7 +191,7 @@ async function startFixture(contents = fixture, handleTools, inventoryLots = fal
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;
-  if (inventoryLots) lotService = await openInventoryLotService(projectId, origin);
+  if (inventoryLots || trustedPayroll) lotService = await openInventoryLotService(projectId, origin);
   const browser = await chromium.launch({
     headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined,
     args: ['--no-sandbox'],
@@ -258,7 +253,7 @@ async function startFixture(contents = fixture, handleTools, inventoryLots = fal
   } };
 }
 
-async function financeFixture(inventoryLots = false) {
+async function financeFixture(inventoryLots = false, trustedPayroll = false) {
   const id = `finance-${Date.now()}`;
   const password = 'FinanceFixture123!';
   const accounts = {};
@@ -340,7 +335,7 @@ async function financeFixture(inventoryLots = false) {
     assert.equal(result.status, 200);
     return (await result.json()).documents ?? [];
   };
-  const app = await startFixture(inventoryFixture, undefined, inventoryLots);
+  const app = await startFixture(inventoryFixture, undefined, inventoryLots, trustedPayroll);
   const choose = (page, clinic) => page.getByRole('button', { name: new RegExp(clinics[clinic][1]) }).click();
   const signIn = async (page, role, clinic = 'first') => {
     await page.getByPlaceholder('you@example.com').fill(accounts[role].email);
@@ -767,7 +762,7 @@ test('a disconnect after acknowledgement keeps a posted payment confirmed and re
 });
 
 test('payroll enforces the same remaining balance for calculated and manual payouts', { timeout: 90000 }, async () => {
-  const app = await financeFixture();
+  const app = await financeFixture(false, true);
   try {
     const [member, owner] = await Promise.all(['member', 'owner'].map(async role => {
       const page = await app.open(await app.newContext());
@@ -805,14 +800,17 @@ test('payroll enforces the same remaining balance for calculated and manual payo
     await owner.getByText(/confirm the payout limit for this staff member first/i).waitFor();
     await limitAction(member, 'Fictional Staff').click();
     const review = limitReview(member);
-    await review.getByText(/does not record a payment/).waitFor();
-    assert.match(await review.innerText(), /Fictional Staff.*Payroll period:.*Proposed limit.*PHP 2,100\.00.*Already paid.*PHP 0\.00/s);
+    await review.getByText(/Approval reserves any advance deduction\. The first confirmed payout applies it to the ledger\./).waitFor();
+    assert.match(await review.innerText(), /Fictional Staff.*Payroll period:.*Proposed cash limit.*PHP 2,500\.00.*Already paid.*PHP 0\.00/s);
+    await review.getByLabel('Advance deduction (PHP)').fill('400');
+    assert.match(await review.innerText(), /Proposed cash limit.*PHP 2,100\.00.*Already paid.*PHP 0\.00/s);
     assert.equal((await app.rows(`payrollPeriods/${app.periodId}/payoutLimits`)).length, 0);
     await review.getByRole('button', { name: 'Cancel' }).click();
     assert.equal((await app.rows(`payrollPeriods/${app.periodId}/payoutLimits`)).length, 0);
     await limitAction(member, 'Fictional Staff').click();
+    await review.getByLabel('Advance deduction (PHP)').fill('400');
     await review.getByRole('button', { name: 'Approve payout limit' }).click();
-    await Promise.all([memberPayout.waitFor(), ownerPayout.waitFor()]);
+    await Promise.all([memberPayout.waitFor(), ownerPayout.waitFor(), review.waitFor({ state: 'hidden' })]);
     assert.equal((await app.rows('payrollLedger')).length, 3);
     const ownerManual = await prepareManual(owner, app.staffId, 2100);
     await ownerManual.click();
@@ -856,7 +854,7 @@ test('payroll enforces the same remaining balance for calculated and manual payo
     await review.getByLabel('Older payouts assigned to this period (PHP)').fill('101');
     assert.equal(await review.getByRole('button', { name: 'Approve payout limit' }).isDisabled(), true);
     await review.getByLabel('Older payouts assigned to this period (PHP)').fill('100');
-    assert.match(await review.innerText(), /Proposed limit.*PHP 2,500\.00.*Already paid.*PHP 400\.00.*Remaining after approval.*PHP 2,100\.00/s);
+    assert.match(await review.innerText(), /Proposed cash limit.*PHP 2,500\.00.*Already paid.*PHP 400\.00.*Remaining after approval.*PHP 2,100\.00/s);
     await review.getByRole('button', { name: 'Approve payout limit' }).click();
     await Promise.all([member, owner].map(page => payout(page, 'Fictional Earlier Staff').waitFor()));
     const closePeriod = member.getByRole('button', { name: 'Close period', exact: true });
@@ -866,20 +864,48 @@ test('payroll enforces the same remaining balance for calculated and manual payo
     await (await prepareManual(member, app.pastStaffId, 1000)).click();
     await confirmPayout(member);
     await waitForSavedPayout(member);
-    await payrollRow(member, 'Fictional Earlier Staff').getByRole('cell').nth(5).getByText('PHP 1,100.00', { exact: true }).waitFor();
+    const pages = [member, owner];
+    await Promise.all(pages.map(page => payrollRow(page, 'Fictional Earlier Staff')
+      .getByRole('cell').nth(5).getByText('PHP 1,100.00', { exact: true }).waitFor()));
     const ownerSave = await prepareManual(owner, app.pastStaffId, 1100);
     await Promise.all([
       payout(member, 'Fictional Earlier Staff').click(),
       ownerSave.click(),
     ]);
-    await Promise.all([member, owner].map(page => page.evaluate(() => window.fixture.holdPayrollSave())));
-    await Promise.all([confirmPayout(member), confirmPayout(owner)]);
-    await Promise.all([member, owner].map(page => page.waitForFunction(() => window.payrollSaveReady)));
-    await Promise.all([member, owner].map(page => page.evaluate(() => window.releasePayrollSave())));
-    await Promise.all([member, owner].map(page => page.waitForFunction(() => {
-      const dialog = document.getElementById('payroll-review-title')?.closest('dialog');
-      return !dialog?.open || /no pay remains/i.test(dialog.querySelector('[role="alert"]')?.textContent ?? '');
-    })));
+    // Delay both submissions before the trusted transaction so neither review
+    // can be invalidated by a ledger update before it reaches the service.
+    const release = Promise.withResolvers();
+    const payrollUrl = new URL('/payroll', member.url()).href;
+    const isPayrollPost = request => request.url() === payrollUrl && request.method() === 'POST';
+    let responses;
+    try {
+      await Promise.all(pages.map(page => page.route(payrollUrl, async route => {
+        await release.promise;
+        await route.continue();
+      }, { times: 1 })));
+      const [requests] = await Promise.all([
+        Promise.all(pages.map(page => page.waitForRequest(isPayrollPost))),
+        Promise.all(pages.map(confirmPayout)),
+      ]);
+      const commands = requests.map(request => request.postDataJSON().command);
+      assert.notEqual(commands[0].operationId, commands[1].operationId);
+      for (const command of commands) {
+        assert.equal(command.action, 'payout');
+        assert.equal(command.amountMinor, 110000);
+        assert.equal(command.reviewed.paidMinor, 140000);
+      }
+      const replies = Promise.all(pages.map(page => page.waitForResponse(reply => isPayrollPost(reply.request()))));
+      release.resolve();
+      responses = await replies;
+    } finally {
+      release.resolve();
+    }
+    assert.deepEqual(responses.map(response => response.status()).sort((a, b) => a - b), [200, 409]);
+    const winner = pages[responses.findIndex(response => response.ok())];
+    const loser = pages[responses.findIndex(response => response.status() === 409)];
+    await waitForSavedPayout(winner);
+    await payoutReview(loser).getByRole('alert').getByText(/Payroll changed\. Review the current amounts and confirm again\./).waitFor();
+    assert.equal(await payoutReview(loser).getByRole('button', { name: 'Confirm payout' }).isDisabled(), true);
     const paid = (await app.rows('payrollLedger')).filter(row =>
       row.fields.staffId.stringValue === app.pastStaffId && row.fields.type.stringValue === 'payout');
     assert.deepEqual(paid.map(row => Number(row.fields.amount.integerValue ?? row.fields.amount.doubleValue)).sort((a, b) => a - b),
@@ -1407,19 +1433,10 @@ test('clinic work is audited, scoped, and fresh across open Owner and Member vie
     await remote.page.getByRole('button', { name: 'Record visit for this patient', exact: true }).click();
     await remote.page.getByRole('button', { name: 'Edit visit details', exact: true }).click();
     await remote.page.getByLabel('Actual visit time').fill('2025-05-03T09:30');
-    const treatmentItem = remote.page.getByLabel('Add item or service');
-    await treatmentItem.selectOption('SRV-VACC');
-    await remote.page.getByRole('button', { name: 'More options for Vaccination service', exact: true }).click();
-    await remote.page.getByLabel('Note for Vaccination service').fill('Synthetic service detail');
-    await treatmentItem.selectOption('MED-AMX500');
-    await remote.page.getByLabel('Clinical notes').fill('Synthetic treatment saved in another session');
+    await remote.page.getByLabel('Clinical notes').fill('Synthetic notes-only visit saved in another session');
     await remote.page.getByRole('button', { name: 'Save visit', exact: true }).click();
     await openDossierView(viewer.page, 'History');
-    const savedVisit = viewer.page.locator('article').filter({ hasText: 'Synthetic treatment saved in another session' });
-    await savedVisit.getByRole('heading', { name: /Vaccination service/ }).waitFor();
-    await savedVisit.getByText(/Synthetic service detail/).waitFor();
-    await savedVisit.getByText(/Amoxicillin 500 mg capsule × 1/).waitFor();
-    assert.equal((await list('inventory')).find(row => row.name.endsWith('/MED-AMX500')).fields.stock.integerValue, '119');
+    await viewer.page.locator('article').filter({ hasText: 'Synthetic notes-only visit saved in another session' }).waitFor();
     await openDossierView(remote.page, 'Profile');
     await remote.page.getByRole('button', { name: 'Edit Dossier Details' }).click();
     await remote.page.getByRole('button', { name: '+ Add Lab Printout', exact: true }).click();

@@ -639,32 +639,6 @@ service cloud.firestore {
         allow update, delete: if false;
       }
 
-      // Firestore rules cannot loop over arbitrary lists, so the critical stock
-      // invariant uses a bounded stockMoves list of at most two entries. Each
-      // move must be applied to the matching inventory document in the same
-      // audited transaction. Service/grooming lines never appear here.
-      function stockMoveApplied(move) {
-        let item = /databases/$(database)/documents/clinics/$(clinicId)/inventory/$(move.itemCode);
-        let before = get(item).data;
-        let after = getAfter(item).data;
-        return move is map
-          && move.keys().hasOnly(['itemCode', 'quantity'])
-          && move.itemCode is string && move.itemCode.size() > 0 && move.itemCode.size() <= 200
-          && move.itemCode.matches('^[^/]+$')
-          && move.quantity is int && move.quantity >= 1 && move.quantity <= 10000
-          && billableCategory(before.category)
-          && after.get('billingStockEntryId', null) == before.get('billingStockEntryId', null)
-          && after.stock >= 0 && after.stock == before.stock - move.quantity
-          && after.get('revision', 0) == before.get('revision', 0) + 1;
-      }
-
-      function stockMovesApplied(data) {
-        return data.stockMoves is list && data.stockMoves.size() <= 2
-          && (data.stockMoves.size() < 1 || stockMoveApplied(data.stockMoves[0]))
-          && (data.stockMoves.size() < 2 || (data.stockMoves[0].itemCode != data.stockMoves[1].itemCode
-            && stockMoveApplied(data.stockMoves[1])));
-      }
-
       function consultationPatientMatches(data) {
         let patient = /databases/$(database)/documents/clinics/$(clinicId)/patients/$(data.patientId);
         let stored = get(patient).data;
@@ -771,42 +745,11 @@ service cloud.firestore {
         return after.lastEntryId == 'VISIT-' + consultationId && after.seq == (before == null ? 1 : before.seq + 1);
       }
 
-      function visitStockLine(line, move) {
-        return billableCategory(line.category) && line.itemCode == move.itemCode && line.quantity == move.quantity;
-      }
-
-      function unstockedVisitLine(line) {
-        return line.category in ['Service', 'Grooming'];
-      }
-
-      // The client orders stock lines first, with annotations storing display
-      // order. Rules bind both audited movements to their snapshot lines. The
-      // trusted service validates every treatment row; direct catalog writes
-      // are rejected once this clinic requires that service (see below).
-      function visitStockMatches(lines, moves) {
-        let size = lines.size();
-        let moved = moves.size();
-        return moved <= size
-          && (size < 1 || (moved > 0 ? visitStockLine(lines[0], moves[0]) : unstockedVisitLine(lines[0])))
-          && (size < 2 || (moved > 1 ? visitStockLine(lines[1], moves[1]) : unstockedVisitLine(lines[1])));
-      }
-
       // Catalog-backed visits rely on the trusted service's per-row catalog and
-      // stock checks. Once lots are enabled, direct client writes must not
-      // create those visits; notes-only history remains directly writable.
-      function visitUsesTrustedCatalog() {
-        return get(clinicPath(clinicId)).data.get('inventoryLotsEnabled', false) == true;
-      }
-
-      function validVisitBillingCreate(data, consultationId) {
-        let quote = data.get('visitBilling', null);
-        return consultationId.matches('^[A-Za-z0-9-]{1,94}$') && data.status == 'Completed'
-          && data.requestFingerprint.matches('^[a-f0-9]{64}$')
-          && visitStockMatches(data.treatments, data.stockMoves)
-          && (quote == null ? !data.keys().hasAny(['visitBilling'])
-            : quote.keys().hasOnly(['status']) && data.treatments.size() > 0
-              && ((quote.status == 'pending' && protectedVisitPatient(data.patientId))
-                || (quote.status == 'posted' && data.stockMoves.size() < 2 && postedVisitBilling(data, consultationId))));
+      // stock checks, including when lots have not been enabled for the clinic.
+      function hasNoVisitTreatments(data) {
+        return data.get('treatments', []) == [] && data.get('treatmentDetails', []) == []
+          && data.get('stockMoves', []) == [];
       }
 
       function validNewVisit(data, consultationId) {
@@ -823,16 +766,11 @@ service cloud.firestore {
           && billingText(data.patient, 150) && data.client is string && data.client.size() <= 200
           && data.occurredAt >= timestamp.date(2000, 1, 1) && data.occurredAt <= request.time
           && data.historySortAt == data.occurredAt
-          && data.treatments is list && data.treatments.size() <= 12
-          && (data.treatments.size() == 0 || !visitUsesTrustedCatalog())
-          && consultationPatientMatches(data) && consultationAppointmentMatches(data)
-          && validVisitBillingCreate(data, consultationId) && stockMovesApplied(data);
-      }
-
-      function protectedVisitPatient(patientId) {
-        let patient = get(/databases/$(database)/documents/clinics/$(clinicId)/patients/$(patientId)).data;
-        return patient.get('billing', null) != null || patient.get('balance', 0) != 0
-          || existsAfter(/databases/$(database)/documents/clinics/$(clinicId)/patientVisitBilling/$(patientId));
+          && consultationId.matches('^[A-Za-z0-9-]{1,94}$') && data.status == 'Completed'
+          && data.requestFingerprint.matches('^[a-f0-9]{64}$')
+          && data.keys().hasAll(['treatments', 'stockMoves']) && hasNoVisitTreatments(data)
+          && !data.keys().hasAny(['visitBilling'])
+          && consultationPatientMatches(data) && consultationAppointmentMatches(data);
       }
 
       function resolveVisitBilling(before, after, consultationId) {
@@ -893,6 +831,7 @@ service cloud.firestore {
             ? validNewVisit(request.resource.data, consultationId)
             : validConsultation(request.resource.data, consultationId)
               && acceptsNewConsultationSort(request.resource.data)
+              && hasNoVisitTreatments(request.resource.data)
               && !request.resource.data.keys().hasAny(['visitBilling', 'requestFingerprint', 'treatmentDetails']))
           && auditedMutation('consultations', consultationId);
         allow update: if (resource.data.keys().hasAny(['patientId'])
@@ -905,6 +844,7 @@ service cloud.firestore {
               && !resource.data.keys().hasAny(['requestFingerprint'])))
           : validConsultation(request.resource.data, consultationId)
             && !request.resource.data.keys().hasAny(['patientId', 'requestFingerprint', 'visitBilling'])
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['treatments', 'treatmentDetails', 'stockMoves'])
             && preservesConsultationHistory(resource.data, request.resource.data)
             && (!hasConsultationHistorySort(request.resource.data) || validConsultationHistorySort(request.resource.data)))
           && auditedMutation('consultations', consultationId);

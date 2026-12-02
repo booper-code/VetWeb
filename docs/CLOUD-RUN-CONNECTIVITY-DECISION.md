@@ -1,8 +1,11 @@
 # Cloud Run production connectivity decision
 
-**Status:** proposed 2026-12-02 from `5b0bacd`. No production IAM, service or
-deployment change has been made. This record recommends a direction; it is not
-an execution authorization.
+**Status:** proposed 2026-12-02 from `5b0bacd`; preserved in integrated candidate
+`d1eb497`. No production IAM, service or deployment change has been made. This
+record fixes the architecture direction; it is not an execution authorization.
+The cutover sequence consumes this decision and does not reopen the A/B/C
+investigation. The artifact gate below requires a rebuild from the final
+integrated release commit.
 
 **Scope:** the two browser-to-Cloud Run routes used by the pilot:
 `POST /inventory-lots` and `POST /payroll`. All other clinic data is read and
@@ -50,6 +53,7 @@ that investigation.
 | Production service | `vetcloudpro-inventory`, revision `00001-khl`, `asia-southeast1`, IAM **Require authentication** |
 | Production unauthenticated request | Cloud Run **403** before the application runs |
 | Production app origin | `INVENTORY_LOT_APP_ORIGIN=https://app.example.invalid` (placeholder) |
+| Production image source | Revision `00001-khl` predates the integrated non-lot treatment and payroll fixes; do not expose or roll back to it. Rebuild from the final integrated release commit. |
 | Isolated staging service | Public at `https://vetcloudpro-inventory-lucrnelwla-as.a.run.app`; application returns **401** without a Firebase token |
 | Repository proxy | None; `wrangler.production.jsonc` has only static assets |
 | Service auth code | Firebase ID token, signature/issuer/audience/expiry verified, revocation checked on every request |
@@ -109,7 +113,7 @@ behavior must be verified because the service expects the Firebase token in
 | **Revoked/disabled tokens** | `verifyIdToken(token, true)` checks revocation and disabled state on every request; failures are generic 401. Depends on the service account having `firebaseauth.users.get`; a missing permission fails closed for everyone. | The service still performs the same check. The proxy's edge verification, if any, does not replace it and must not cache beyond the token expiry. No security improvement, one more place to get caching wrong. |
 | **Clinic isolation** | Unchanged. `clinicId` comes from the body, but every transaction reads `clinics/{clinicId}` and `members/{uid}`; inventory also requires `inventoryLotsEnabled`. Billing and visit paths call the same `trusted.authorize`. Cross-clinic calls fail before writes. | Unchanged. The proxy must not bypass or pre-authorize clinic access; the service remains the boundary. A proxy that trusts a client-supplied clinic ID without the service check would be a regression. |
 | **Abuse exposure** | The `run.app` URL is reachable by anyone. Invalid tokens and non-members are rejected, but unauthenticated traffic can consume CPU, request quota and logs. Cloud Run has no built-in rate limiting; `maxScale=1`, concurrency 8, 30 s timeout and the 64 KB body bound limit blast radius but do not prevent a flood. | The public entry point is Cloudflare, which can apply DDoS protection and plan-dependent rate limiting; Cloud Run stays private. But the Worker is a new public component holding a long-lived Google credential. If it does not verify Firebase tokens, it is an open gateway to the service's 401 path; if it does, that is more code and key material. Data-access risk is not lower than C. |
-| **Operational complexity** | One service, one origin env update, one IAM binding. No new deployable, no new secret, no key rotation. Rollback is one IAM command. Matches the rehearsed deployment. | New Worker script and route (the current production Worker is assets-only), new proxy service account, service-account key or token-minting path, token cache, header handling, CORS at two layers, edge rate limiting, tests, two deploy targets, key rotation and a second on-call surface. No rehearsal exists. |
+| **Operational complexity** | One existing service, one rebuilt revision with the pilot origin, one IAM binding. No new component, secret or key rotation. Public invocation has a one-command kill switch. | New Worker script and route (the current production Worker is assets-only), new proxy service account, service-account key or token-minting path, token cache, header handling, CORS at two layers, edge rate limiting, tests, two deploy targets, key rotation and a second on-call surface. No rehearsal exists. |
 | **Recurring cost** | Cloud Run request-based, min 0 / max 1; at pilot volume it is likely within the existing free-tier/usage envelope. No new fixed charge. Abuse can add requests, logs and CPU; use a budget alert. | Cloud Run cost is unchanged. Cloudflare Workers is $0 within free limits or about $5/month for Workers Paid; egress and operator time are additional. A managed API Gateway adds a metered per-million-call charge; an external load balancer + Cloud Armor adds a fixed monthly charge. |
 | **Evidence** | The isolated staging build is live in this shape; no-token 401 and exact-origin 204 were observed. Authorized rehearsal is reported passed; its evidence bundle still needs attaching. | No implementation, test, deployment or evidence in this repository. The design would have to be built and rehearsed first. |
 | **Smallest change** | Yes. One env update plus one service-scoped IAM binding; no code change. | No. It is a new component and a new credential lifecycle. |
@@ -181,9 +185,8 @@ Why this is the smallest secure architecture:
 
 1. The application already implements the real security boundary: verified
    Firebase token, revocation check, transactional clinic membership, idempotent
-   writes. The isolated staging deployment proves the shape works; the production
-   service runs the same application under review, subject to the image-digest
-   gate below.
+   writes. The isolated staging deployment demonstrates the connectivity shape.
+   Production needs a newly built image from the accepted integrated release.
 2. The proxy would not improve data authorization. It would only move the public
    entry point to Cloudflare and add a long-lived Google credential, new code,
    a token cache and key rotation. That is more moving parts for the same
@@ -195,20 +198,21 @@ Why this is the smallest secure architecture:
    already blocked on other gates. Building and rehearsing a proxy now would add
    schedule and security risk, not reduce it.
 
-**Conditions before the first production change:**
+**Conditions for public invocation:**
 
 - Written approval records the guardrail exception, the service, the two routes,
   the review date and the rollback owner.
-- The live image digest is confirmed to be the reviewed build. If it cannot be
-  confirmed, do not expose it; a separately approved rebuild is required.
+- The service is rebuilt from the final integrated release commit that contains
+  the accepted non-lot treatment and payroll fixes. Record the full digest,
+  green CI run, both acceptances, accounting-policy approval and Session 2
+  recovery sign-off. Do not expose or roll back to the existing
+  `00001-khl` image; it predates those fixes.
 - The dedicated `vetcloudpro-inventory` service account is confirmed, with
   `roles/datastore.user` and `firebaseauth.users.get` (custom role preferred,
   otherwise `roles/firebaseauth.viewer`). No editor/owner, no key.
-- The rules/Worker/role migration is approved and coordinated first.
-- The production origin is updated to the pilot origin before public access.
-- A disposable authorized call succeeds, a no-token call returns 401, OPTIONS
-  returns the exact origin, a revoked/disabled account returns 401, and a
-  cross-clinic member is denied.
+- Coordinate the rules/Worker/role migration and exact allowlists, isolate
+  legacy staging, and verify the new revision with the exact pilot origin
+  while IAM still requires authentication.
 - Monitoring, a budget alert and the rollback procedure are in place.
 
 **When to revisit Option A:** an organization policy forbids `allUsers`; an abuse
@@ -226,16 +230,15 @@ flow. A custom Cloudflare Worker with a service-account key is the largest new
 credential and code surface; it is not a cutover step. An external load balancer
 plus Cloud Armor adds fixed infrastructure and cost.
 
-## Exact implementation and cutover — Option C
+## Cloud Run command reference — Option C
 
-Do not run these commands until the approval gate above is recorded. Keep the
-existing revision's image; this cutover updates only the origin env and the
-service-scoped IAM binding. Do **not** run
-`gcloud run services replace deploy/cloud-run.inventory.yaml`: that template
-contains `REPLACE_WITH_APPROVED_IMAGE_DIGEST` and would attempt to replace the
-service.
+The [production pilot cutover](PRODUCTION-CUTOVER.md) owns the order and
+approvals. Use each reference only at the corresponding approved step. Do
+**not** run `gcloud run services replace deploy/cloud-run.inventory.yaml`: that
+template contains `REPLACE_WITH_APPROVED_IMAGE_DIGEST` and would attempt to
+replace the service.
 
-### 1. Freeze the baseline
+### Capture the baseline
 
 ```sh
 gcloud run services describe vetcloudpro-inventory \
@@ -246,13 +249,15 @@ gcloud run services get-iam-policy vetcloudpro-inventory \
   --project=vetcloudpro --region=asia-southeast1
 ```
 
-Record the full image digest, revision name, service account, env and IAM
-policy. Confirm the service account is
-`vetcloudpro-inventory@vetcloudpro.iam.gserviceaccount.com` (or the approved
-dedicated account), not the default compute account. If the digest cannot be
-matched to the reviewed source, stop.
+Record the final integrated release commit and green CI run, then the old full
+image digest, revision name, service account, env and IAM policy. Confirm the
+service account is `vetcloudpro-inventory@vetcloudpro.iam.gserviceaccount.com`
+(or the approved dedicated account), not the default compute account. The old
+revision is a comparison baseline only; it predates the accepted fixes and is
+not a rollback target. If the final commit cannot be matched to the reviewed
+source, stop.
 
-### 2. Confirm the token-revocation permission
+### Confirm the token-revocation permission
 
 ```sh
 gcloud projects get-iam-policy vetcloudpro \
@@ -279,28 +284,29 @@ If custom roles are unavailable, the approved fallback is
 `roles/firebaseauth.viewer`. Do not grant editor/owner. This is a separate IAM
 change and needs its own approval.
 
-### 3. Update the origin while IAM is still on
+### Verify the new private revision
+
+At cutover step 5, deploy the rebuilt digest recorded in cutover step 2 with
+the exact pilot origin. Keep IAM authentication required.
 
 ```sh
-gcloud run services update vetcloudpro-inventory \
+gcloud run deploy vetcloudpro-inventory \
   --project=vetcloudpro --region=asia-southeast1 \
+  --image="$IMAGE_DIGEST" \
+  --service-account=vetcloudpro-inventory@vetcloudpro.iam.gserviceaccount.com \
   --update-env-vars='INVENTORY_LOT_APP_ORIGIN=https://vetcloudpro-pilot.jmferrari16.workers.dev'
 ```
 
-Use `--update-env-vars`, not `--set-env-vars`, so other variables remain. This
-creates a new revision from the existing image. Wait for it to be ready and
-confirm it has 100% traffic:
+Preserve other approved settings with `--update-env-vars`. Use the baseline
+describe command to verify the digest, service identity, origin, and 100%
+traffic on the ready revision, without any old revision tags reachable through
+the public binding. Unauthenticated POST and OPTIONS on both routes must
+return **403** while IAM is required.
 
-```sh
-gcloud run services describe vetcloudpro-inventory \
-  --project=vetcloudpro --region=asia-southeast1 \
-  --format='value(status.latestReadyRevisionName)'
-```
+### Enable approved public invocation
 
-Unauthenticated requests should still be **403** at this point, because IAM is
-still required.
-
-### 4. Make the application endpoint reachable
+At cutover step 6, use this reference only after the written exception and the
+private revision, staging isolation, migration and allowlist checks pass.
 
 ```sh
 gcloud run services add-iam-policy-binding vetcloudpro-inventory \
@@ -310,10 +316,13 @@ gcloud run services add-iam-policy-binding vetcloudpro-inventory \
 
 This is service-scoped. Do not grant `allUsers` at project level and do not add
 the `run.googleapis.com/invoker-iam-disabled` annotation. If an organization
-policy rejects `allUsers`, stop and use the private-IAM alternative; do not work
-around it by disabling IAM.
+policy rejects `allUsers`, stop cutover. A private proxy is a separate project.
 
-### 5. Verify before building the frontend
+### Connectivity probes
+
+Run after the approved binding and before publishing the frontend. Repeat on
+`/inventory-lots` and `/payroll`, including the legacy staging origin as a
+negative CORS case.
 
 ```sh
 SERVICE=https://vetcloudpro-inventory-2281264630.asia-southeast1.run.app
@@ -347,11 +356,10 @@ curl -sS -o /dev/null -w '%{http_code}\n' -X POST \
 # Expected: 401
 ```
 
-Do not use `gcloud auth print-identity-token` here; that is a Google token, not
-a Firebase ID token, and the application will correctly return 401. For the
-authorized check, use the pilot app with a fictional Owner/Member, or a
-short-lived Firebase ID token obtained from a test sign-in. Keep tokens out of
-shell history, logs and screenshots.
+Collect authenticated evidence at cutover step 9 after pilot publication and
+lot activation. Use Firebase ID tokens from disposable accounts; a Google
+identity token cannot substitute for one. Keep tokens out of shell history,
+logs and screenshots.
 
 Required authorized evidence:
 
@@ -361,26 +369,7 @@ Required authorized evidence:
 - a signed-in non-member of the clinic is denied and no record changes;
 - the response contains no wildcard CORS header.
 
-### 6. Build and deploy the pilot frontend
-
-The production build already derives both endpoints from the Cloud Run origin:
-
-```sh
-export VETCLOUD_PRODUCTION_NODE_ORIGIN="$SERVICE"
-export VETCLOUD_PRODUCTION_IMAGE_ORIGIN=https://vetcloudpro-images.jmferrari16.workers.dev
-unset NEXT_PUBLIC_FIREBASE_STAGING_CONFIG
-
-npm run build:production
-npm run test:production
-node --test tests/production-static.browser.test.mjs
-```
-
-Deploy the `out-production` artifact with `wrangler.production.jsonc`, then add
-the pilot origin to Firebase Auth authorized domains and the image Worker
-allowlist as the existing cutover checklist requires. Do not add a proxy route;
-the browser calls Cloud Run directly.
-
-### 7. Monitor and review
+### Monitor and review
 
 - Alert on a 401 spike (possible abuse or a broken revocation permission), 5xx,
   latency and instance count.
@@ -392,9 +381,11 @@ the browser calls Cloud Run directly.
   operations: abuse logs, 401/5xx rates, latency and cost. Decide whether to
   keep direct access or invest in edge protection.
 
-### 8. Rollback
+### Rollback
 
-Immediate kill switch (the app keeps working except inventory/payroll):
+Follow [Stop and rollback](PRODUCTION-CUTOVER.md#stop-and-rollback). If public
+invocation must stop, use the approved kill switch and verify unauthenticated
+requests return **403**:
 
 ```sh
 gcloud run services remove-iam-policy-binding vetcloudpro-inventory \
@@ -402,19 +393,19 @@ gcloud run services remove-iam-policy-binding vetcloudpro-inventory \
   --member='allUsers' --role='roles/run.invoker'
 ```
 
-If the origin update caused the regression, route traffic to the recorded
-previous revision:
+If the rebuilt revision caused the regression, route traffic only to a
+previously recorded revision built from an integrated release that contains both
+accepted fixes:
 
 ```sh
 gcloud run services update-traffic vetcloudpro-inventory \
   --project=vetcloudpro --region=asia-southeast1 \
-  --to-revisions=REVISION_NAME=100
+  --to-revisions=INTEGRATED_REVISION_NAME=100
 ```
 
-Do not restore the placeholder origin, loosen CORS to a wildcard, disable
-Firebase verification, or revert the role/rules model to make an older UI work.
-Rollbacks do not revert clinic data; reconcile uncertain operations by their
-original IDs.
+Never route to `00001-khl` or another pre-fix revision. If no compatible
+integrated revision exists, keep trusted treatment, inventory and payroll
+writes paused and fix forward.
 
 ## If private Cloud Run IAM is mandatory — Option A
 
@@ -459,15 +450,17 @@ outage takes inventory and payroll down.
 | Production change made | None |
 | Reviewer/owner | Cloud/backend owner |
 | Review date | 30 days after pilot start or first 100 inventory/payroll operations |
-| Rollback | Remove `allUsers` `roles/run.invoker`; route traffic to the recorded revision |
-| Evidence to attach | Baseline digest/revision/IAM, origin update, 401/204/200, revoked-token test, cross-clinic denial, monitoring and cost |
+| Artifact source | Rebuild from the final integrated release commit after both prerequisite acceptances; never deploy or roll back to the pre-fix `00001-khl` image |
+| Rollback | Remove `allUsers` `roles/run.invoker`; route traffic only to a recorded integrated revision, never the pre-fix revision |
+| Evidence to attach | Final commit/CI, rebuilt digest/revision/IAM, private 403, public 401/204, authorized lot-mode call, revoked-token test, cross-clinic denial, monitoring and cost |
 
 ## Sign-off
 
 | Gate | Owner | Evidence | Date |
 | --- | --- | --- | --- |
 | Guardrail exception approved | Release owner | Written approval naming the service and two routes | |
-| Live image matches reviewed source | Backend owner | Full digest and build record | |
+| Independent fix acceptance | Treatment/payroll owners | Both candidate acceptances and clinic accounting-policy approval | |
+| Service rebuilt from final integrated release commit | Backend owner | Full commit SHA, green CI, image digest and build record | |
 | Service account least privilege | Cloud owner | IAM policy; `firebaseauth.users.get` proved by an authorized call | |
 | Role/rules migration approved | Data/backend owner | Ruleset ID and reissued invitations | |
 | Connectivity verified | Cloud/backend owner | 401, 204 exact origin, authorized 200, revoked 401, cross-clinic denial | |

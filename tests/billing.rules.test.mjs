@@ -1,13 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import ts from 'typescript';
 import { initializeApp, deleteApp } from 'firebase/app';
 import { getAuth, connectAuthEmulator, createUserWithEmailAndPassword } from 'firebase/auth';
 import * as fs from 'firebase/firestore';
+import { initializeApp as initializeAdmin, deleteApp as deleteAdmin } from 'firebase-admin/app';
+import { FieldValue, getFirestore as getAdminStore } from 'firebase-admin/firestore';
+import { openInventoryLotService } from './helpers/inventory-lot-service.mjs';
 
 const host = process.env.FIRESTORE_EMULATOR_HOST;
-if (!host || !/^(127\.0\.0\.1|localhost):\d+$/.test(host)) throw new Error('Local emulators are required.');
+const authHost = process.env.FIREBASE_AUTH_EMULATOR_HOST;
+if (![host, authHost].every(value => /^(127\.0\.0\.1|localhost):\d+$/.test(value ?? ''))) {
+  throw new Error('Local Firestore and Auth emulators are required.');
+}
 const projectId = 'demo-vetcloud-rules';
 const url = source => `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
 const compile = async (file, replacements = {}) => {
@@ -49,6 +56,9 @@ test('billing commits and rules protect money, stock, receipt and clinic boundar
   const visits = await import(visitUrl);
   const { mutateClinicalRecord } = await import(mutationUrl);
   const clinicId = `billing-${Date.now()}`;
+  const admin = initializeAdmin({ projectId }, clinicId);
+  t.after(() => deleteAdmin(admin));
+  const clinic = getAdminStore(admin).doc(`clinics/${clinicId}`);
   const localTime = Math.floor(Date.now() / 60000) * 60000;
   const cutoffMs = localTime - 120 * 60000;
   const clients = {};
@@ -74,7 +84,7 @@ test('billing commits and rules protect money, stock, receipt and clinic boundar
     for (const role of ['owner', 'editor', 'viewer', 'outsider']) {
       const app = initializeApp({ apiKey: 'fake-key', projectId }, `${clinicId}-${role}`);
       const auth = getAuth(app);
-      connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+      connectAuthEmulator(auth, `http://${authHost}`, { disableWarnings: true });
       const db = fs.getFirestore(app);
       const [hostname, port] = host.split(':');
       fs.connectFirestoreEmulator(db, hostname, Number(port));
@@ -112,6 +122,22 @@ test('billing commits and rules protect money, stock, receipt and clinic boundar
     });
     assert.equal(seeded.status, 200);
 
+    const service = await openInventoryLotService(projectId, 'http://localhost:3000');
+    t.after(() => service.close());
+    if (!service.server.listening) await once(service.server, 'listening');
+    const trustedOperation = async body => {
+      const token = await globalThis.__billingHandles.auth.currentUser.getIdToken();
+      const response = await fetch(`http://127.0.0.1:${service.server.address().port}/inventory-lots`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clinicId, ...body }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message);
+      return data;
+    };
+    const saveTrustedVisit = ({ draft }) => trustedOperation({ action: 'visit', draft });
+
     const visitFixture = async (patientId, balance, count, stockCount = 2) => {
       await mutateClinicalRecord({ clinicId, collection: 'patients', id: patientId, expectedRevision: null,
         action: 'save', data: { name: 'Fictional visit patient', balance: 0 } });
@@ -129,8 +155,11 @@ test('billing commits and rules protect money, stock, receipt and clinic boundar
         itemCode: `${patientId}-${index}`, itemName: `Fixture line ${index}`,
         category: index < stockCount ? 'Medicine' : 'Grooming', stock: 8, sellingPrice: 12.25,
       }));
-      await Promise.all(inventory.map(item => mutateClinicalRecord({ clinicId, collection: 'inventory',
-        id: item.itemCode, expectedRevision: null, action: 'save', data: item })));
+      await Promise.all(inventory.map(item => item.category === 'Medicine'
+        ? trustedOperation({ action: 'catalog-create',
+          item: { ...item, expiryDate: '2090-01-01', buyingPrice: 5, threshold: 1 } })
+        : mutateClinicalRecord({ clinicId, collection: 'inventory',
+          id: item.itemCode, expectedRevision: null, action: 'save', data: item })));
       const draft = {
         operationId: `${patientId}-visit`, patientId, type: 'Grooming', notes: 'Original notes',
         occurredAt: new Date(cutoffMs).toISOString(), staffUid: uid, staffName: 'Original clinician',
@@ -140,6 +169,23 @@ test('billing commits and rules protect money, stock, receipt and clinic boundar
       };
       return { clinicId, draft, inventory, ...actor() };
     };
+
+    for (const [label, flag] of [['absent', FieldValue.delete()], ['false', false], ['true', true]]) {
+      await t.test(`only notes-only visits can save directly with inventoryLotsEnabled ${label}`, async () => {
+        await clinic.update({ inventoryLotsEnabled: flag });
+        const input = await visitFixture(`catalog-${label}`, 0, 1, 0);
+        const draft = { ...input.draft, treatments: [{ ...input.draft.treatments[0], noCharge: true }] };
+        await denied(() => visits.saveConsultation({ ...input, draft }));
+        assert.equal(await get('consultations', draft.operationId), undefined);
+        assert.equal(await get('auditHeads', `consultations_${draft.operationId}`), undefined);
+        const notesOnly = { ...draft, treatments: [] };
+        await visits.saveConsultation({ ...input, draft: notesOnly });
+        const record = await get('consultations', notesOnly.operationId);
+        assert.equal(record.notes, notesOnly.notes);
+        assert.deepEqual(record.treatments, []);
+        assert.equal(record.visitBilling, undefined);
+      });
+    }
 
     await t.test('a notes-only visit protects its patient even without any billing records', async () => {
       const input = await visitFixture('notes-only', 0, 0);
@@ -157,11 +203,12 @@ test('billing commits and rules protect money, stock, receipt and clinic boundar
       assert.equal((await get('patients', patientId)).revision, 1);
     });
 
+    await clinic.update({ inventoryLotsEnabled: true });
     for (const [label, skew] of [['ahead', 180_000], ['behind', -180_000], ['in sync', 0]]) {
       await t.test(`a default mixed visit uses clinic time with the device clock ${label}`, async () => {
         const input = await visitFixture(`clock-${label.replaceAll(' ', '-')}`, 0, 2, 1);
         const before = Date.now();
-        const result = await visits.saveConsultation({ ...input, draft: {
+        const result = await saveTrustedVisit({ ...input, draft: {
           ...input.draft, occurredAt: new Date(before + skew).toISOString(), useClinicTime: true,
         } });
         const record = await get('consultations', result.consultation.id);
@@ -177,13 +224,13 @@ test('billing commits and rules protect money, stock, receipt and clinic boundar
     await t.test('an explicit future visit can be corrected without losing its draft or writing partial records', async () => {
       const input = await visitFixture('clock-correction', 0, 2, 1);
       const future = { ...input.draft, occurredAt: new Date(Date.now() + 180_000).toISOString() };
-      await assert.rejects(() => visits.saveConsultation({ ...input, draft: future }), /clinic clock.*actual visit time/i);
+      await assert.rejects(() => saveTrustedVisit({ ...input, draft: future }), /clinic clock.*actual visit time/i);
       assert.equal(await get('consultations', future.operationId), undefined);
       assert.equal(await get('billingEntries', `VISIT-${future.operationId}`), undefined);
       assert.equal((await get('patients', future.patientId)).billing, undefined);
       assert.equal((await get('inventory', `${future.patientId}-0`)).stock, 8);
       const historical = { ...future, occurredAt: input.draft.occurredAt };
-      const result = await visits.saveConsultation({ ...input, draft: historical });
+      const result = await saveTrustedVisit({ ...input, draft: historical });
       assert.equal(result.consultation.occurredAt, historical.occurredAt);
       assert.equal(result.consultation.notes, future.notes);
       assert.equal(result.consultation.treatments.length, 2);
@@ -192,17 +239,23 @@ test('billing commits and rules protect money, stock, receipt and clinic boundar
 
     await t.test('a full mixed visit dispenses both stock items once and posts its saved quote on review', async () => {
       const input = await visitFixture('visit-ready', 0, 12);
-      await visits.saveConsultation(input);
-      await visits.saveConsultation(input);
+      await saveTrustedVisit(input);
+      await saveTrustedVisit(input);
       const record = await get('consultations', input.draft.operationId);
       assert.equal(record.visitBilling.status, 'pending');
       assert.equal(await get('billingEntries', `VISIT-${record.id}`), undefined);
       await denied(() => mutateClinicalRecord({ clinicId, collection: 'patients', id: record.patientId,
         expectedRevision: 1, action: 'delete' }));
-      await visits.changeConsultation({ clinicId, patientId: record.patientId, id: record.id, expectedRevision: 1,
-        ...actor(), change: { kind: 'post-charge', expectedPatientRevision: 1 },
-      });
+      await clinic.update({ inventoryLotsEnabled: false });
+      try {
+        await visits.changeConsultation({ clinicId, patientId: record.patientId, id: record.id, expectedRevision: 1,
+          ...actor(), change: { kind: 'post-charge', expectedPatientRevision: 1 },
+        });
+      } finally {
+        await clinic.update({ inventoryLotsEnabled: true });
+      }
       assert.equal((await get('consultations', record.id)).visitBilling.status, 'posted');
+      assert.deepEqual((await get('consultations', record.id)).treatments, record.treatments);
       const charge = await get('billingEntries', `VISIT-${input.draft.operationId}`);
       assert.equal(charge.consultationId, record.id);
       assert.deepEqual(charge.lines, record.treatments);
@@ -222,7 +275,7 @@ test('billing commits and rules protect money, stock, receipt and clinic boundar
         ...verify, cutoffMs: cutoffMs - 60000,
       });
       await apply('visit-recovery', 'payment-visit-recovery', 2, { ...payment, amountMinor: 1000 });
-      await visits.saveConsultation(input);
+      await saveTrustedVisit(input);
       const id = input.draft.operationId;
       assert.equal((await get('consultations', id)).visitBilling.status, 'pending');
       assert.equal((await get('inventory', 'visit-recovery-0')).stock, 6);
@@ -246,7 +299,7 @@ test('billing commits and rules protect money, stock, receipt and clinic boundar
         })] }),
       });
       assert.equal(response.status, 200);
-      await visits.saveConsultation({ ...input, draft: { ...input.draft, appointmentId,
+      await saveTrustedVisit({ ...input, draft: { ...input.draft, appointmentId,
         treatments: input.draft.treatments.map(line => ({ ...line, noCharge: false })),
       } });
       const record = await get('consultations', input.draft.operationId);
@@ -261,7 +314,7 @@ test('billing commits and rules protect money, stock, receipt and clinic boundar
       const item = await get('inventory', 'visit-stale-0');
       await mutateClinicalRecord({ clinicId, collection: 'inventory', id: item.itemCode, expectedRevision: 1,
         action: 'save', data: { ...item, sellingPrice: 13 } });
-      await assert.rejects(() => visits.saveConsultation(input), /price|changed/i);
+      await assert.rejects(() => saveTrustedVisit(input), /price|changed/i);
       assert.equal(await get('consultations', input.draft.operationId), undefined);
       assert.equal(await get('billingEntries', `VISIT-${input.draft.operationId}`), undefined);
       assert.equal((await get('patients', 'visit-stale')).billing, undefined);
@@ -288,7 +341,7 @@ test('billing commits and rules protect money, stock, receipt and clinic boundar
 
     await t.test('verification leaves a cutoff-day visit pending and competing reviews post at most once', async () => {
       const input = await visitFixture('visit-pending', 1500, 1);
-      await visits.saveConsultation(input);
+      await saveTrustedVisit(input);
       const id = input.draft.operationId;
       assert.equal((await get('consultations', id))?.visitBilling.status, 'pending');
       const opening = await apply('visit-pending', 'opening-visit', 1, verify);
@@ -312,14 +365,14 @@ test('billing commits and rules protect money, stock, receipt and clinic boundar
       assert.equal((await get('inventory', 'visit-pending-0')).stock, 6);
 
       const coveredId = 'after-opening-covered-visit';
-      await visits.saveConsultation({ ...input, draft: { ...input.draft, operationId: coveredId } });
+      await saveTrustedVisit({ ...input, draft: { ...input.draft, operationId: coveredId } });
       assert.equal((await get('consultations', coveredId)).visitBilling.status, 'pending');
       assert.equal(await get('billingEntries', `VISIT-${coveredId}`), undefined);
     });
 
     await t.test('a different editor can correct paid clinical notes with an immutable audit snapshot', async () => {
       const input = await visitFixture('visit-corrected', 0, 1);
-      const saved = await visits.saveConsultation(input);
+      const saved = await saveTrustedVisit(input);
       const paid = await apply('visit-corrected', 'paid-visit', 2, { ...payment, amountMinor: 2450 });
       await settle('visit-corrected', 'paid-visit', 2, { ...payment, amountMinor: 2450 });
       assert.equal(paid.state.balanceMinor, 0);
@@ -351,6 +404,7 @@ test('billing commits and rules protect money, stock, receipt and clinic boundar
       }
     });
 
+    await clinic.update({ inventoryLotsEnabled: FieldValue.delete() });
     const opened = await apply('legacy', 'opening-legacy', 0, verify);
     assert.equal(opened.state.balanceMinor, 120000);
     assert.equal((await get('patients', 'legacy')).balance, 1500);

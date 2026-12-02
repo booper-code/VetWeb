@@ -1,6 +1,7 @@
 # VetCloudPro production deployment and recovery
 
-Last verified 2026-12-02 from `2053920`. **This is an approval-gated runbook.**
+Live state verified 2026-12-02 from `2053920`; release sequence reconciled from
+integrated candidate `d1eb497`. **This is an approval-gated runbook.**
 Provisioning, live settings, deployments, and data operations below require
 separate approval. Recovery execution is owned by Session 2; do not duplicate
 its backup/restore work. The exact coordinated release is in
@@ -18,29 +19,46 @@ its backup/restore work. The exact coordinated release is in
 | Firestore | Deletion protection and PITR enabled. Daily 14-day and weekly 56-day schedules created `2026-12-02T01:01:58Z`; no native backup was listed at `05:14Z`. |
 | Indexes | All repo indexes are live; `consultations(patientId ASC, historySortAt DESC)` is `READY`. |
 | Rules | Live rules are older than current source; role predicates differ. See the cutover checklist. |
+| Integrated release candidate | `d1eb497` on `staging-acceptance` combines treatment candidate `0353ded`, payroll candidate `4ac6a64` and cutover candidate `cd951a7`. Its acceptance, both prerequisite sign-offs and a green CI run are not recorded here; it is not yet the approved final integrated release commit. |
 | Production build | `build:production` now forces `NEXT_PUBLIC_CSV_IMPORT_RECEIPTS=0`; the previous build could inherit a set value. |
 
 ## Handoff: blockers and next steps
 
 **Production cutover is still pending.** The remaining blockers are:
 
-- **Cloud Run connectivity is unresolved.** The live service requires IAM
-  authentication, while the app sends a Firebase ID token directly; Cloud Run
-  IAM expects a Google OAuth identity. No trusted proxy exists. The service also
-  still uses the placeholder origin. Do not expose the service publicly as an
-  unapproved workaround; approve a connectivity design first. A 2026-12-02
-  decision record recommends the already-rehearsed public Cloud Run
-  plus Firebase-auth option, pending a written exception to that guardrail; see
+- **Cloud Run connectivity decision is recorded but not approved.** The live
+  service requires IAM authentication, while the app sends a Firebase ID token
+  directly; Cloud Run IAM expects a Google OAuth identity. A 2026-12-02 decision
+  records Option C, public Cloud Run plus application-level Firebase auth, as
+  the recommended pilot shape pending a written exception to the guardrail. Do
+  not reopen the A/B/C investigation or expose the service as an unapproved
+  workaround; see
   [Cloud Run connectivity decision](CLOUD-RUN-CONNECTIVITY-DECISION.md).
+- **The independent fix acceptances are prerequisites, not assumptions.** The
+   treatment boundary changes from `3b104d8` and payroll regression coverage
+   from `af63fe3` are integrated on `staging-acceptance` over `d1eb497`. Record
+   treatment and payroll acceptance, written clinic accounting-policy approval
+   for closed-period corrections, and green CI for the final SHA.
+- **The trusted service must be rebuilt from that final commit.** The existing
+  `00001-khl` image predates both fixes. Do not deploy it or use it as a
+  rollback target; rebuild from the accepted commit and record the full digest.
+- **Inventory-lot mode is mandatory before trusted treatment verification.** The
+   rules reject direct client catalog-backed visits with the flag absent, false
+   or true. Enable `inventoryLotsEnabled: true` so the pilot can save
+   catalog-backed visits through the trusted service. Notes-only visits remain
+   available without lot mode.
 - **The pilot frontend is not deployed.** The approved hostname returns 404 and
   no `vetcloudpro-pilot` Worker exists. It must be built from `out-production`
-  and deployed only after the Cloud Run connectivity gate is cleared.
+  and deployed only after the connectivity decision is approved and the service
+  is rebuilt.
 - **Live rules and the deployed image Worker are behind current source.** The
-  live rules and Worker predate the owner/member role change. Coordinate rules,
-  Worker, app and pending Viewer-invitation migration; the previously missing
+  live rules and Worker predate the owner/member role change. Deploy them from
+  the same final integrated release commit as the service and frontend, and
+  coordinate the pending Viewer-invitation migration; the previously missing
   index is now ready.
 - **Legacy shared staging still targets `vetcloudpro`.** The old Cloudflare
-  site must be isolated or retired before real clinic records. Use the isolated
+   site must be isolated or retired and removed from the production allowlists
+   before public invocation or frontend publication. Use the isolated
   `vetcloudpro-staging-6f819b` preview for rehearsals.
 - **The pilot hostname is absent from live allowlists.** Add it to Firebase Auth
   authorized domains and the image Worker `ALLOWED_ORIGINS` only as an approved
@@ -95,13 +113,14 @@ See [Firestore](https://firebase.google.com/docs/firestore/pricing),
 
 ## Prepare release artifacts locally
 
-1. Use the Node version in `.node-version` and `npm ci`. Verify the Cloud Run
+1. Start from the clean, accepted release SHA. Use the Node version in
+   `.node-version` and `npm ci`. Verify the Cloud Run
    URL from the approved service in `vetcloudpro` and the image origin from
    the approved Cloudflare Worker. Set the following in the build environment:
 
    | Variable | Value |
    | --- | --- |
-   | `VETCLOUD_PRODUCTION_NODE_ORIGIN` | Live Cloud Run HTTPS origin: `https://vetcloudpro-inventory-2281264630.asia-southeast1.run.app`, with no path or trailing slash. The build derives `/inventory-lots` and `/payroll` from this value. Do not build until the Cloud Run connectivity gate is cleared. |
+   | `VETCLOUD_PRODUCTION_NODE_ORIGIN` | Approved Cloud Run HTTPS origin: `https://vetcloudpro-inventory-2281264630.asia-southeast1.run.app`, with no path or trailing slash. The build derives `/inventory-lots` and `/payroll` from this value. Building locally does not require public invocation. |
    | `VETCLOUD_PRODUCTION_IMAGE_ORIGIN` | Live image Worker HTTPS origin: `https://vetcloudpro-images.jmferrari16.workers.dev`, with no path or trailing slash. The build sets `NEXT_PUBLIC_IMAGE_WORKER_URL` from this value. |
    | `NEXT_PUBLIC_FIREBASE_STAGING_CONFIG` | Unset, including in production `.env*` files. The production SDK configuration is `vetcloudpro`. |
    | `NEXT_PUBLIC_CSV_IMPORT_RECEIPTS` | Forced to `0` by `build:production`; do not set it. Receipt history is not approved for the pilot. |
@@ -113,22 +132,25 @@ See [Firestore](https://firebase.google.com/docs/firestore/pricing),
    history off. Do not publish the assistant-tools Worker or provision provider
    keys. Normal and staging builds keep their existing behavior. The production
    artifact includes the anonymous offline shell, its revalidation headers, and
-   `noindex`.
-3. **Do not rebuild the existing Node service for this cutover.** It is already
-   deployed as revision `00001-khl`. The service is IAM-protected, so browser
-   Firebase bearer tokens do not reach the application; see the connectivity
-   gate in [Production pilot cutover](PRODUCTION-CUTOVER.md). If a replacement
-   revision is separately approved, build
+   `noindex`. Record the `out-production` hash.
+3. **Rebuild the Node service from the final integrated release commit.** The
+   existing `00001-khl` image predates the accepted non-lot treatment and payroll
+   fixes and must not be deployed or used as a rollback target. From the same
+   clean checkout, build
    `docker build --platform linux/amd64 -f deploy/inventory.Dockerfile -t vetcloudpro-inventory:local .`
-   and use the dedicated `vetcloudpro-inventory` service account with Firestore
-   read/write access (`roles/datastore.user`) and `firebaseauth.users.get` for
-   revoked-token checks (custom role where supported, otherwise
-   `roles/firebaseauth.viewer`). Admin SDK access bypasses Firestore rules and
-   is not clinic-scoped by IAM; the service enforces clinic authorization.
-   Use attached credentials and platform `PORT`. Do not send token or
-   request-body contents to logs. Keep Artifact Registry retention for current
-   and known-good deployable digests; expire older images under an approved
-   policy.
+   Record build provenance linking the image to the full commit SHA. Publish
+   only after separate approval and record the full registry digest for the
+   private revision. Use the dedicated `vetcloudpro-inventory` service account
+   with Firestore read/write access (`roles/datastore.user`) and
+   `firebaseauth.users.get` for revoked-token checks (custom role where
+   supported, otherwise `roles/firebaseauth.viewer`).
+   Admin SDK access bypasses Firestore rules and is not clinic-scoped by IAM; the
+   service enforces clinic authorization. Use attached credentials and platform
+   `PORT`. Do not send token or request-body contents to logs. Do not run
+   `gcloud run services replace` with the template's
+   `REPLACE_WITH_APPROVED_IMAGE_DIGEST` placeholder. Keep Artifact Registry
+   retention for current and known-good deployable digests; expire older images
+   under an approved policy.
 
 ## Recovery reference (execution owned by Session 2)
 
@@ -194,34 +216,10 @@ The commands below are retained as reference only.
 
 ## Release and rollback
 
-The authoritative exact sequence, owners, evidence gates and stop conditions are
-in [Production pilot cutover](PRODUCTION-CUTOVER.md). High-level order:
-
-1. Obtain Session 2 recovery sign-off; do not duplicate recovery.
-2. Isolate or retire the legacy shared staging site. Confirm the isolated
-   `vetcloudpro-staging-6f819b` preview is the only rehearsal target.
-3. Coordinate the Firestore rules, image Worker and app role migration. The
-   current live rules and Worker predate the owner/member change; indexes are
-   already `READY`. Do not enable inventory lots until the service and rules are
-   verified.
-4. Resolve Cloud Run connectivity without exposing the service publicly. The
-   live revision is IAM-protected and its app origin is still
-   `https://app.example.invalid`; see the checklist.
-5. Build `out-production` with the approved origins, deploy the
-   `vetcloudpro-pilot` Worker, bind the approved hostname, and add it to Auth
-   and image Worker allowlists.
-6. Verify sign-in/verification/reset links, CORS, images, frontend headers,
-   offline reopening, inventory/payroll authorization and AI-off on disposable
-   records.
-7. Record frontend deployment ID, Cloud Run revision/digest, Worker versions,
-   ruleset, indexes, Session 2 recovery sign-off and timestamps.
-
-On regression, pause writes and reconcile uncertain operations by their
-original IDs. Restore compatible frontend and Worker versions and route Cloud
-Run traffic to a compatible revision. If prior builds cannot handle posted stock
-or payroll, keep the newer data contract and fix forward. Rollbacks do not
-revert data; preserve verified-email admission rules and never disable
-protection or revert rules just to make an older UI work.
+Use the authoritative [production pilot cutover](PRODUCTION-CUTOVER.md) and its
+[stop and rollback procedure](PRODUCTION-CUTOVER.md#stop-and-rollback). Restore
+only a compatible integrated release or keep affected writes paused and fix
+forward. Deployment rollback does not revert clinic data.
 
 ## Recovery sign-off (Session 2)
 
