@@ -38,6 +38,7 @@ import {
   loadPayrollCoverageConflicts,
   loadPayrollReservations,
   payrollBalanceForPeriod,
+  payrollCompensationSnapshot,
   pendingPayrollDeduction,
   PayrollPayoutLimitError,
   saveStaffMember,
@@ -157,8 +158,10 @@ export const StaffPayrollView = ({
   isCurrent: () => boolean;
   triggerToast: (msg: string) => void;
 }) => {
-  const canManagePayroll = role !== null && !isDemo;
-  const canEditRoster = isDemo || canManagePayroll;
+  // Pay rates and payroll administration are owner-only; members may still
+  // maintain the roster without seeing or changing compensation.
+  const canManagePayroll = role === 'owner' && !isDemo;
+  const canEditRoster = isDemo || role !== null;
   const payrollActor = { uid: user?.uid ?? '', isCurrent };
 
   const [staff, setStaff] = useState<StaffMember[]>([]);
@@ -448,11 +451,12 @@ export const StaffPayrollView = ({
 
     setIsWorking(true);
     try {
-      await closePayrollPeriod(clinicId, selectedPeriod.id, selectedPeriod.revision ?? 0, payrollActor);
+      const compensations = payrollCompensationSnapshot(staff, profiles, selectedPeriod);
+      await closePayrollPeriod(clinicId, selectedPeriod.id, selectedPeriod.revision ?? 0, payrollActor, compensations);
       if (!isCurrent()) return;
       setPeriods(previous =>
         previous.map(period => period.id === selectedPeriod.id
-          ? { ...period, status: 'closed', revision: (period.revision ?? 0) + 1 } : period)
+          ? { ...period, status: 'closed', compensations, revision: (period.revision ?? 0) + 1 } : period)
       );
       triggerToast('Payroll period closed.');
     } catch (closeError) {
@@ -1143,18 +1147,23 @@ export const StaffPayrollView = ({
                     </tr>
                   </thead>
                   <tbody role="rowgroup" className="block divide-y divide-hairline lg:table-row-group">
-                    {staff.filter(member => member.active || limits?.[member.id]).map(member => {
+                    {staff.filter(member => member.active || limits?.[member.id]
+                      || selectedPeriod.compensations?.[member.id]
+                      || entries.some(entry => entry.staffId === member.id && entry.periodId === selectedPeriod.id)).map(member => {
                       const profile = profiles[member.id];
-                      const calculated = payrollBalanceForPeriod(profile, selectedPeriod, entries, member.id);
                       const limit = limits?.[member.id];
+                      const calculated = payrollBalanceForPeriod(profile, selectedPeriod, entries, member.id, 0, limit);
+                      const frozenPay = !selectedPeriodIsOpen ? selectedPeriod.compensations?.[member.id] : undefined;
+                      const displayedPay = selectedPeriodIsOpen ? profile : frozenPay;
                       const paid = (limit ? limit.paidMinor : calculated.paidMinor) / 100;
-                      const remaining = limit ? (limit.approvedMinor - limit.paidMinor) / 100 : calculated.remaining;
+                      const remaining = limit ? (limit.approvedMinor - limit.paidMinor) / 100
+                        : calculated.baseRecorded ? calculated.remaining : null;
                       const awaitingDeduction = limit && pendingPayrollDeduction(limit) > 0;
                       const closedCorrection = closedPeriodCorrectionState(selectedPeriod, limit, entries, member.id);
                       const canCorrectClosed = !selectedPeriodIsOpen
                         && (closedCorrection.availableMinor > 0 || closedCorrection.pendingDeductionMinor > 0);
                       const canReviewPayout = !!limit && (selectedPeriodIsOpen
-                        ? remaining > 0 || !!awaitingDeduction
+                        ? (remaining ?? 0) > 0 || !!awaitingDeduction
                         : canCorrectClosed);
                       const needsHistoricalReview = role === 'owner' && entries.some(entry => entry.staffId === member.id && entry.type === 'advance')
                         && !entries.some(entry => entry.staffId === member.id && entry.type === 'advance-reconciliation')
@@ -1164,14 +1173,16 @@ export const StaffPayrollView = ({
                         <tr role="row" key={member.id} className="grid grid-cols-2 gap-2 px-4 py-3 lg:table-row lg:p-0">
                           <td role="cell" className="col-span-2 break-words font-bold text-content-heading lg:px-6 lg:py-3">{member.name}</td>
                           <td role="cell" className="col-span-2 text-content-hint text-xs lg:px-6 lg:py-3">
-                            {profile ? `${profile.payBasis === 'monthly' ? 'Monthly' : 'Daily'} · ${currency(profile.rate)}` : 'No rate set'}
+                            {displayedPay?.payBasis && displayedPay.rate !== undefined
+                              ? `${displayedPay.payBasis === 'monthly' ? 'Monthly' : 'Daily'} · ${currency(displayedPay.rate)}`
+                              : selectedPeriodIsOpen ? 'No rate set' : 'Not recorded'}
                           </td>
-                          <td role="cell" className="text-content-copy lg:px-6 lg:py-3 lg:text-right"><span className="block text-xs lg:hidden">Base pay</span>{currency(calculated.base)}</td>
+                          <td role="cell" className="text-content-copy lg:px-6 lg:py-3 lg:text-right"><span className="block text-xs lg:hidden">Base pay</span>{calculated.baseRecorded ? currency(calculated.base) : 'Not recorded'}</td>
                           <td role="cell" className="text-content-copy lg:px-6 lg:py-3 lg:text-right"><span className="block text-xs lg:hidden">Advances</span>{currency(calculated.advance)}</td>
                           <td role="cell" className="text-content-copy lg:px-6 lg:py-3 lg:text-right"><span className="block text-xs lg:hidden">Paid</span>{currency(paid)}</td>
                           <td role="cell" className="font-bold text-content-title lg:px-6 lg:py-3 lg:text-right">
                             <span className="block text-xs lg:hidden">Remaining {selectedPeriodIsOpen ? 'payable' : '(period closed)'}</span>
-                            <span>{currency(remaining)}</span>
+                            <span>{remaining === null ? 'Not recorded' : currency(remaining)}</span>
                           </td>
                           <td role="cell" className="col-span-2 lg:px-6 lg:py-3 lg:text-right">
                             <button

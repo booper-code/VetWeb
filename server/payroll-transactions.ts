@@ -160,7 +160,8 @@ export async function commitPayroll(db: Firestore, clinicId: string, uid: string
           throw new Error('The already-paid amount exceeds the calculated payout limit or cannot be confirmed.');
         }
         if (unassigned > 0) appliedMinor = previouslyApplied + unassigned;
-        nextLimit = { approvedMinor, paidMinor: paid, advanceDeductionMinor: deduction, deductionPosted: false };
+        nextLimit = { approvedMinor, paidMinor: paid, advanceDeductionMinor: deduction, deductionPosted: false,
+          baseMinor: approvedMinor + deduction };
         newLimit = {
           ...nextLimit, unassignedPaidMinor: unassigned, lastEntryId: '', confirmedBy: uid, confirmedAt: FieldValue.serverTimestamp(),
           confirmationId: command.operationId, confirmationFingerprint: fingerprint,

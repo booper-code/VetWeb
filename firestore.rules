@@ -950,14 +950,14 @@ service cloud.firestore {
       }
 
       match /payProfiles/{staffId} {
-        allow read: if isClinicMember(clinicId);
-        allow create, update: if isClinicMember(clinicId)
+        allow read: if isClinicOwner(clinicId);
+        allow create, update: if isClinicOwner(clinicId)
           && request.resource.data.keys().hasOnly(['payBasis', 'rate', 'updatedAt', 'revision'])
           && request.resource.data.payBasis in ['daily', 'monthly']
           && request.resource.data.rate is number && request.resource.data.rate >= 0
           && request.resource.data.updatedAt == request.time
           && auditedMutation('payProfiles', staffId);
-        allow delete: if auditedMutation('payProfiles', staffId);
+        allow delete: if isClinicOwner(clinicId) && auditedMutation('payProfiles', staffId);
       }
 
       function payrollSummaryPath(periodId) {
@@ -979,7 +979,13 @@ service cloud.firestore {
           && resource.data.status == 'open'
           && request.resource.data.status == 'closed'
           && request.resource.data.closedAt == request.time
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'closedAt', 'revision'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(
+            isClinicOwner(clinicId)
+              ? ['status', 'closedAt', 'revision', 'compensations']
+              : ['status', 'closedAt', 'revision'])
+          && (!request.resource.data.keys().hasAny(['compensations'])
+            || (isClinicOwner(clinicId) && request.resource.data.compensations is map
+              && request.resource.data.compensations.size() <= 500))
           && (!existsAfter(payrollSummaryPath(periodId)) || getAfter(payrollSummaryPath(periodId)).data.unpaidCount == 0)
           && auditedMutation('payrollPeriods', periodId);
         allow delete: if false;

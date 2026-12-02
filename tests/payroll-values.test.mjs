@@ -2,12 +2,49 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadSource } from './helpers/tsx-harness.mjs';
 
-const { basePayForPeriod, payrollBalanceForPeriod, payrollAdvanceObligations, closedPeriodCorrectionState } =
-  loadSource('../../lib/payroll.ts', {
+const { basePayForPeriod, payrollBalanceForPeriod, payrollAdvanceObligations, closedPeriodCorrectionState,
+  payrollCompensationSnapshot } = loadSource('../../lib/payroll.ts', {
     '@/lib/firebase': {}, '@/lib/clinical-mutations': {},
   });
 const monthly = { payBasis: 'monthly', rate: 21000 };
 const period = (startDate, endDate) => ({ startDate, endDate });
+
+test('a closed payroll keeps its compensation snapshot after the profile changes and the employee is deactivated', () => {
+  const open = { id: 'closed', status: 'open', ...period('2026-12-21', '2026-12-25') };
+  const compensations = payrollCompensationSnapshot([{ id: 'staff' }],
+    { staff: { payBasis: 'daily', rate: 1000 } }, open);
+  assert.deepEqual(structuredClone(compensations), {
+    staff: { baseMinor: 500000, payBasis: 'daily', rate: 1000 },
+  });
+
+  const closed = { ...open, status: 'closed', compensations };
+  const changedProfile = { payBasis: 'daily', rate: 1200 };
+  const balance = payrollBalanceForPeriod(changedProfile, closed, [], 'staff');
+  assert.equal(balance.base, 5000, 'the closed five-day rate stays PHP 5,000');
+  assert.equal(balance.baseRecorded, true);
+  assert.equal(balance.remaining, 5000, 'an inactive employee keeps the historical balance');
+});
+
+test('a closed payroll without stored compensation never invents a base from the current profile', () => {
+  const closed = { id: 'legacy', status: 'closed', ...period('2026-12-21', '2026-12-25') };
+  const balance = payrollBalanceForPeriod({ payBasis: 'daily', rate: 1200 }, closed, [], 'staff');
+  assert.equal(balance.base, 0);
+  assert.equal(balance.baseRecorded, false, 'no historical rate was recorded');
+  assert.equal(balance.remaining, 0);
+
+  const legacyLimit = { approvedMinor: 480000, paidMinor: 100000, advanceDeductionMinor: 20000 };
+  const entries = [{ id: 'paid', seq: 1, staffId: 'staff', type: 'payout', amount: 1000, periodId: 'legacy' }];
+  const withLimit = payrollBalanceForPeriod({ payBasis: 'daily', rate: 1200 }, closed, entries, 'staff', 0, legacyLimit);
+  assert.equal(withLimit.base, 5000, 'the approved limit preserves the original gross base');
+  assert.equal(withLimit.baseRecorded, true);
+  assert.equal(withLimit.remaining, 4000);
+});
+
+test('an open payroll follows the current profile until it is closed', () => {
+  const open = { id: 'open', status: 'open', ...period('2026-12-21', '2026-12-25') };
+  assert.equal(payrollBalanceForPeriod({ payBasis: 'daily', rate: 1000 }, open, [], 'staff').base, 5000);
+  assert.equal(payrollBalanceForPeriod({ payBasis: 'daily', rate: 1200 }, open, [], 'staff').base, 6000);
+});
 
 test('monthly and daily payroll use calendar days regardless of device timezone', () => {
   const original = process.env.TZ;

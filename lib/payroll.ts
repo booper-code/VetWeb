@@ -1,5 +1,6 @@
 import type {
   PayBasis,
+  PayrollCompensation,
   PayrollEntry,
   PayrollEntryType,
   PayrollPeriod,
@@ -51,15 +52,35 @@ const staffFromData = (id: string, data: DocumentData): StaffMember => ({
   notes: typeof data.notes === 'string' ? data.notes : ''
 });
 
-export const periodFromData = (id: string, data: DocumentData): PayrollPeriod => ({
-  id,
-  revision: data.revision ?? 0,
-  startDate: typeof data.startDate === 'string' ? data.startDate : '',
-  endDate: typeof data.endDate === 'string' ? data.endDate : '',
-  status: data.status === 'closed' ? 'closed' : 'open',
-  createdAt: data.createdAt ?? null,
-  closedAt: data.closedAt ?? null
-});
+const compensationsFromData = (data: unknown): Record<string, PayrollCompensation> | undefined => {
+  if (!data || typeof data !== 'object') return undefined;
+  const compensations: Record<string, PayrollCompensation> = {};
+  for (const [staffId, value] of Object.entries(data as DocumentData)) {
+    const baseMinor = Number((value as DocumentData | null)?.baseMinor);
+    if (!Number.isSafeInteger(baseMinor) || baseMinor < 0) continue;
+    compensations[staffId] = {
+      baseMinor,
+      ...((value as DocumentData).payBasis === 'monthly' || (value as DocumentData).payBasis === 'daily'
+        ? { payBasis: (value as DocumentData).payBasis as PayBasis } : {}),
+      ...(Number.isFinite(Number((value as DocumentData).rate)) ? { rate: Number((value as DocumentData).rate) } : {})
+    };
+  }
+  return Object.keys(compensations).length ? compensations : undefined;
+};
+
+export const periodFromData = (id: string, data: DocumentData): PayrollPeriod => {
+  const compensations = compensationsFromData(data.compensations);
+  return {
+    id,
+    revision: data.revision ?? 0,
+    startDate: typeof data.startDate === 'string' ? data.startDate : '',
+    endDate: typeof data.endDate === 'string' ? data.endDate : '',
+    status: data.status === 'closed' ? 'closed' : 'open',
+    createdAt: data.createdAt ?? null,
+    closedAt: data.closedAt ?? null,
+    ...(compensations ? { compensations } : {})
+  };
+};
 
 export const entryFromData = (id: string, data: DocumentData): PayrollEntry => ({
   id,
@@ -159,7 +180,13 @@ export const createPayrollPeriod = async (
   return { id: saved.id, revision: saved.revision, startDate, endDate, status: 'open' };
 };
 
-export const closePayrollPeriod = async (clinicId: string, periodId: string, revision: number, actor: PayrollActor): Promise<void> => {
+export const closePayrollPeriod = async (
+  clinicId: string,
+  periodId: string,
+  revision: number,
+  actor: PayrollActor,
+  compensations?: Record<string, PayrollCompensation>
+): Promise<void> => {
   const { db, fs, uid } = await getWriteHandles(actor);
   const summary = fs.doc(db, 'clinics', clinicId, 'payrollPeriods', periodId, 'payoutState', 'summary');
   const assertSettled = (data: DocumentData | undefined) => {
@@ -170,7 +197,10 @@ export const closePayrollPeriod = async (clinicId: string, periodId: string, rev
   try {
     await mutateClinicalRecord({
       clinicId, collection: 'payrollPeriods', id: periodId, expectedRevision: revision, expectedUid: uid, action: 'save',
-      data: { status: 'closed', closedAt: fs.serverTimestamp() }
+      data: {
+        status: 'closed', closedAt: fs.serverTimestamp(),
+        ...(compensations && Object.keys(compensations).length ? { compensations } : {})
+      }
     });
   } catch (error) {
     if (actor.isCurrent() && error instanceof Error && 'code' in error && error.code === 'permission-denied') {
@@ -220,7 +250,7 @@ export class PayrollPayoutLimitError extends Error {}
 
 export type PayrollPayoutLimit = {
   approvedMinor: number; paidMinor: number; advanceDeductionMinor?: number; deductionPosted?: boolean; voided?: boolean;
-  unassignedPaidMinor?: number; voidReason?: string;
+  unassignedPaidMinor?: number; voidReason?: string; baseMinor?: number;
 };
 export type ReviewedPayrollApproval = PayrollPayoutLimit & { unassignedPaidMinor: number; availableMinor: number };
 type ManualPayrollType = 'advance' | 'repayment' | 'adjustment';
@@ -285,8 +315,10 @@ export const watchPayrollPayoutLimits = async (
     }
     if (snapshot.metadata.hasPendingWrites) return;
     onLimits(Object.fromEntries(snapshot.docs.map(row => {
-      const { approvedMinor, paidMinor, advanceDeductionMinor, deductionPosted, voided, unassignedPaidMinor, voidReason } = row.data();
-      return [row.id, { approvedMinor, paidMinor, advanceDeductionMinor, deductionPosted, voided, unassignedPaidMinor, voidReason }];
+      const { approvedMinor, paidMinor, advanceDeductionMinor, deductionPosted, voided, unassignedPaidMinor, voidReason,
+        baseMinor } = row.data();
+      return [row.id, { approvedMinor, paidMinor, advanceDeductionMinor, deductionPosted, voided, unassignedPaidMinor,
+        voidReason, baseMinor }];
     })));
   }, onError);
 };
@@ -452,6 +484,37 @@ export const basePayForPeriod = (
   return base;
 };
 
+/** Freeze the gross base for every roster member at the moment a period closes.
+ *  Rows without an approved payout limit otherwise have no historical rate. */
+export const payrollCompensationSnapshot = (
+  staff: Pick<StaffMember, 'id'>[],
+  profiles: Record<string, StaffPayProfile>,
+  period: Pick<PayrollPeriod, 'startDate' | 'endDate'>
+): Record<string, PayrollCompensation> => Object.fromEntries(staff.map(member => {
+  const profile = profiles[member.id];
+  return [member.id, {
+    baseMinor: profile ? payrollMinor(basePayForPeriod(profile, period)) : 0,
+    ...(profile ? { payBasis: profile.payBasis, rate: profile.rate } : {})
+  }];
+}));
+
+/** Stored gross base for a staff member, if the records still contain one. */
+export const payrollStoredBaseMinor = (
+  period: Partial<Pick<PayrollPeriod, 'status' | 'compensations'>>,
+  staffId: string,
+  limit?: PayrollPayoutLimit
+): number | undefined => {
+  const frozen = period.compensations?.[staffId]?.baseMinor;
+  if (Number.isSafeInteger(frozen) && frozen! >= 0) return frozen;
+  if (limit) {
+    if (Number.isSafeInteger(limit.baseMinor) && limit.baseMinor! >= 0) return limit.baseMinor;
+    if (Number.isSafeInteger(limit.approvedMinor) && limit.approvedMinor >= 0) {
+      return limit.approvedMinor + (Number.isSafeInteger(limit.advanceDeductionMinor) ? limit.advanceDeductionMinor! : 0);
+    }
+  }
+  return undefined;
+};
+
 /** Positive means the clinic has released more cash to the staff member than
  *  has been repaid. Payouts and adjustments do not change this balance. */
 export const advanceBalanceForStaff = (entries: PayrollEntry[], staffId: string): number =>
@@ -498,12 +561,17 @@ export function payrollAdvanceObligations(entries: PayrollEntry[], staffId: stri
 
 export const payrollBalanceForPeriod = (
   profile: StaffPayProfile | undefined,
-  period: Pick<PayrollPeriod, 'id' | 'startDate' | 'endDate'>,
+  period: Pick<PayrollPeriod, 'id' | 'startDate' | 'endDate'> & Partial<Pick<PayrollPeriod, 'status' | 'compensations'>>,
   entries: PayrollEntry[],
   staffId: string,
-  deductionMinor = 0
+  deductionMinor = 0,
+  limit?: PayrollPayoutLimit
 ) => {
-  const base = basePayForPeriod(profile, period);
+  const storedBaseMinor = payrollStoredBaseMinor(period, staffId, limit);
+  // A closed period without a frozen or approved base is unknown. Using the
+  // current profile here would rewrite history, so keep it explicitly unrecorded.
+  const baseMinor = storedBaseMinor ?? (period.status === 'closed' ? null : payrollMinor(basePayForPeriod(profile, period)));
+  const base = (baseMinor ?? 0) / 100;
   const advance = advanceBalanceForStaff(entries, staffId);
   let paidMinor = 0;
   let unassignedMinor = 0;
@@ -512,8 +580,11 @@ export const payrollBalanceForPeriod = (
     if (entry.periodId === period.id) paidMinor += (entry.type === 'payout' ? 1 : -1) * payrollMinor(entry.amount);
     else if (!entry.periodId) unassignedMinor += payrollMinor(entry.amount);
   }
-  const approvedMinor = payrollMinor(base) - deductionMinor;
-  return { base, advance, paidMinor, unassignedMinor, approvedMinor, remaining: Math.max(approvedMinor - paidMinor, 0) / 100 };
+  const approvedMinor = baseMinor === null ? 0 : baseMinor - deductionMinor;
+  return {
+    base, baseRecorded: baseMinor !== null, advance, paidMinor, unassignedMinor, approvedMinor,
+    remaining: baseMinor === null ? 0 : Math.max(approvedMinor - paidMinor, 0) / 100
+  };
 };
 
 export const currentPeriodEntries = (entries: PayrollEntry[], periodId: string): PayrollEntry[] =>

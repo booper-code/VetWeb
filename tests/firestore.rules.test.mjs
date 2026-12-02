@@ -82,8 +82,9 @@ const clinicalUrl = await loadClientModule('../lib/clinical-mutations.ts', {
 });
 const { mutateClinicalRecord, mutateClinicalRecords } = await import(clinicalUrl);
 const { saveStaffMember, createPayrollPeriod, closePayrollPeriod, confirmPayrollPayoutLimit, appendPayrollEntry,
-  sendPayroll, advanceBalanceForStaff, listPayrollEntries, getPayrollHead, verifyPayrollChain,
-  loadPayrollCoverageConflicts } = await import(await loadClientModule('../lib/payroll.ts', {
+  sendPayroll, advanceBalanceForStaff, listPayrollEntries, listPayrollPeriods, getPayrollHead, verifyPayrollChain,
+  payrollBalanceForPeriod, payrollCompensationSnapshot, loadPayrollCoverageConflicts } =
+  await import(await loadClientModule('../lib/payroll.ts', {
   '@/lib/firebase': handlesUrl,
   '@/lib/clinical-mutations': clinicalUrl
 }));
@@ -595,18 +596,20 @@ try {
   await updateDoc(clinicRef, { name: 'Member Renamed Clinic' });
 
   // --- Staff & payroll ---
+  // Pay rates and payroll administration are owner-only.
+  await signInWithEmailAndPassword(auth, emails.owner, password);
   payrollService = await openInventoryLotService(projectId, 'http://localhost:3000');
   if (!payrollService.server.listening) await once(payrollService.server, 'listening');
   process.env.NEXT_PUBLIC_PAYROLL_ENDPOINT = `http://127.0.0.1:${payrollService.server.address().port}/payroll`;
   payrollAdmin = initializeAdmin({ projectId }, 'payroll-history-fixtures');
-  const payrollActor = { uid: editor.uid, isCurrent: () => true };
+  const payrollActor = { uid: owner.uid, isCurrent: () => true };
   await denied('direct staff save requires an audit event', () =>
     setDoc(doc(db, 'clinics', clinicId, 'staff', 'unaudited'), staffPayload));
   const staff = await saveStaffMember(clinicId, staffPayload, { payBasis: 'daily', rate: 800 }, payrollActor);
   const staffRef = doc(db, 'clinics', clinicId, 'staff', staff.id);
   const profileRef = doc(db, 'clinics', clinicId, 'payProfiles', staff.id);
   await assert.rejects(saveStaffMember(clinicId, { ...staff, position: 'Draft from a previous account' }, undefined, {
-    uid: owner.uid, isCurrent: () => true
+    uid: editor.uid, isCurrent: () => true
   }), /account changed/i);
   await denied('pay rates cannot bypass the audit transaction', () => updateDoc(profileRef, { rate: 900 }));
   const editedStaff = await saveStaffMember(clinicId, { ...staff, position: 'Synthetic lead' }, {
@@ -631,7 +634,7 @@ try {
     .filter(row => ['staff', 'payProfiles', 'payrollPeriods'].includes(row.data().entityType));
   assert.deepEqual(payrollEvents.map(row => {
     const { action, entityType, seq, actorUid, ...fields } = row.data();
-    assert.equal(actorUid, editor.uid);
+    assert.equal(actorUid, owner.uid);
     assert.deepEqual(Object.keys(fields).sort(), ['entityId', 'eventId', 'time']);
     return `${entityType}:${action}:${seq}`;
   }).sort(), ['payProfiles:create:1', 'payProfiles:update:2', 'payrollPeriods:create:1',
@@ -700,7 +703,7 @@ try {
   await confirmPayrollPayoutLimit(clinicId, payoutPeriod.id, staff.id, review, payrollActor, approvalId);
   await confirmPayrollPayoutLimit(clinicId, payoutPeriod.id, staff.id, review, payrollActor, approvalId);
   assert.equal(advanceBalanceForStaff(await listPayrollEntries(clinicId), staff.id), 500, 'approval only reserves the deduction');
-  assert.equal((await getDoc(payoutLimit)).data().confirmedBy, editor.uid);
+  assert.equal((await getDoc(payoutLimit)).data().confirmedBy, owner.uid);
   const duplicatePeriod = await createPayrollPeriod(clinicId, '2026-11-16', '2026-11-22', payrollActor);
   await assert.rejects(confirmPayrollPayoutLimit(clinicId, duplicatePeriod.id, staff.id, review, payrollActor), /overlap/i);
   await denied('an old app cannot bypass an existing payout limit', () =>
@@ -734,7 +737,7 @@ try {
   await assert.rejects(closePayrollPeriod(clinicId, payoutPeriod.id, payoutPeriod.revision, payrollActor), /finish confirmed payouts/i);
   await denied('a period with a confirmed unpaid balance cannot close even with an audit event', () => mutateClinicalRecord({
     clinicId, collection: 'payrollPeriods', id: payoutPeriod.id, expectedRevision: payoutPeriod.revision,
-    expectedUid: editor.uid, action: 'save', data: { status: 'closed', closedAt: serverTimestamp() }
+    expectedUid: owner.uid, action: 'save', data: { status: 'closed', closedAt: serverTimestamp() }
   }));
   const finalSplit = await appendPayrollEntry({
     clinicId, actor: payrollActor, type: 'payout', direction: 'out', staff, amount: 2533.04, periodId: payoutPeriod.id,
@@ -889,7 +892,16 @@ try {
     reviewedLimit: { approvedMinor: 50000, paidMinor: 0 }, operationId: crypto.randomUUID() };
   await assert.rejects(appendPayrollEntry(oldOtherPayout), /reconcile historical/i);
   const historicalReview = { action: 'reconcile-advances', staffId: otherStaff.id, amountMinor: 2000, note: 'Fictional historical payroll evidence' };
-  await assert.rejects(sendPayroll(clinicId, payrollActor, historicalReview), /payroll access/i);
+  const memberProfileRevision = (await getDoc(profileRef)).data().revision;
+  await signInWithEmailAndPassword(auth, emails.editor, password);
+  await denied('a member cannot read pay rates', () => getDoc(profileRef));
+  await denied('a member cannot save pay rates', () => saveStaffMember(clinicId,
+    { ...editedStaff, position: 'Member rate edit' },
+    { payBasis: 'monthly', rate: 15000, revision: memberProfileRevision },
+    { uid: editor.uid, isCurrent: () => true }));
+  await assert.rejects(sendPayroll(clinicId, { uid: editor.uid, isCurrent: () => true }, historicalReview),
+    /payroll access/i);
+  await signInWithEmailAndPassword(auth, emails.owner, password);
 
   // Closing and a reversal race without stranding money. The reversal remains
   // valid after closure; if closure wins, only a reasoned correction can settle it.
@@ -923,14 +935,16 @@ try {
   assert.equal(raceSettlements.at(-1).closedPeriodCorrection, closeRace.status === 'fulfilled');
   assert.equal((await verifyPayrollChain(await listPayrollEntries(clinicId), await getPayrollHead(clinicId))).ok, true);
 
-  // Both roles can read payroll.
+  // Another account cannot replay the owner's payroll operation.
   await signOut(auth);
+  await signInWithEmailAndPassword(auth, emails.editor, password);
+  const editorActor = { uid: editor.uid, isCurrent: () => true };
+  const headBeforeActorReplay = await getPayrollHead(clinicId);
+  await assert.rejects(appendPayrollEntry({ ...recordedCorrection, actor: editorActor }), /operation was already recorded/i);
+  await assert.rejects(sendPayroll(clinicId, editorActor, closedReverse), /operation was already recorded/i);
+  assert.deepEqual(await getPayrollHead(clinicId), headBeforeActorReplay);
   await signInWithEmailAndPassword(auth, emails.owner, password);
   const ownerActor = { uid: owner.uid, isCurrent: () => true };
-  const headBeforeActorReplay = await getPayrollHead(clinicId);
-  await assert.rejects(appendPayrollEntry({ ...recordedCorrection, actor: ownerActor }), /operation was already recorded/i);
-  await assert.rejects(sendPayroll(clinicId, ownerActor, closedReverse), /operation was already recorded/i);
-  assert.deepEqual(await getPayrollHead(clinicId), headBeforeActorReplay);
   const reconciliation = await sendPayroll(clinicId, ownerActor, historicalReview);
   assert.equal((await sendPayroll(clinicId, ownerActor, historicalReview)).id, reconciliation.id);
   assert.equal(advanceBalanceForStaff(await listPayrollEntries(clinicId), otherStaff.id), 80);
@@ -978,6 +992,32 @@ try {
   assert.equal((await getDoc(payoutLimit)).data().approvedMinor, 313333);
   assert.equal((await getDoc(profileRef)).data().rate, 14000);
   await denied('Owner cannot delete payroll audit events', () => deleteDoc(payrollEvents[0].ref));
+
+  // Historical compensation stays frozen after close, even when the rate
+  // changes and the employee is deactivated afterwards.
+  const historyStaff = await saveStaffMember(clinicId,
+    { ...staffPayload, name: 'Fictional historical employee' },
+    { payBasis: 'daily', rate: 1000 }, ownerActor);
+  const historyPeriod = await createPayrollPeriod(clinicId, '2026-12-21', '2026-12-25', ownerActor);
+  const historyProfile = (await getDoc(doc(db, 'clinics', clinicId, 'payProfiles', historyStaff.id))).data();
+  await closePayrollPeriod(clinicId, historyPeriod.id, historyPeriod.revision, ownerActor,
+    payrollCompensationSnapshot([historyStaff], { [historyStaff.id]: { payBasis: 'daily', rate: 1000 } }, historyPeriod));
+  const changedHistoryStaff = await saveStaffMember(clinicId,
+    { ...historyStaff, active: false },
+    { payBasis: 'daily', rate: 1200, revision: historyProfile.revision }, ownerActor);
+  assert.equal(changedHistoryStaff.active, false);
+  const closedHistory = (await listPayrollPeriods(clinicId)).find(row => row.id === historyPeriod.id);
+  assert.equal(closedHistory.compensations[historyStaff.id].baseMinor, 500000);
+  const historyBalance = payrollBalanceForPeriod({ payBasis: 'daily', rate: 1200 }, closedHistory,
+    await listPayrollEntries(clinicId), historyStaff.id);
+  assert.equal(historyBalance.base, 5000, 'the closed five-day payroll stays PHP 5,000');
+  assert.equal(historyBalance.baseRecorded, true);
+  assert.equal(historyBalance.remaining, 5000);
+  const legacyClosed = (await listPayrollPeriods(clinicId)).find(row => row.id === period.id);
+  const legacyBalance = payrollBalanceForPeriod({ payBasis: 'monthly', rate: 14000 }, legacyClosed,
+    await listPayrollEntries(clinicId), staff.id);
+  assert.equal(legacyBalance.baseRecorded, false, 'legacy closed periods never borrow the current rate');
+  assert.equal(legacyBalance.base, 0);
 
   // --- Outsider ---
   await signUp(emails.outsider);
