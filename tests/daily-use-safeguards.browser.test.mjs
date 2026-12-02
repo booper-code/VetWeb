@@ -69,6 +69,12 @@ test('canceling a visit and closing edited dossier details protect unsaved draft
     await button(page, 'Edit Dossier Details').click();
     const email = page.locator('#dossier-edit-email');
     await email.fill('unsaved-dossier@example.com');
+    await nextDialog(page, () => button(page, 'Cancel Editing').click(), /dossier profile|profile changes/i, false);
+    assert.equal(await email.inputValue(), 'unsaved-dossier@example.com');
+    await nextDialog(page, () => button(page, 'Cancel Editing').click(), /dossier profile|profile changes/i, true);
+    await button(page, 'Edit Dossier Details').waitFor();
+    await button(page, 'Edit Dossier Details').click();
+    await email.fill('unsaved-dossier@example.com');
     await nextDialog(page, () => button(page, 'Close dossier').click(), /dossier profile|profile changes/i, false);
     assert.equal(await email.inputValue(), 'unsaved-dossier@example.com');
     await nextDialog(page, () => button(page, 'Close dossier').click(), /dossier profile|profile changes/i, true);
@@ -105,6 +111,64 @@ test('admission and new inventory drafts warn on back and module navigation', { 
     assert.equal(await itemName.inputValue(), 'Fictional Unfinished Item');
     await nextDialog(page, () => go('Patients'), /inventory item/i, true);
     await page.getByRole('heading', { name: 'Patients', exact: true }).waitFor();
+  }));
+
+test('an admission draft stays guarded while the visit patient picker is open', { timeout: 40000 }, () =>
+  withStaticDemoBrowser(async ({ page, button, go }) => {
+    await go('Patients');
+    await button(page, 'Add patient').click();
+    await page.getByPlaceholder('e.g. Buster').fill('Fictional picker admission');
+    await button(page, 'Record visit').click();
+    await page.getByText('Choose a patient to record a visit', { exact: true }).waitFor();
+    await page.waitForFunction(() => {
+      const event = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+    await nextDialog(page, () => go('Inventory'), /admission/i, false);
+    await page.getByText('Choose a patient to record a visit', { exact: true }).waitFor();
+    assert.equal(await page.getByPlaceholder('e.g. Buster').count(), 0);
+    await nextDialog(page, () => go('Inventory'), /admission/i, true);
+    await page.getByRole('heading', { name: 'Inventory & Service Control', exact: true }).waitFor();
+  }));
+
+test('a successful non-medicine create clears the form before leaving', { timeout: 40000 }, () =>
+  withStaticDemoBrowser(async ({ page, button, go }) => {
+    await go('Inventory');
+    await button(page, 'Add item or service').click();
+    const form = page.getByRole('form', { name: 'New inventory item' });
+    await form.getByRole('textbox', { name: /Name \/ Procedure Description/ }).fill('Fictional Supplies Item');
+    await form.getByLabel('Catalog Classification').selectOption('Supplies');
+    await form.getByRole('spinbutton', { name: /Initial Stock \(units\)/i }).fill('3');
+    await form.getByRole('spinbutton', { name: /Low-Stock Alert \(units\)/i }).fill('1');
+    await form.getByRole('spinbutton', { name: /Buying Price \(PHP\)/i }).fill('2.50');
+    await form.getByRole('spinbutton', { name: /Selling Price \(PHP\)/i }).fill('4.75');
+    await button(form, 'Add to Catalog').click();
+    await page.waitForFunction(() => document.querySelector('#inventory-create-name')?.value === '');
+    let dialogs = 0;
+    page.on('dialog', async dialog => { dialogs += 1; await dialog.dismiss(); });
+    await button(page, 'Back to catalog').click();
+    await page.getByRole('heading', { name: 'Unified Catalog List', exact: true }).waitFor();
+    assert.equal(dialogs, 0);
+    await button(page, 'Fictional Supplies Item').waitFor();
+  }));
+
+test('malformed optional inventory numbers are rejected instead of defaulting to zero', { timeout: 40000 }, () =>
+  withStaticDemoBrowser(async ({ page, button, go }) => {
+    await go('Inventory');
+    await button(page, 'Add item or service').click();
+    const form = page.getByRole('form', { name: 'New inventory item' });
+    await form.getByRole('textbox', { name: /Name \/ Procedure Description/ }).fill('Fictional Malformed Stock');
+    await form.getByRole('spinbutton', { name: /Buying Price \(PHP\)/i }).fill('1');
+    await form.getByRole('spinbutton', { name: /Selling Price \(PHP\)/i }).fill('2');
+    const stock = form.getByRole('spinbutton', { name: /Initial Stock \(units\)/i });
+    await stock.click();
+    await stock.pressSequentially('1e');
+    assert.equal(await stock.evaluate(input => input.validity.badInput), true);
+    await button(form, 'Add to Catalog').click();
+    await form.getByRole('alert').filter({ hasText: /whole number/i }).waitFor();
+    assert.equal(await form.getByRole('textbox', { name: /Name \/ Procedure Description/ }).inputValue(),
+      'Fictional Malformed Stock');
   }));
 
 test('inventory editing rejects blank, fractional and ambiguous numbers while keeping zero and decimals', { timeout: 50000 }, () =>

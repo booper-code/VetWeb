@@ -1505,6 +1505,7 @@ test('clinic work is audited, scoped, and fresh across open Owner and Member vie
       .setInputFiles({ name: 'fixture.png', mimeType: 'image/png', buffer: Buffer.from(labPixels, 'base64') });
     await remote.page.getByRole('img', { name: 'Lab Printout', exact: true }).waitFor();
     assert.equal(await remote.page.getByRole('button', { name: 'Demo extraction (example data)' }).count(), 0);
+    remote.page.once('dialog', dialog => dialog.accept());
     await remote.page.getByRole('button', { name: 'Cancel Editing' }).click();
     await remote.page.getByRole('button', { name: 'Close dossier', exact: true }).click();
     await commitFixtures([{

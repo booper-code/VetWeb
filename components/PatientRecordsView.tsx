@@ -12,7 +12,7 @@ import { isClinicInventoryAccessDenied, subscribeClinicPatient } from '@/lib/cli
 import { compareConsultationHistory } from '@/lib/consultation-values';
 import { useDossierConsultations } from '@/lib/useDossierConsultations';
 import { useUnsavedDraftGuard } from '@/lib/useUnsavedDraft';
-import { removedLabPanels } from '@/lib/lab-values';
+import { removedLabPanels, normalizeLabPanels } from '@/lib/lab-values';
 import { PageControls } from '@/components/PageControls';
 import { VisitHistoryCard, VisitRecorder, visitDateLabel, visitLabel } from '@/components/ClinicalActivity';
 import { ConsultationActions } from '@/components/ConsultationActions';
@@ -236,7 +236,7 @@ export const PatientRecordsView = ({
   // History and billing see the current patient; a profile edit keeps its starting revision.
   const selectedPatient = isEditing && currentDossierPatient ? selectedPatientSnapshot : currentDossierPatient;
   const dossierPatientId = currentDossierPatient?.id;
-  const admissionDraftDirty = showAdmission && (
+  const admissionDraftDirty = adding && (
     name !== '' || species !== 'Canine' || breed !== '' || gender !== 'Male'
     || ownerName !== '' || ownerContact !== '' || weight !== '' || reason !== ''
     || selectedAdmissions.length !== 1 || selectedAdmissions[0] !== 'Medical Checkup'
@@ -562,6 +562,23 @@ const handleAdmitPatient = async (e: React.FormEvent) => {
     if (admissionDraftDirty && !window.confirm('Discard this unsaved patient admission? Your entries will be lost.')) return;
     setAdding(false);
     requestAnimationFrame(() => (addAction.current?.disabled ? patientsHeading.current : addAction.current)?.focus());
+  };
+
+  const beginProfileEdit = () => {
+    const draft = JSON.parse(JSON.stringify(selectedPatient)) as PatientRecord;
+    const labResults = normalizeLabPanels(draft.labResults);
+    const normalized = labResults ? { ...draft, labResults } : draft;
+    setEditForm(normalized);
+    setSelectedPatient(normalized);
+    setProfileError(null);
+    setIsEditing(true);
+  };
+
+  const cancelProfileEdit = () => {
+    if (profileDraftDirty && !window.confirm('Discard unsaved dossier profile changes? Your edits will be lost.')) return;
+    setIsEditing(false);
+    setEditForm(null);
+    setProfileError(null);
   };
   
   const handleEditChange = (field: keyof PatientRecord, value: PatientRecord[keyof PatientRecord]) => {
@@ -1782,11 +1799,7 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
     <button
       type="button"
       disabled={isSavingPatient || pendingImages > 0}
-      onClick={() => {
-        setIsEditing(false);
-        setEditForm(null);
-        setProfileError(null);
-      }}
+      onClick={cancelProfileEdit}
       className="vc-btn flex-1"
     >
       Cancel Editing
@@ -1824,12 +1837,7 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                   <button 
                     type="button"
                     disabled={!canEdit}
-                    onClick={() => {
-                      setEditForm(JSON.parse(JSON.stringify(selectedPatient)));
-                      setSelectedPatient(selectedPatient);
-                      setProfileError(null);
-                      setIsEditing(true);
-                    }}
+                    onClick={beginProfileEdit}
                     className="vc-btn vc-btn-primary"
                   >
                     <PawPrint className="w-4 h-4"/> Edit Dossier Details

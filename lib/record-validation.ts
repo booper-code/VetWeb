@@ -1,5 +1,6 @@
 import type { PatientRecord, InventoryItem } from '@/types';
 import { isExpiryDate, isStockedCategory } from '@/lib/stock-alert-values';
+import { parsePhpMinor } from '@/lib/billing-values';
 
 export type PatientValidationField = 'name' | 'gender' | 'status' | 'weight' | 'phone' | 'email';
 
@@ -28,41 +29,66 @@ export function patientValidationError(record: PatientRecord): string | null {
 }
 
 const quantityInput = /^\d+$/;
-const priceInput = /^(?:\d+(?:\.\d*)?|\.\d+)$/;
+const priceInput = /^\d{1,14}(?:\.\d{1,2})?$/;
 
 export type InventoryNumberKind = 'quantity' | 'price';
 
 /**
  * Parse a staff-entered inventory number without silently rounding or
  * reinterpreting it. Whole-unit fields reject fractions and exponent notation;
- * prices keep their decimal value.
+ * prices keep their decimal value and follow the billing minor-unit rules.
  */
 export function parseInventoryInput(raw: string, kind: InventoryNumberKind): number | null {
-  if (!(kind === 'quantity' ? quantityInput : priceInput).test(raw)) return null;
-  const value = Number(raw);
-  if (!Number.isFinite(value) || value < 0) return null;
-  if (kind === 'quantity' && !Number.isSafeInteger(value)) return null;
-  return value;
+  if (kind === 'quantity') {
+    if (!quantityInput.test(raw)) return null;
+    const value = Number(raw);
+    return Number.isSafeInteger(value) && value >= 0 ? value : null;
+  }
+  const normalized = raw.startsWith('.') ? `0${raw}` : raw;
+  if (!priceInput.test(normalized)) return null;
+  try {
+    return parsePhpMinor(normalized) / 100;
+  } catch {
+    return null;
+  }
 }
 
 export function inventoryInputError(
-  raw: string, kind: InventoryNumberKind, label: string, required = true
+  raw: string, kind: InventoryNumberKind, label: string, required = true, badInput = false
 ): string | null {
+  if (badInput) {
+    return kind === 'quantity'
+      ? `Enter ${label} as a whole number of units.`
+      : `Enter ${label} as a non-negative amount with up to two decimal places.`;
+  }
   if (raw === '') return required ? `Enter ${label}.` : null;
   if (parseInventoryInput(raw, kind) !== null) return null;
   return kind === 'quantity'
     ? `Enter ${label} as a whole number of units.`
-    : `Enter ${label} as a non-negative amount using digits and an optional decimal point.`;
+    : `Enter ${label} as a non-negative amount with up to two decimal places.`;
 }
+
+const isBillablePrice = (value: number) => {
+  if (!Number.isFinite(value) || value < 0) return false;
+  try {
+    parsePhpMinor(String(value));
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 export function inventoryValidationError(item: InventoryItem): string | null {
   if (!item.itemName.trim() || item.itemName.length > 200) return 'Enter an item name of up to 200 characters.';
   if (!['Medicine', 'Supplies', 'Service', 'Grooming'].includes(item.category)) return 'Choose a valid inventory category.';
-  if (![item.stock, item.buyingPrice, item.sellingPrice, item.threshold].every(value => Number.isFinite(value) && value >= 0)) {
-    return 'Stock, prices and thresholds must be non-negative finite numbers.';
+  if (![item.stock, item.threshold].every(value => Number.isFinite(value) && value >= 0)) {
+    return 'Stock and low-stock thresholds must be non-negative finite numbers.';
   }
   if (!Number.isSafeInteger(item.stock) || !Number.isSafeInteger(item.threshold)) {
     return 'Stock and low-stock thresholds must be whole units.';
+  }
+  if (!isBillablePrice(item.buyingPrice) || !isBillablePrice(item.sellingPrice)) {
+    return 'Prices must be non-negative PHP amounts with up to two decimal places.';
   }
   if (item.expiryDate !== undefined && (!isStockedCategory(item.category) || !isExpiryDate(item.expiryDate))) {
     return 'Enter a valid expiry date for a medicine or supply item, or leave it blank.';

@@ -332,6 +332,7 @@ test('dossier edits can be canceled, and saved contact, notes and manual lab res
 
     await edit.click();
     await notes.fill('Fictional canceled edit.');
+    page.once('dialog', dialog => dialog.accept());
     await button(page, 'Cancel Editing').click();
     assert.equal(await page.getByText('Fictional canceled edit.', { exact: true }).count(), 0);
 

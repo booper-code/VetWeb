@@ -275,10 +275,11 @@ const filteredInventory = inventory.filter(item => {
       ]),
     ];
     for (const field of numericFields) {
-      const message = inventoryInputError(field.raw, field.kind, field.label, field.required);
+      const input = e.currentTarget.querySelector<HTMLInputElement>(`#${field.id}`);
+      const message = inventoryInputError(field.raw, field.kind, field.label, field.required, input?.validity.badInput);
       if (!message) continue;
       setCatalogError(message);
-      e.currentTarget.querySelector<HTMLInputElement>(`#${field.id}`)?.focus();
+      input?.focus();
       return;
     }
 
@@ -310,6 +311,7 @@ const filteredInventory = inventory.filter(item => {
     // Reset Form
     createReview.current = null;
     setItemName('');
+    setCategory('Medicine');
     setStock('');
     setBuyingPrice('');
     setSellingPrice('');
@@ -337,11 +339,12 @@ const filteredInventory = inventory.filter(item => {
       ] : []),
     ];
     for (const field of numericFields) {
-      const message = inventoryInputError(field.raw, field.kind, field.label);
+      const input = dialog.current?.querySelector<HTMLInputElement>(`#${field.id}`);
+      const message = inventoryInputError(field.raw, field.kind, field.label, true, input?.validity.badInput);
       if (!message) continue;
       setSaveError(message);
       setInvalidEditField(field.id);
-      dialog.current?.querySelector<HTMLInputElement>(`#${field.id}`)?.focus();
+      input?.focus();
       return;
     }
     const candidate: InventoryItem = {
