@@ -29,6 +29,7 @@ requires a particular AI provider.
 | Set up, test, or use Git worktrees | [`docs/maintenance/development.md`](docs/maintenance/development.md) |
 | Deploy, recover, migrate, or touch live data | [`docs/maintenance/production.md`](docs/maintenance/production.md) |
 | Know what is verified, blocked, or deferred | [`docs/maintenance/status.md`](docs/maintenance/status.md) |
+| Prepare final v1 source acceptance | [`docs/maintenance/acceptance.md`](docs/maintenance/acceptance.md) |
 | Understand a settled design choice | [`docs/maintenance/decisions.md`](docs/maintenance/decisions.md) |
 | Find the right runbook or historical note | [`docs/maintenance/README.md`](docs/maintenance/README.md) |
 
@@ -78,7 +79,8 @@ If a document is stale, fix it in the same change.
   and payroll sign-offs, Cloud Run connectivity exception, pilot frontend and
   origin, aligned rules/Worker/service, legacy staging isolation, recovery
   sign-off, the saved-clinical-visits Firestore index, real verification email,
-  quotas/orphan cleanup, and security review.
+  quotas/orphan cleanup, and security review. The source-acceptance record is
+  pending; completing it does not authorize production deployment.
 - **Deferred:** clinical AI, live assistant execution, offline write queue,
   in-app restore, account deletion, receipt history in the pilot, configurable
   clinic timezone, advanced reporting, MFA, and R2 deletion.

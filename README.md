@@ -5,6 +5,7 @@ It is a pilot candidate, not a production-ready clinic system; the release statu
 is provisional.
 
 - **Start here:** [`AGENTS.md`](AGENTS.md)
+- **Maintainer onboarding:** [maintenance handbook](docs/maintenance/README.md)
 - **Architecture:** [`docs/maintenance/architecture.md`](docs/maintenance/architecture.md)
 - **Invariants:** [`docs/maintenance/invariants.md`](docs/maintenance/invariants.md)
 - **Development and tests:** [`docs/maintenance/development.md`](docs/maintenance/development.md)

@@ -19,7 +19,9 @@ links to the existing runbooks instead of copying them.
    recovery, or live-data operation.
 6. Check [`status.md`](status.md) before describing anything as complete,
    verified, or production-ready.
-7. Read [`decisions.md`](decisions.md) before reopening a settled design choice.
+7. If preparing final v1 source acceptance, use [`acceptance.md`](acceptance.md).
+   Source acceptance is separate from production deployment approval.
+8. Read [`decisions.md`](decisions.md) before reopening a settled design choice.
 
 ## Source-of-truth order
 
@@ -47,6 +49,7 @@ deployed.
 | [`production.md`](production.md) | Verified live state, release gates, recovery, approvals, rollback | Authoritative |
 | [`decisions.md`](decisions.md) | Architectural decisions and rationale | Authoritative |
 | [`status.md`](status.md) | Verified / outstanding / deferred matrix and provisional release status | Authoritative |
+| [`acceptance.md`](acceptance.md) | Final v1 source-acceptance record and post-integration documentation checklist | Pending record template |
 | [`../PRODUCTION-CUTOVER.md`](../PRODUCTION-CUTOVER.md) | Exact coordinated cutover sequence and sign-off table | Runbook |
 | [`../PRODUCTION-DEPLOYMENT.md`](../PRODUCTION-DEPLOYMENT.md) | Artifact build, cost policy, recovery reference | Runbook |
 | [`../RECOVERY-REHEARSAL.md`](../RECOVERY-REHEARSAL.md) | Restore rehearsal evidence and operator runbook | Runbook |

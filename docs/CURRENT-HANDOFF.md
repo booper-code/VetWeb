@@ -1,4 +1,11 @@
-# VetCloudPro — current handoff
+# VetCloudPro — historical handoff
+
+> **Historical session record, not current project status.** The entries below
+> preserve dated handoff and verification evidence; do not treat older
+> descriptions as current state. Use the [maintenance status](maintenance/status.md)
+> and [maintenance handbook](maintenance/README.md) for current durable status,
+> the [source-acceptance record](maintenance/acceptance.md) for final integration,
+> and the [production cutover runbook](PRODUCTION-CUTOVER.md) for release gates.
 
 > **Deployment status superseded 2026-12-02.** Use
 > [Production pilot cutover](PRODUCTION-CUTOVER.md) for the authoritative

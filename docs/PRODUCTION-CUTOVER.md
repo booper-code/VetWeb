@@ -105,11 +105,16 @@ isolated tests do not require public invocation.
 Each step requires the named approval and evidence. Stop on any failed check;
 do not continue to the next step.
 
-### 1. Freeze and record the baseline
+### 1. Record the accepted source baseline
 
 - [ ] Record the accepted full SHA and branch, the green CI run for that SHA,
       the treatment and payroll sign-offs, and written clinic accounting-policy
-      approval. Stop if acceptance is incomplete.
+      approval in the [source-acceptance record](maintenance/acceptance.md).
+      Stop if acceptance is incomplete.
+- [ ] Treat this as the source baseline for this cutover only. Source acceptance
+      is not production deployment approval, does not permanently freeze
+      development, and does not authorize any live operation; all separate gates
+      and approvals below still apply.
 - [ ] Record the written Option C exception, release window, owners, monitoring,
       budget alert and authorized rollback.
 - [ ] Record the current Cloud Run service, revision, full digest, identity,
@@ -296,7 +301,7 @@ do not continue to the next step.
 | Recovery | Session 2 | Recorded recovery sign-off | |
 | Legacy non-lot treatment fix acceptance | Treatment owner/reviewer | Candidate acceptance, trusted-service and direct-write rejection tests | |
 | Final payroll review acceptance | Payroll owner/clinic | Review acceptance and accounting-policy approval | |
-| Final integrated release commit | Release owner | Full SHA, green CI, both prerequisite sign-offs | |
+| Final integrated release commit | Release owner | Completed [source-acceptance record](maintenance/acceptance.md): full SHA, green CI on that SHA, both prerequisite sign-offs. This does not approve deployment. | |
 | Cloud Run connectivity | Cloud/backend owner | Written exception, 403/401/204 and authorized-call evidence | |
 | Rules and role migration | Data/backend owner | Ruleset ID, role tests, reissued invitations | |
 | Saved clinical visits index | Data/backend owner | Approved publication and `READY` evidence before frontend cutover | |
