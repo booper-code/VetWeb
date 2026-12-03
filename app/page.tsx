@@ -66,7 +66,9 @@ import { AccountSettingsView } from '@/components/AccountSettingsView';
 import { StaffPayrollView } from '@/components/StaffPayrollView';
 import { ClinicWorkspaceScreen } from '@/components/ClinicWorkspaceScreen';
 import { ClinicTeamView } from '@/components/ClinicTeamView';
-import { renameClinic, setClinicAIEnabled, subscribeClinicAI } from '@/lib/clinics';
+import { renameClinic, setClinicAIEnabled, subscribeClinicAI, subscribeClinicMembership } from '@/lib/clinics';
+import { isClinicAccessRevoked, markClinicAccessRevoked } from '@/lib/clinic-revocation';
+import { clearClinicStockReceiptRecovery } from '@/lib/inventory-receipt-recovery';
 import { commitStockBilling, createStockCatalogItem, readInventoryLots, returnBilledStock, returnVisitStock, saveStockVisit, usesTrustedInventory } from '@/lib/inventory-lot-client';
 import { expiryNoticeCandidates } from '@/lib/inventory-expiry-notices';
 import type { InventoryLot } from '@/lib/inventory-lots';
@@ -350,6 +352,56 @@ export default function App() {
     { id: 'SOAP-00011', patientId: 'PAT-00102', date: '06/21/2026', client: 'Sarah Cruz', patient: 'Max', type: 'Vaccination', status: 'Completed', notes: 'Annual 5-in-1 booster vaccine administered.' },
     { id: 'SOAP-00012', date: '06/20/2026', client: 'Miguel Santos', patient: 'Luna', type: 'Lab Test', status: 'Draft', notes: 'CBC requested to assess high body temperature.' },
   ]);
+
+  useEffect(() => {
+    const clinicId = currentClinicId;
+    const uid = sessionUser?.uid;
+    if (!isAuthenticated || !clinicId || clinicId === 'demo-clinic' || !uid) return;
+    let active = true;
+    let revoked = false;
+    let release: (() => void) | undefined;
+    void subscribeClinicMembership(clinicId, uid, () => {
+      if (!active || revoked) return;
+      revoked = true;
+      markClinicAccessRevoked(uid, clinicId);
+      mutationScope.invalidate();
+      for (const key of [...pendingBilling.current.keys()]) {
+        if (pendingBilling.current.get(key)?.clinicId === clinicId) pendingBilling.current.delete(key);
+      }
+      try { clearClinicStockReceiptRecovery(clinicId); } catch { /* The marker still blocks reopening. */ }
+      setPatients([]);
+      setInventory([]);
+      setConsultations([]);
+      setCurrentClinicId(null);
+      setCurrentClinicName('');
+      setCurrentClinicRole(null);
+      setCurrentUser(`${sessionUser.displayName} (${sessionUser.email})`);
+      setActiveTab('dashboard');
+      setSidebarOpen(false);
+      setShortcut(null);
+      setPatientToOpen(null);
+      setPatientDossierView(null);
+      setTreatmentLink(null);
+      setSearchQuery('');
+      setInviteClinicId('');
+      setInviteId('');
+      setClinicAI(null);
+      setLotWorkspace(null);
+      setDashboardLots(null);
+      setInventoryImport(null);
+      setSuccessToast('Your access to this clinic was removed. Choose another clinic or ask the owner for a new invitation.');
+      window.setTimeout(() => setSuccessToast(null), 4000);
+    }, error => {
+      // Temporary connectivity and listener errors must not revoke access.
+      console.error('[Clinic] Could not watch membership access:', error);
+    }).then(stop => {
+      if (active) release = stop;
+      else stop();
+    }).catch(error => {
+      console.error('[Clinic] Could not start membership access watch:', error);
+    });
+    return () => { active = false; release?.(); };
+  }, [isAuthenticated, currentClinicId, sessionUser, mutationScope]);
 
   // --- TRIGGER FLOATING TOAST ---
   const triggerToast = (msg: string) => {
@@ -1547,6 +1599,10 @@ export default function App() {
 
     const handleSelectClinic = (membership: ClinicMembership) => {
       if (leaving.current) return;
+      if (sessionUser && isClinicAccessRevoked(sessionUser.uid, membership.clinicId)) {
+        triggerToast('Clinic access has not been confirmed. Reconnect and try again.');
+        return;
+      }
       mutationScope.invalidate();
       setCurrentClinicId(membership.clinicId);
       setCurrentClinicName(membership.clinicName);

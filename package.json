@@ -26,7 +26,7 @@
     "test:inventory-expiry": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test tests/inventory-expiry-notices.test.mjs tests/dashboard-expiry-render.test.mjs",
     "test:theme": "node --test tests/theme.browser.test.mjs",
     "test:prototype": "node --test tests/ui-prototype.browser.test.mjs",
-    "test:offline": "node --test tests/offline-policy.test.mjs",
+    "test:offline": "node --test tests/offline-policy.test.mjs tests/clinic-revocation.test.mjs",
     "test:offline:banner": "npm run build:staging && node --test tests/offline-banner.browser.test.mjs",
     "test:records": "node --test tests/record-validation.test.mjs",
     "test:safeguards": "node --test tests/record-validation.test.mjs tests/lab-values.test.mjs tests/unsaved-drafts.test.mjs",

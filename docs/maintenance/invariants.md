@@ -189,6 +189,12 @@ and tests while the matching production gate is still open.
 - **Clearing device data must be honest.** The IndexedDB cleanup deadline is ten
   seconds. A blocked deletion reports failure and asks the user to close other
   tabs; it must not claim the data was erased. The SDK may finish deletion later.
+- **Confirmed membership revocation invalidates the open workspace.** A
+  server-confirmed removal (index deletion or a membership rules denial) marks
+  that user and clinic revoked, clears the clinic's application state and pending
+  receipt recovery, and returns to the clinic picker. Cached snapshots and
+  transient listener errors must not revoke; the marker clears only after
+  server-confirmed membership returns.
 - **Old requests must not repopulate a new session.** Late mutations, searches, or
   lookups after clinic switch, logout, or wipe are rejected. Keep the scope guards.
 - **Cached data can be incomplete or stale.** Show that state; never present it as

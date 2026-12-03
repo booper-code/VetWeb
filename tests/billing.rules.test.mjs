@@ -45,6 +45,7 @@ test('billing commits and rules protect money, stock, receipt and clinic boundar
     '@/lib/billing-reconciliation': await compile('billing-reconciliation.ts'),
   });
   const { acknowledgeBillingPayment, commitBilling, loadBillingHistory, loadPaymentReceipt, loadUnconfirmedPayment } = await import(serviceUrl);
+  const { billingDayStartMs } = await import(valuesUrl);
   const clinicPagesUrl = await compile('clinic-pages.ts', {
     '@/lib/firebase': handles, '@/lib/stock-alert-values': await compile('stock-alert-values.ts'),
   });
@@ -70,7 +71,11 @@ test('billing commits and rules protect money, stock, receipt and clinic boundar
   const ref = (collection, id, client = clients.owner, clinic = clinicId) => fs.doc(client.db, 'clinics', clinic, collection, id);
   const denied = operation => assert.rejects(operation, error => error.code === 'permission-denied');
   const get = async (collection, id) => (await fs.getDoc(ref(collection, id))).data();
-  const payment = { kind: 'payment', amountMinor: 50000, method: 'cash', occurredAtMs: localTime - 60000 };
+  // Keep the fixture payment inside the current Manila day even when the suite
+  // starts at the midnight boundary. The implicit billing cutoff is Manila
+  // midnight; a payment one minute before "now" is otherwise in the old period.
+  const paymentMs = Math.max(localTime - 60000, billingDayStartMs(localTime));
+  const payment = { kind: 'payment', amountMinor: 50000, method: 'cash', occurredAtMs: paymentMs };
   const operation = (patientId, operationId, expectedPatientRevision, draft) => ({
     clinicId, patientId, operationId, expectedPatientRevision, draft,
   });
