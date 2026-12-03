@@ -14,7 +14,7 @@ async function load(entry) {
 const q = await load('../lib/clinic-query.ts');
 const {
   parseClinicQueryPlan, projectQueryRow, executeClinicQuery,
-  roleAllowed, buildClinicQuerySchema, CLINIC_TABLE_IDS,
+  roleAllowed, buildClinicQuerySchema, CLINIC_TABLE_IDS, CLINIC_TABLES,
 } = q;
 
 const plan = value => {
@@ -366,4 +366,19 @@ test('clinic result markup shows ordered labels, rows, groups and per-result acc
   assert.match(markup, /patients — list \(status is Discharged\).*Partial result.*<td[^>]*>QA Mochi<\/td>.*inventory items — group.*Supplies: 2.*payroll ledger entries — count.*Your clinic role could not read this area/);
   assert.match(render({ kind: 'result', ...results[0] }), /<details open=""/);
   assert.doesNotMatch(render({ kind: 'result', ...results[0] }), /<h3/);
+});
+
+test('payroll reports are owner-only while roster and ordinary clinic tables stay member-readable', () => {
+  for (const table of ['payrollLedger', 'payrollPeriods', 'payProfiles']) {
+    assert.equal(CLINIC_TABLES[table].role, 'owner');
+    assert.equal(roleAllowed('owner', CLINIC_TABLES[table].role), true);
+    for (const role of ['member', 'editor', 'viewer', null, undefined]) {
+      assert.equal(roleAllowed(role, CLINIC_TABLES[table].role), false, `${table}: ${role}`);
+    }
+  }
+  for (const table of ['staff', 'patients', 'inventory', 'auditEvents']) {
+    assert.equal(roleAllowed('member', CLINIC_TABLES[table].role), true, table);
+    assert.equal(roleAllowed('editor', CLINIC_TABLES[table].role), true, `${table}: legacy editor`);
+    assert.equal(roleAllowed(null, CLINIC_TABLES[table].role), false, `${table}: no role`);
+  }
 });

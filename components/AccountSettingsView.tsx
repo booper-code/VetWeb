@@ -82,7 +82,7 @@ export const AccountSettingsView = ({
     if (!clinicId) return;
     setIsExportingBackup(true);
     try {
-      const result = await exportClinicBackup({ clinicId, clinicName });
+      const result = await exportClinicBackup({ clinicId, clinicName, role });
       triggerToast(`JSON export downloaded: ${result.documentCount} documents across ${result.collectionCount} record collections.`);
     } catch (error) {
       console.error('[Account settings] Backup failed:', error);
@@ -218,9 +218,10 @@ export const AccountSettingsView = ({
             <div>
               <h3 className="text-lg font-bold text-content-heading">Clinic records export</h3>
               <p className="text-sm text-content-secondary leading-relaxed mt-1">
-                Download selected clinic records as an unencrypted JSON file. Run it online when clinic edits are paused,
-                and move the file to restricted, encrypted storage. This is not a full backup: image files,
-                sign-in accounts, and some Firestore data are not included. There is no in-app restore.
+                Download selected clinic records as an unencrypted JSON file. Pay rates and payroll records are
+                included only in an Owner export. Run it online when clinic edits are paused, and move the file to
+                restricted, encrypted storage. This is not a full backup: image files, sign-in accounts, and some
+                Firestore data are not included. There is no in-app restore.
               </p>
             </div>
           </div>

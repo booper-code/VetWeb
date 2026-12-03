@@ -1,4 +1,5 @@
 import { initializeFirebase } from '@/lib/firebase';
+import type { ClinicRole } from '@/types';
 
 const CLINIC_COLLECTIONS = [
   'patients',
@@ -16,6 +17,14 @@ const CLINIC_COLLECTIONS = [
   'auditEvents'
 ] as const;
 
+const OWNER_ONLY_COLLECTIONS = ['payProfiles', 'payrollPeriods', 'payrollLedger', 'payrollMeta'] as const;
+
+/** Members keep a clinic export for ordinary records, but pay rates and payroll
+ *  administration stay in the owner-only export. */
+export const backupCollectionsFor = (role: ClinicRole | null) =>
+  CLINIC_COLLECTIONS.filter(name => role === 'owner'
+    || !(OWNER_ONLY_COLLECTIONS as readonly string[]).includes(name));
+
 const slugify = (value: string) =>
   value
     .toLowerCase()
@@ -29,10 +38,12 @@ const slugify = (value: string) =>
  */
 export const exportClinicBackup = async ({
   clinicId,
-  clinicName
+  clinicName,
+  role
 }: {
   clinicId: string;
   clinicName: string;
+  role: ClinicRole | null;
 }): Promise<{ collectionCount: number; documentCount: number }> => {
   const { db, firestore: fs } = await initializeFirebase();
   if (!db || !fs) throw new Error('Firebase is not available.');
@@ -62,7 +73,7 @@ export const exportClinicBackup = async ({
   const invitations = await readAll(['clinics', clinicId, 'invitations']);
 
   const collections: Record<string, unknown[]> = {};
-  for (const name of CLINIC_COLLECTIONS) collections[name] = await readAll(['clinics', clinicId, name]);
+  for (const name of backupCollectionsFor(role)) collections[name] = await readAll(['clinics', clinicId, name]);
   const tracked = (collections.inventory as { id: string; inventoryLotVersion?: number }[])
     .filter(item => item.inventoryLotVersion === 1);
   if (tracked.length || clinicSnapshot.data().inventoryLotsEnabled === true) {

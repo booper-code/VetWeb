@@ -238,6 +238,16 @@ export type StaffPayProfile = {
   rate: number;
 };
 
+/** Frozen when a payout limit is approved. Stored in an owner-only document. */
+export type PayrollCompensation = {
+  baseMinor: number;
+  payBasis?: PayBasis;
+  rate?: number;
+  approvedMinor?: number;
+  advanceDeductionMinor?: number;
+  confirmationId?: string;
+};
+
 export type PayrollPeriod = {
   id: string;
   revision?: number;
