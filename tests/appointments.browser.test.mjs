@@ -220,7 +220,7 @@ test('static-export demo appointment workflow works without Firebase/R2, includi
     assert.equal(await recordVisit.evaluate(element => document.activeElement === element), true);
     await toggleNavigation.click();
     await clinicSetup.click();
-    await page.getByRole('heading', { name: 'Clinic Settings & Import Portal', exact: true }).waitFor();
+    await page.getByRole('heading', { name: 'Clinic setup', exact: true }).waitFor();
     assert.equal(cloudRequests.length, 0, 'offline demo must never contact Firebase/R2');
     assert.deepEqual(pageErrors, []);
   } finally {

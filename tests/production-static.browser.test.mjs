@@ -19,7 +19,7 @@ test('production static export retains the offline shell and applies the v1 UI s
     if (await toggle.isVisible()) await toggle.click();
     await button(page.getByRole('navigation', { name: 'Administration' }), 'Clinic setup').click();
     assert.equal(await page.getByRole('switch', { name: 'Enable AI features' }).count(), 0);
-    assert.equal(await page.getByRole('heading', { name: 'AI Provider Connection' }).count(), 0);
+    assert.equal(await page.getByRole('heading', { name: /AI provider connection/i }).count(), 0);
     assert.equal(await page.getByRole('heading', { name: 'Import inventory CSV' }).count(), 1);
     assert.equal(await page.getByText('Provider connections are unavailable in the offline demo.').count(), 0);
 

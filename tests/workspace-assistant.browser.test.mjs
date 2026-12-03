@@ -79,9 +79,9 @@ test('header assistant answers and prefills an existing appointment, then only m
     await ask('how many items are in the inventory');
     await popup.getByText(/There are 7 items in this clinic’s inventory catalog/).waitFor();
     await button(popup, 'Open Inventory').click();
-    await page.getByRole('heading', { name: 'Inventory & Service Control' }).waitFor();
+    await page.getByRole('heading', { name: 'Inventory', exact: true }).waitFor();
     assert.equal(await page.getByRole('table').getByRole('row').count(), 8, 'seven fictional catalog rows plus the header');
-    assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Inventory & Service Control');
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Inventory');
     await launcher.click();
     const archivedCount = chat.getByText('At the time of the lookup: There are 7 items in this clinic’s inventory catalog.');
     await archivedCount.waitFor();
