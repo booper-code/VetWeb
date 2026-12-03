@@ -9,11 +9,21 @@ const item = { itemCode: 'shared-id', itemName: 'Synthetic A', category: 'Medici
   stock: 10, buyingPrice: 1, sellingPrice: 2, threshold: 1 };
 const consultation = { id: 'shared-id', status: 'Draft', patient: 'Synthetic A' };
 
+function loadMembershipConfirmation(revocations, readMembershipFromServer) {
+  return loadSource('../../lib/clinics.ts', {
+    '@/lib/clinic-revocation': revocations,
+    '@/lib/firebase': { initializeFirebase: async () => ({
+      db: {}, auth: { currentUser: { uid: 'owner' } },
+      firestore: { doc: (_, ...path) => path, getDocFromServer: readMembershipFromServer },
+    }) },
+  }).confirmClinicMembership;
+}
+
 async function mountApp({ readPatient = async () => ({ exists: () => false }),
   init = async () => ({ auth: {}, db: {}, firestore: { doc: (_, ...path) => path, getDoc: readPatient } }),
   restore, trusted = false, billingCommit, billingAcknowledge, billingRecords, appointmentRows = [], appointmentSave = async () => true,
   assistantEnabled, inventorySeed, consultationSave, publishPatients,
-  confirmClinicMembership,
+  confirmClinicMembership, readMembershipFromServer,
 } = {}) {
   const dom = domHarness();
   const props = {};
@@ -91,8 +101,9 @@ async function mountApp({ readPatient = async () => ({ exists: () => false }),
     '@/lib/images': { MAX_PATIENT_DOC_BYTES: 900000, firestoreDocBytes: () => 100, formatBytes: String },
     '@/lib/record-validation': loadSource('../../lib/record-validation.ts'),
     '@/lib/clinics': {
-      confirmClinicMembership: (uid, clinicId) => confirmClinicMembership
-        ? confirmClinicMembership(uid, clinicId) : Promise.resolve(membership),
+      confirmClinicMembership: readMembershipFromServer
+        ? loadMembershipConfirmation(revocations, readMembershipFromServer)
+        : confirmClinicMembership ?? (() => Promise.resolve(membership)),
       subscribeClinicAI: async (_clinicId, onValue) => {
         if (assistantEnabled !== undefined) onValue(assistantEnabled);
         return () => {};
@@ -204,13 +215,100 @@ test('connected selection honors confirmed reinvitation when a stored marker can
         configurable: true, value() { throw new Error('Storage writes denied'); },
       });
     }
-    app.revocations.clearClinicAccessRevoked('owner', 'clinic-a');
+    app.revocations.captureClinicRevocation('owner', 'clinic-a').clearConfirmed();
     assert.equal(app.revocations.isClinicAccessRevoked('owner', 'clinic-a'), true);
     delete app.props.Sidebar;
     await app.select('clinic-a');
     assert.ok(app.props.Sidebar, 'server-confirmed access opens despite the unreadjusted marker');
     await app.tab('patients');
     assert.deepEqual(app.props.PatientRecordsView.patients.map(row => row.name), ['Synthetic A']);
+  } finally { await app.close(); }
+});
+
+test('a delayed positive membership response cannot override newer cross-tab revocation', async () => {
+  const responseReady = deferred();
+  const deliverResponse = deferred();
+  const positiveSnapshot = {
+    exists: () => true, data: () => ({ role: 'member' }),
+    metadata: { fromCache: false, hasPendingWrites: false },
+  };
+  let delayClinicB = true;
+  const app = await mountApp({ trusted: true, readMembershipFromServer: async path => {
+    if (path[1] === 'clinic-b' && delayClinicB) {
+      responseReady.resolve();
+      await deliverResponse.promise;
+    }
+    return positiveSnapshot;
+  } });
+  const peer = loadSource('../../lib/clinic-revocation.ts', {}, {
+    window: { localStorage: app.window.localStorage },
+  });
+  const confirmInPeer = loadMembershipConfirmation(peer, async () => {
+    throw Object.assign(new Error('Permission denied'), { code: 'permission-denied' });
+  });
+  try {
+    // Even a second revocation while an old marker exists must advance the
+    // evidence: a fresh positive result could otherwise clear the old marker.
+    await confirmInPeer('owner', 'clinic-b');
+    await act(() => app.props.Sidebar.onSwitchClinic());
+    delete app.props.Sidebar;
+    let selecting;
+    await act(async () => {
+      selecting = app.props.ClinicWorkspaceScreen.onSelectClinic({
+        clinicId: 'clinic-b', clinicName: 'clinic-b', role: 'member',
+      });
+      await responseReady.promise;
+    });
+    await confirmInPeer('owner', 'clinic-b');
+    Object.defineProperty(app.window.navigator, 'onLine', { configurable: true, value: false });
+    await act(async () => {
+      app.window.dispatchEvent(new app.window.Event('offline'));
+      deliverResponse.resolve();
+      await selecting;
+    });
+    assert.deepEqual({
+      markerRetained: app.revocations.isClinicAccessRevoked('owner', 'clinic-b'),
+      workspaceOpened: Boolean(app.props.Sidebar),
+    }, { markerRetained: true, workspaceOpened: false });
+    await app.select('clinic-b', 'member');
+    assert.equal(app.props.Sidebar, undefined, 'a trusted offline retry must also stay closed');
+
+    delayClinicB = false;
+    Object.defineProperty(app.window.navigator, 'onLine', { configurable: true, value: true });
+    await app.select('clinic-b', 'member');
+    assert.equal(app.props.Sidebar?.currentClinicName, 'clinic-b', 'fresh positive confirmation restores entry');
+    assert.equal(app.revocations.isClinicAccessRevoked('owner', 'clinic-b'), false);
+  } finally { await app.close(); }
+});
+
+test('cross-tab revocation invalidates only the affected pending workspace selection', async () => {
+  const pending = deferred();
+  const app = await mountApp({
+    confirmClinicMembership: (_, clinicId) => clinicId === 'clinic-a' ? Promise.resolve('owner') : pending.promise,
+  });
+  const peer = loadSource('../../lib/clinic-revocation.ts', {}, {
+    window: { localStorage: app.window.localStorage },
+  });
+  try {
+    await act(() => app.props.Sidebar.onSwitchClinic());
+    delete app.props.Sidebar;
+    let selecting;
+    await act(async () => {
+      selecting = app.props.ClinicWorkspaceScreen.onSelectClinic({
+        clinicId: 'clinic-b', clinicName: 'clinic-b', role: 'member',
+      });
+    });
+    let unaffected;
+    await act(async () => {
+      unaffected = app.props.ClinicWorkspaceScreen.onSelectClinic({
+        clinicId: 'clinic-c', clinicName: 'clinic-c', role: 'member',
+      });
+    });
+    peer.markClinicAccessRevoked('owner', 'clinic-a');
+    peer.markClinicAccessRevoked('someone-else', 'clinic-c');
+    peer.markClinicAccessRevoked('owner', 'clinic-b');
+    await act(async () => { pending.resolve('member'); await selecting; await unaffected; });
+    assert.equal(app.props.Sidebar?.currentClinicName, 'clinic-c');
   } finally { await app.close(); }
 });
 

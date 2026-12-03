@@ -22,7 +22,7 @@ function memoryStorage() {
 }
 
 function openPage(localStorage = memoryStorage(), sessionStorage = memoryStorage()) {
-  const sandbox = { exports: {}, window: {
+  const sandbox = { exports: {}, crypto, window: {
     get localStorage() { return typeof localStorage === 'function' ? localStorage() : localStorage; },
     get sessionStorage() { return typeof sessionStorage === 'function' ? sessionStorage() : sessionStorage; },
   } };
@@ -36,9 +36,9 @@ test('revocation markers are scoped to the authenticated user and clinic', () =>
   assert.equal(page.isClinicAccessRevoked('user-a', 'clinic-1'), true);
   assert.equal(page.isClinicAccessRevoked('user-b', 'clinic-1'), false);
   assert.equal(page.isClinicAccessRevoked('user-a', 'clinic-2'), false);
-  page.clearClinicAccessRevoked('user-b', 'clinic-1');
+  page.captureClinicRevocation('user-b', 'clinic-1').clearConfirmed();
   assert.equal(page.isClinicAccessRevoked('user-a', 'clinic-1'), true);
-  page.clearClinicAccessRevoked('user-a', 'clinic-1');
+  page.captureClinicRevocation('user-a', 'clinic-1').clearConfirmed();
   assert.equal(page.isClinicAccessRevoked('user-a', 'clinic-1'), false);
 });
 
@@ -48,8 +48,23 @@ test('a revocation marker survives a reload and only clears for that clinic', ()
   openPage(localStorage, sessionStorage).markClinicAccessRevoked('user-a', 'clinic-1');
   const reloaded = openPage(localStorage, sessionStorage);
   assert.equal(reloaded.isClinicAccessRevoked('user-a', 'clinic-1'), true);
-  reloaded.clearClinicAccessRevoked('user-a', 'clinic-1');
+  reloaded.captureClinicRevocation('user-a', 'clinic-1').clearConfirmed();
   assert.equal(openPage(localStorage, sessionStorage).isClinicAccessRevoked('user-a', 'clinic-1'), false);
+});
+
+test('a legacy marker remains readable and clearing a newer marker retains its ordering evidence', () => {
+  const localStorage = memoryStorage();
+  localStorage.setItem('vetcloud.clinic-revocations.v1', JSON.stringify([JSON.stringify(['user-a', 'clinic-1'])]));
+  const page = openPage(localStorage);
+  const peer = openPage(localStorage);
+  assert.equal(page.isClinicAccessRevoked('user-a', 'clinic-1'), true);
+  const olderConfirmation = page.captureClinicRevocation('user-a', 'clinic-1');
+  peer.markClinicAccessRevoked('user-a', 'clinic-1');
+  const freshConfirmation = page.captureClinicRevocation('user-a', 'clinic-1');
+  assert.equal(freshConfirmation.clearConfirmed(), true);
+  assert.equal(page.isClinicAccessRevoked('user-a', 'clinic-1'), false);
+  assert.equal(olderConfirmation.clearConfirmed(), false);
+  assert.equal(freshConfirmation.isCurrent(), true);
 });
 
 test('only a server-confirmed missing membership is a revocation', () => {
@@ -68,7 +83,7 @@ test('a throwing storage getter leaves the other store available for marker read
     const reloaded = openPage(...stores);
     assert.equal(reloaded.isClinicAccessRevoked('user-a', 'clinic-1'), true);
     assert.deepEqual([...reloaded.revokedClinicIds('user-a')], ['clinic-1']);
-    reloaded.clearClinicAccessRevoked('user-a', 'clinic-1');
+    reloaded.captureClinicRevocation('user-a', 'clinic-1').clearConfirmed();
     assert.equal(openPage(...stores).isClinicAccessRevoked('user-a', 'clinic-1'), false);
   }
 });

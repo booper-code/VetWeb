@@ -9,7 +9,7 @@ import type { DocumentData, Firestore, Transaction } from 'firebase/firestore';
 import { initializeFirebase } from '@/lib/firebase';
 import { normalizeClinicRole } from '@/lib/clinic-role';
 import { refreshInvitationVerification } from '@/lib/invitation-verification';
-import { clearClinicAccessRevoked, isClinicAccessRevoked, isConfirmedMembershipRevocation, markClinicAccessRevoked, revokedClinicIds } from '@/lib/clinic-revocation';
+import { captureClinicRevocation, isClinicAccessRevoked, isConfirmedMembershipRevocation, markClinicAccessRevoked, revokedClinicIds } from '@/lib/clinic-revocation';
 
 type FirestoreModule = typeof import('firebase/firestore');
 type FirebaseHandles = { db: Firestore; auth: Auth; fs: FirestoreModule };
@@ -36,6 +36,7 @@ const membershipFromData = (clinicId: string, data: DocumentData): ClinicMembers
 };
 
 export const confirmClinicMembership = async (uid: string, clinicId: string): Promise<ClinicMembership['role'] | null> => {
+  const revocation = captureClinicRevocation(uid, clinicId);
   const { db, fs, auth } = await getHandles();
   if (auth.currentUser?.uid !== uid) return null;
   try {
@@ -43,8 +44,7 @@ export const confirmClinicMembership = async (uid: string, clinicId: string): Pr
     if (auth.currentUser?.uid !== uid || member.metadata.hasPendingWrites) return null;
     if (member.exists()) {
       const role = normalizeClinicRole(member.data().role);
-      if (role && isClinicAccessRevoked(uid, clinicId)) clearClinicAccessRevoked(uid, clinicId);
-      return role;
+      return role && revocation.clearConfirmed() ? role : null;
     }
   } catch (error) {
     if (auth.currentUser?.uid !== uid) return null;

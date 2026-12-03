@@ -710,6 +710,7 @@ try {
   ));
 
   const payoutPeriod = await createPayrollPeriod(clinicId, '2026-11-16', '2026-11-22', payrollActor);
+  const payoutPeriodRef = doc(db, 'clinics', clinicId, 'payrollPeriods', payoutPeriod.id);
   const payoutLimit = doc(db, 'clinics', clinicId, 'payrollPeriods', payoutPeriod.id, 'payoutLimits', staff.id);
   const ledgerHead = doc(db, 'clinics', clinicId, 'payrollMeta', 'ledger');
   const payoutData = (amount, seq) => ({
@@ -839,7 +840,7 @@ try {
   assert.equal((await getDoc(payoutLimit)).data().paidMinor, 313333);
   assert.equal(advanceBalanceForStaff(await listPayrollEntries(clinicId), staff.id), 300);
   assert.equal((await getDoc(closedSummary)).data().unpaidCount, 0);
-  assert.equal((await getDoc(periodRef)).data().status, 'closed');
+  assert.equal((await getDoc(payoutPeriodRef)).data().status, 'closed');
   await assert.rejects(appendPayrollEntry({
     clinicId, actor: payrollActor, type: 'payout', direction: 'out', staff, amount: 1, periodId: payoutPeriod.id,
     reviewedLimit: { approvedMinor: 313333, paidMinor: 313333 }, note: 'Fictional repeat',

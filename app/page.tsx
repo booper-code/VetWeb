@@ -67,7 +67,7 @@ import { StaffPayrollView } from '@/components/StaffPayrollView';
 import { ClinicWorkspaceScreen } from '@/components/ClinicWorkspaceScreen';
 import { ClinicTeamView } from '@/components/ClinicTeamView';
 import { confirmClinicMembership, renameClinic, setClinicAIEnabled, subscribeClinicAI, subscribeClinicMembership } from '@/lib/clinics';
-import { isClinicAccessRevoked, markClinicAccessRevoked } from '@/lib/clinic-revocation';
+import { captureClinicRevocation, isClinicAccessRevoked, markClinicAccessRevoked } from '@/lib/clinic-revocation';
 import { clearClinicStockReceiptRecovery } from '@/lib/inventory-receipt-recovery';
 import { commitStockBilling, createStockCatalogItem, readInventoryLots, returnBilledStock, returnVisitStock, saveStockVisit, usesTrustedInventory } from '@/lib/inventory-lot-client';
 import { expiryNoticeCandidates } from '@/lib/inventory-expiry-notices';
@@ -1603,11 +1603,12 @@ export default function App() {
       const { clinicId } = membership;
       // Recheck at entry: the picker could have been open during revocation or
       // could have loaded from the trusted cache before reconnecting.
-      const role = navigator.onLine
+      const revocation = navigator.onLine ? captureClinicRevocation(sessionUser.uid, clinicId) : null;
+      const role = revocation
         ? await confirmClinicMembership(sessionUser.uid, clinicId).catch(() => null)
         : getDevicePreference() === 'trusted' && !isClinicAccessRevoked(sessionUser.uid, clinicId) ? membership.role : null;
       if (leaving.current || !mutationScope.isCurrent(captured)) return;
-      if (!role) {
+      if (!role || (revocation && !revocation.isCurrent())) {
         triggerToast('Clinic access has not been confirmed. Reconnect and try again.');
         return;
       }
