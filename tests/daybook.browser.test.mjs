@@ -21,4 +21,14 @@ test('the Daybook rolls over at Manila midnight and the phone finder focuses cli
     await button(page, 'Close dossier').click();
     await go('End-of-day report');
     await page.getByRole('region', { name: 'Recorded collections' }).waitFor();
+    await page.evaluate(() => {
+      window.__eodPrintCalls = 0;
+      window.print = () => { window.__eodPrintCalls += 1; };
+    });
+    await button(page, 'Print report').click();
+    assert.equal(await page.evaluate(() => window.__eodPrintCalls), 1);
+    await page.emulateMedia({ media: 'print' });
+    assert.equal(await page.locator('#workspace-navigation').evaluate(node => getComputedStyle(node).display), 'none');
+    assert.equal(await page.locator('[data-eod-controls]').first().evaluate(node => getComputedStyle(node).display), 'none');
+    await page.emulateMedia({ media: 'screen' });
   }));

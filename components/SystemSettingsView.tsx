@@ -278,21 +278,26 @@ export const SystemSettingsView = ({
   };
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-bold text-content-heading">Clinic Settings & Import Portal</h2>
-        <p className="text-content-hint font-medium font-medium">Configure clinic variables, manage security rules, and import inventory from a CSV file.</p>
+    <div className="min-w-0 space-y-4">
+      <div className="vc-page-heading">
+        <div>
+          <p className="vc-kicker">Administration / clinic</p>
+          <h1>Clinic setup</h1>
+          <p>Configure clinic variables, manage security rules, and import inventory from a CSV file.</p>
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* AI PROVIDER CONFIGURATION */}
-        {showAISettings && <div className="bg-panel p-6 rounded-2xl border border-outline-soft shadow-sm space-y-4 flex flex-col justify-between">
-          <div className="space-y-3">
+        {showAISettings && <section className="vc-card vc-section">
+          <div className="vc-section-head">
             <div className="flex items-center gap-2">
-              <Sparkles className="text-brand-mark w-5 h-5 animate-pulse" />
-              <h3 className="text-lg font-bold text-content-heading">AI Provider Connection</h3>
+              <Sparkles className="h-5 w-5 text-brand-mark" aria-hidden="true" />
+              <h2>AI provider connection</h2>
             </div>
-            <div className="flex items-center justify-between gap-4 rounded-xl border border-outline-soft bg-panel-subtle p-3">
+          </div>
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-4 rounded-[11px] border border-line bg-canvas p-3">
               <div>
                 <label htmlFor="aiEnabled" className="text-sm font-bold text-content-heading">Enable AI features</label>
                 <p className="text-xs text-content-hint">
@@ -329,19 +334,19 @@ export const SystemSettingsView = ({
                 : <AIProviderSettings triggerToast={triggerToast} />}
             </>}
           </div>
-        </div>}
+        </section>}
 
         {/* Inventory CSV ingestion block */}
-        <div className="bg-panel p-6 rounded-2xl border border-outline-soft shadow-sm space-y-4 flex flex-col justify-between">
-          <div className="space-y-3">
+        <section className="vc-card vc-section">
+          <div className="vc-section-head">
             <div className="flex items-center gap-2">
-              <FileSpreadsheet className="text-success-icon w-5 h-5" />
-              <h3 className="text-lg font-bold text-content-heading">Import inventory CSV</h3>
+              <FileSpreadsheet className="h-5 w-5 text-success-icon" aria-hidden="true" />
+              <h2>Import inventory CSV</h2>
             </div>
-            <p className="text-sm text-content-secondary leading-relaxed">
-              Import medicines, supplies, services, and grooming items from a CSV file. Give medicines and supplies an explicit stock quantity (use 0 for none).
-            </p>
           </div>
+          <p className="vc-note">
+            Import medicines, supplies, services, and grooming items from a CSV file. Give medicines and supplies an explicit stock quantity (use 0 for none).
+          </p>
           <input
             ref={fileInput}
             type="file"
@@ -355,22 +360,25 @@ export const SystemSettingsView = ({
 
           <label
             htmlFor="inventoryCsvUpload"
-            className="w-full bg-slate-950 text-white font-bold py-3 rounded-xl hover:bg-slate-800 text-sm transition-all flex items-center justify-center gap-2 shadow-sm mt-4 cursor-pointer peer-disabled:cursor-not-allowed peer-disabled:opacity-60 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-brand-text"
+            className="vc-btn vc-btn-primary w-full cursor-pointer peer-disabled:cursor-not-allowed peer-disabled:opacity-60 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-brand-text"
           >
-            <Database className="w-4 h-4 text-teal-400" />
+            <Database className="h-4 w-4" aria-hidden="true" />
             Choose inventory CSV
           </label>
           {!canImport && <p className="vc-note">Inventory import requires an online clinic session. Reconnect and choose the file again to review it.</p>}
           {!preview && csvName && <p className="break-words text-sm font-semibold">{csvName}</p>}
-          <p ref={result} tabIndex={-1} id="inventory-csv-result" role="status" aria-label="Inventory CSV import result" className="text-sm font-medium text-content-secondary break-words">
+          <p ref={result} tabIndex={-1} id="inventory-csv-result" role="status" aria-label="Inventory CSV import result" className="break-words text-sm font-medium text-content-secondary">
             {isReading ? 'Reading CSV…' : importResult}
             {importStatus && <span className="block">
               <strong>{importStatus.fileName}: </strong>
               <span>{importStatus.message ?? 'Importing CSV…'}</span>
             </span>}
           </p>
-          {preview && <section aria-labelledby="inventory-csv-review" className="min-w-0 space-y-3 rounded-xl border border-outline-soft p-3">
-            <h4 ref={reviewHeading} tabIndex={-1} id="inventory-csv-review" className="font-bold text-content-heading">Review inventory CSV</h4>
+          {preview && <section aria-labelledby="inventory-csv-review" className="min-w-0 space-y-3 rounded-[11px] border border-line bg-canvas p-3">
+            <div className="vc-section-head">
+              <h4 ref={reviewHeading} tabIndex={-1} id="inventory-csv-review" className="font-bold text-content-heading">Review inventory CSV</h4>
+              <span className="vc-badge vc-badge-blue">{readyCount} ready</span>
+            </div>
             <p className="break-words font-semibold">{csvName}</p>
             <p>{readyCount} new ready to import · {preview.duplicates.length} duplicate · {preview.skipped.length} skipped</p>
             <p className="vc-note">Duplicate codes were checked against this file and loaded catalog items only. Items save one at a time.</p>
@@ -397,7 +405,7 @@ export const SystemSettingsView = ({
               }}>Cancel</button>
             </div>
           </section>}
-        </div>
+        </section>
 
       </div>
     </div>

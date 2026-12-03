@@ -99,30 +99,36 @@ export const AccountSettingsView = ({
   };
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-bold text-content-heading">Account Settings</h2>
-        <p className="text-content-hint font-medium">Manage this clinic&apos;s name and the account you sign in with.</p>
+    <div className="min-w-0 space-y-4">
+      <div className="vc-page-heading">
+        <div>
+          <p className="vc-kicker">Administration / account</p>
+          <h1>My account</h1>
+          <p>Manage this clinic&apos;s name and the account you sign in with.</p>
+        </div>
+        <div className="vc-lead-action flex flex-wrap gap-2">
+          <span className="vc-badge vc-badge-teal">{isDemo ? 'Demo workspace' : role || 'No clinic role'}</span>
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* CLINIC PROFILE */}
-        <div className="bg-panel p-6 rounded-2xl border border-outline-soft shadow-sm space-y-4 flex flex-col justify-between">
-          <div className="space-y-3">
+        <section className="vc-card vc-section">
+          <div className="vc-section-head">
             <div className="flex items-center gap-2">
-              <Building2 className="text-brand-text w-5 h-5" />
-              <h3 className="text-lg font-bold text-content-heading">Clinic Profile</h3>
+              <Building2 className="h-5 w-5 text-brand-text" aria-hidden="true" />
+              <h2>Clinic profile</h2>
             </div>
-            <p className="text-sm text-content-secondary leading-relaxed">
-              {canManageClinic
-                ? 'The clinic name appears on the sidebar, invitations, and exported records.'
-                : 'Clinic access is required to rename this clinic.'}
-            </p>
+          </div>
+          <p className="vc-note">
+            {canManageClinic
+              ? 'The clinic name appears on the sidebar, invitations, and exported records.'
+              : 'Clinic access is required to rename this clinic.'}
+          </p>
 
-            <div className="space-y-2">
-              <label htmlFor="clinicName" className="text-[10px] font-bold text-content-faint uppercase tracking-wider block">
-                Clinic Name
-              </label>
+          <div className="space-y-2">
+            <label htmlFor="clinicName" className="vc-label">
+              Clinic Name
               <input
                 id="clinicName"
                 type="text"
@@ -131,26 +137,26 @@ export const AccountSettingsView = ({
                 disabled={!canManageClinic || isSavingName}
                 onChange={event => setNameDraft(event.target.value)}
                 placeholder="e.g. Biñan Animal Clinic"
-                className="w-full p-2.5 bg-field-subtle border border-field-outline rounded-xl text-xs font-bold text-content-title outline-none focus:ring-2 focus:ring-teal-500 disabled:text-content-hint disabled:cursor-not-allowed"
+                className="vc-input font-bold disabled:cursor-not-allowed"
               />
+            </label>
 
-              <div className="flex items-center justify-between gap-3 pt-1">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-content-faint">
-                  Your access · <span className="text-brand-text-strong">{isDemo ? 'demo' : role || 'unknown'}</span>
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-content-faint">
+                Your access · <span className="text-brand-text-strong">{isDemo ? 'demo' : role || 'unknown'}</span>
+              </span>
+              {clinicId && (
+                <span className="max-w-full truncate font-mono text-[10px] text-content-faint" title={clinicId}>
+                  {clinicId}
                 </span>
-                {clinicId && (
-                  <span className="text-[10px] font-mono text-slate-300 truncate max-w-[45%]" title={clinicId}>
-                    {clinicId}
-                  </span>
-                )}
-              </div>
-
-              {nameError && (
-                <p className="text-xs font-bold text-danger-text bg-danger-wash border border-danger-stroke rounded-xl px-3 py-2">
-                  {nameError}
-                </p>
               )}
             </div>
+
+            {nameError && (
+              <p role="alert" className="rounded-[11px] border border-danger-stroke bg-danger-wash px-3 py-2 text-xs font-bold text-danger-text">
+                {nameError}
+              </p>
+            )}
           </div>
 
           {canManageClinic ? (
@@ -158,105 +164,108 @@ export const AccountSettingsView = ({
               type="button"
               onClick={handleSaveName}
               disabled={isSavingName || !hasNameChange}
-              className="w-full bg-teal-600 hover:bg-teal-700 text-white font-bold py-3 rounded-xl text-sm transition-all inline-flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+              className="vc-btn vc-btn-primary w-full"
             >
-              {isSavingName ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+              {isSavingName ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4" aria-hidden="true" />}
               Save Clinic Name
             </button>
           ) : (
-            <p className="text-[11px] text-content-faint font-medium text-center">
+            <p className="vc-note text-center">
               {isDemo ? 'Demo workspace — changes are not saved.' : 'Clinic access is required to rename this clinic.'}
             </p>
           )}
-        </div>
+        </section>
 
         {/* SIGN-IN */}
-        <div className="bg-panel p-6 rounded-2xl border border-outline-soft shadow-sm space-y-4 flex flex-col justify-between">
-          <div className="space-y-3">
+        <section className="vc-card vc-section">
+          <div className="vc-section-head">
             <div className="flex items-center gap-2">
-              <KeyRound className="text-content-copy w-5 h-5" />
-              <h3 className="text-lg font-bold text-content-heading">Sign-in &amp; Security</h3>
+              <KeyRound className="h-5 w-5 text-content-copy" aria-hidden="true" />
+              <h2>Sign-in &amp; security</h2>
             </div>
-            <p className="text-sm text-content-secondary leading-relaxed">
-              Clinic access is tied to this login. Your role can differ between clinics.
-            </p>
-            {isDemo && <p className="text-xs text-content-hint">
-              Password reset is unavailable in the offline demo.
-            </p>}
+          </div>
+          <p className="vc-note">
+            Clinic access is tied to this login. Your role can differ between clinics.
+          </p>
+          {isDemo && <p className="vc-note">
+            Password reset is unavailable in the offline demo.
+          </p>}
 
-            <div className="space-y-2">
-              <label className="text-[10px] font-bold text-content-faint uppercase tracking-wider block">
-                Login Email
+          <div className="space-y-2">
+            <label className="vc-label">
+              Login Email
+              <span className="block rounded-[9px] border border-line bg-canvas px-3 py-2.5 text-xs font-bold text-content-hint">
+                <span className="flex items-center gap-2">
+                  <Mail className="h-3.5 w-3.5 shrink-0 text-content-faint" aria-hidden="true" />
+                  <span className="truncate">{email || 'No email detected'}</span>
+                </span>
+              </span>
+            </label>
+
+            {displayName && (
+              <label className="vc-label">
+                Display Name
+                <span className="block truncate rounded-[9px] border border-line bg-canvas px-3 py-2.5 text-xs font-bold text-content-hint">
+                  {displayName}
+                </span>
               </label>
-              <div className="w-full p-2.5 bg-panel-raised border border-outline-soft rounded-xl text-xs font-bold text-content-hint flex items-center gap-2">
-                <Mail className="w-3.5 h-3.5 text-content-faint shrink-0" />
-                <span className="truncate">{email || 'No email detected'}</span>
-              </div>
-
-              {displayName && (
-                <>
-                  <label className="text-[10px] font-bold text-content-faint uppercase tracking-wider block pt-1">
-                    Display Name
-                  </label>
-                  <div className="w-full p-2.5 bg-panel-raised border border-outline-soft rounded-xl text-xs font-bold text-content-hint truncate">
-                    {displayName}
-                  </div>
-                </>
-              )}
-            </div>
+            )}
           </div>
 
           <button
             type="button"
             onClick={handlePasswordReset}
             disabled={isDemo || !email || isSendingReset}
-            className="w-full bg-panel-raised hover:bg-panel-pressed text-content-heading font-bold py-3 rounded-xl text-sm transition-all border border-outline-soft disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2"
+            className="vc-btn w-full"
           >
-            {isSendingReset && <Loader2 className="w-4 h-4 animate-spin" />}
+            {isSendingReset && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
             Send Password Reset Email
           </button>
-        </div>
+        </section>
       </div>
 
       {/* CLINIC BACKUP */}
       {canManageClinic && (
-        <div className="bg-panel p-6 rounded-2xl border border-outline-soft shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <Database className="w-5 h-5 text-brand-text shrink-0 mt-0.5" />
-            <div>
-              <h3 className="text-lg font-bold text-content-heading">Clinic records export</h3>
-              <p className="text-sm text-content-secondary leading-relaxed mt-1">
+        <section className="vc-card vc-section">
+          <div className="vc-section-head">
+            <h2>Clinic records export</h2>
+          </div>
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <Database className="mt-0.5 h-5 w-5 shrink-0 text-brand-text" aria-hidden="true" />
+              <p className="text-sm text-content-secondary">
                 Download selected clinic records as an unencrypted JSON file. Pay rates and payroll records are
                 included only in an Owner export. Run it online when clinic edits are paused, and move the file to
                 restricted, encrypted storage. This is not a full backup: image files, sign-in accounts, and some
                 Firestore data are not included. There is no in-app restore.
               </p>
             </div>
+            <button
+              type="button"
+              onClick={handleBackup}
+              disabled={isExportingBackup}
+              className="vc-btn shrink-0"
+            >
+              {isExportingBackup ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Download className="h-4 w-4" aria-hidden="true" />}
+              Download records JSON
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={handleBackup}
-            disabled={isExportingBackup}
-            className="shrink-0 inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white hover:bg-slate-800 disabled:opacity-50"
-          >
-            {isExportingBackup ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-            Download records JSON
-          </button>
-        </div>
+        </section>
       )}
 
       {/* DANGER ZONE */}
-      <div className="bg-panel p-6 rounded-2xl border border-danger-stroke shadow-sm">
-        <div className="flex items-start gap-3">
-          <AlertTriangle className="w-5 h-5 text-danger-mark shrink-0 mt-0.5" />
-          <div>
-            <h3 className="text-lg font-bold text-content-heading">Account deletion</h3>
-            <p className="text-sm text-content-secondary leading-relaxed mt-1">
-              Disabled for now. Deleting the clinic owner’s login could leave the clinic without anyone able to manage its members.
-            </p>
+      <section className="vc-card vc-section">
+        <div className="vc-section-head">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-5 w-5 text-danger-mark" aria-hidden="true" />
+            <h2>Account deletion</h2>
           </div>
+          <span className="vc-badge vc-badge-red">Disabled</span>
         </div>
-      </div>
+        <p className="vc-note">
+          Disabled for now. Deleting the clinic owner’s login could leave the clinic without anyone able to manage its members.
+        </p>
+      </section>
     </div>
   );
 };
