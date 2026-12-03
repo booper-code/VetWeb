@@ -9,7 +9,7 @@ import type { DocumentData, Firestore, Transaction } from 'firebase/firestore';
 import { initializeFirebase } from '@/lib/firebase';
 import { normalizeClinicRole } from '@/lib/clinic-role';
 import { refreshInvitationVerification } from '@/lib/invitation-verification';
-import { clearClinicAccessRevoked, isClinicAccessRevoked, isConfirmedMembershipRevocation, revokedClinicIds } from '@/lib/clinic-revocation';
+import { clearClinicAccessRevoked, isClinicAccessRevoked, isConfirmedMembershipRevocation, markClinicAccessRevoked, revokedClinicIds } from '@/lib/clinic-revocation';
 
 type FirestoreModule = typeof import('firebase/firestore');
 type FirebaseHandles = { db: Firestore; auth: Auth; fs: FirestoreModule };
@@ -35,12 +35,32 @@ const membershipFromData = (clinicId: string, data: DocumentData): ClinicMembers
   return { clinicId, clinicName: typeof data.clinicName === 'string' ? data.clinicName : 'Untitled clinic', role };
 };
 
+export const confirmClinicMembership = async (uid: string, clinicId: string): Promise<ClinicMembership['role'] | null> => {
+  const { db, fs, auth } = await getHandles();
+  if (auth.currentUser?.uid !== uid) return null;
+  try {
+    const member = await fs.getDocFromServer(fs.doc(db, 'clinics', clinicId, 'members', uid));
+    if (auth.currentUser?.uid !== uid || member.metadata.hasPendingWrites) return null;
+    if (member.exists()) {
+      const role = normalizeClinicRole(member.data().role);
+      if (role && isClinicAccessRevoked(uid, clinicId)) clearClinicAccessRevoked(uid, clinicId);
+      return role;
+    }
+  } catch (error) {
+    if (auth.currentUser?.uid !== uid) return null;
+    if ((error as { code?: string }).code !== 'permission-denied') throw error;
+  }
+  markClinicAccessRevoked(uid, clinicId);
+  return null;
+};
+
 export const listUserClinics = async (uid: string): Promise<{
   clinics: ClinicMembership[];
   serverConfirmed: boolean;
 }> => {
   const { db, fs } = await getHandles();
   const memberships = await fs.getDocs(fs.collection(db, 'users', uid, 'clinics'));
+  const connected = typeof navigator === 'undefined' || navigator.onLine !== false;
 
   // The clinic document owns the current name; the per-user index is a cache
   // that goes stale when an owner renames the clinic.
@@ -48,16 +68,18 @@ export const listUserClinics = async (uid: string): Promise<{
     memberships.docs.map(async snapshot => {
       const membership = membershipFromData(snapshot.id, snapshot.data());
       if (!membership) return null;
-      // A revoked clinic can still be present in a cached membership index. Do
-      // not reopen it until the server confirms the canonical membership again.
-      if (isClinicAccessRevoked(uid, snapshot.id)) {
+      // The mirror may be stale even if no local revocation marker survived.
+      // Connected entry must use canonical membership and its current role.
+      if (connected) {
         try {
-          const member = await fs.getDocFromServer(fs.doc(db, 'clinics', snapshot.id, 'members', uid));
-          if (!member.exists()) return null;
-          clearClinicAccessRevoked(uid, snapshot.id);
+          const role = await confirmClinicMembership(uid, snapshot.id);
+          if (!role) return null;
+          membership.role = role;
         } catch {
           return null;
         }
+      } else if (isClinicAccessRevoked(uid, snapshot.id)) {
+        return null;
       }
       try {
         const clinic = await fs.getDoc(fs.doc(db, 'clinics', snapshot.id));
@@ -75,17 +97,15 @@ export const listUserClinics = async (uid: string): Promise<{
   // the server before allowing the clinic back into the picker.
   const listed = new Set(memberships.docs.map(snapshot => snapshot.id));
   const recovered = await Promise.all(
-    revokedClinicIds(uid).filter(clinicId => !listed.has(clinicId)).map(async clinicId => {
+    (connected ? revokedClinicIds(uid) : []).filter(clinicId => !listed.has(clinicId)).map(async clinicId => {
       try {
-        const [index, member] = await Promise.all([
+        const [index, role] = await Promise.all([
           fs.getDocFromServer(fs.doc(db, 'users', uid, 'clinics', clinicId)),
-          fs.getDocFromServer(fs.doc(db, 'clinics', clinicId, 'members', uid)),
+          confirmClinicMembership(uid, clinicId),
         ]);
-        if (!index.exists() || !member.exists()) return null;
+        if (!index.exists() || !role) return null;
         const membership = membershipFromData(clinicId, index.data());
-        if (!membership) return null;
-        clearClinicAccessRevoked(uid, clinicId);
-        return membership;
+        return membership ? { ...membership, role } : null;
       } catch {
         return null;
       }
@@ -238,7 +258,10 @@ export const subscribeClinicMembership = async (
     // propagated a deletion to this client yet.
     stopMember = fs.onSnapshot(
       fs.doc(db, 'clinics', clinicId, 'members', uid),
-      () => { /* A readable member document confirms access remains. */ },
+      snapshot => {
+        if (active && auth.currentUser?.uid === uid && !snapshot.metadata.hasPendingWrites
+          && isConfirmedMembershipRevocation({ fromCache: snapshot.metadata.fromCache, exists: snapshot.exists() })) onRevoked();
+      },
       error => {
         if (!active || auth.currentUser?.uid !== uid) return;
         if ((error as { code?: string }).code === 'permission-denied') onRevoked();
@@ -323,7 +346,7 @@ export const acceptClinicInvitation = async (
   const memberRef = fs.doc(db, 'clinics', clinicId, 'members', user.uid);
   const userClinicRef = fs.doc(db, 'users', user.uid, 'clinics', clinicId);
 
-  return fs.runTransaction(db, async (transaction: Transaction) => {
+  const membership = await fs.runTransaction(db, async (transaction: Transaction) => {
     const invitationSnapshot = await transaction.get(invitationRef);
     if (!invitationSnapshot.exists()) throw new Error('This invitation link is invalid or has been removed.');
 
@@ -368,6 +391,15 @@ export const acceptClinicInvitation = async (
 
     return { clinicId, clinicName, role };
   });
+
+  // A previously removed member stays blocked until the server confirms the
+  // canonical membership. Reconcile before returning it to the clinic picker.
+  const confirmationError = 'Invitation accepted, but clinic access could not be confirmed. Reconnect and reload to check your clinics.';
+  const role = await confirmClinicMembership(user.uid, clinicId).catch((cause: unknown) => {
+    throw new Error(confirmationError, { cause });
+  });
+  if (!role) throw new Error(confirmationError);
+  return { ...membership, role };
 };
 
 /** Removes a non-owner member and their clinic index. */

@@ -12,21 +12,30 @@ const consultation = { id: 'shared-id', status: 'Draft', patient: 'Synthetic A' 
 async function mountApp({ readPatient = async () => ({ exists: () => false }),
   init = async () => ({ auth: {}, db: {}, firestore: { doc: (_, ...path) => path, getDoc: readPatient } }),
   restore, trusted = false, billingCommit, billingAcknowledge, billingRecords, appointmentRows = [], appointmentSave = async () => true,
-  assistantEnabled, inventorySeed, consultationSave, publishPatients } = {}) {
+  assistantEnabled, inventorySeed, consultationSave, publishPatients,
+  confirmClinicMembership,
+} = {}) {
   const dom = domHarness();
   const props = {};
   const pending = deferred();
   const signout = deferred();
   const calls = [];
   const acknowledgements = [];
-  let deviceListener, watchRole;
+  let deviceListener, watchRole, revokeMembership;
   let membership = 'owner';
   const scopes = loadSource('../../lib/mutation-scope.ts');
+  const getDevicePreference = () => trusted ? 'trusted' : 'memory';
+  const receiptRecovery = loadSource('../../lib/inventory-receipt-recovery.ts', {
+    './offline-device': { getDevicePreference },
+  }, { window: dom.window });
+  const revocations = loadSource('../../lib/clinic-revocation.ts', {}, { window: dom.window });
   const stub = name => value => { props[name] = value; return null; };
   const components = new Proxy({}, { get: (_, name) => stub(name) });
   const source = loadSource('../../app/page.tsx', {
     react: React, 'lucide-react': { Sparkles: () => null },
     '@/lib/mutation-scope': scopes,
+    '@/lib/inventory-receipt-recovery': receiptRecovery,
+    '@/lib/clinic-revocation': revocations,
     '@/lib/useAppointments': { useAppointments: () => ({
       rows: appointmentRows, busy: false, loaded: true, error: '', fromCache: false, hasMore: false,
       window: { from: '2026-11-01', through: '2026-12-01' }, load: async () => {}, save: appointmentSave,
@@ -64,7 +73,7 @@ async function mountApp({ readPatient = async () => ({ exists: () => false }),
       loadUnconfirmedPayment: async () => null,
     },
     '@/lib/offline-device': {
-      getDevicePreference: () => trusted ? 'trusted' : 'memory',
+      getDevicePreference,
       watchDevicePreference: listener => { deviceListener = listener; return () => {}; },
     },
     '@/lib/useClinicPages': { useClinicPages: ({ clinicId, setPatients, setInventory, setConsultations }) => {
@@ -82,8 +91,14 @@ async function mountApp({ readPatient = async () => ({ exists: () => false }),
     '@/lib/images': { MAX_PATIENT_DOC_BYTES: 900000, firestoreDocBytes: () => 100, formatBytes: String },
     '@/lib/record-validation': loadSource('../../lib/record-validation.ts'),
     '@/lib/clinics': {
+      confirmClinicMembership: (uid, clinicId) => confirmClinicMembership
+        ? confirmClinicMembership(uid, clinicId) : Promise.resolve(membership),
       subscribeClinicAI: async (_clinicId, onValue) => {
         if (assistantEnabled !== undefined) onValue(assistantEnabled);
+        return () => {};
+      },
+      subscribeClinicMembership: async (_clinicId, _uid, onRevoked) => {
+        revokeMembership = onRevoked;
         return () => {};
       },
       renameClinic: () => pending.promise,
@@ -106,10 +121,11 @@ async function mountApp({ readPatient = async () => ({ exists: () => false }),
   await act(() => props.LoginScreen.onLoginSuccess({ uid: 'owner', email: 'fixture@example.com', displayName: 'Fixture' }));
   const select = async (clinicId, role = 'owner') => act(() => {
     membership = role;
-    props.ClinicWorkspaceScreen.onSelectClinic({ clinicId, clinicName: clinicId, role });
+    return props.ClinicWorkspaceScreen.onSelectClinic({ clinicId, clinicName: clinicId, role });
   });
   await select('clinic-a');
-  return { ...dom, props, pending, signout, calls, acknowledgements, select,
+  return { ...dom, props, pending, signout, calls, acknowledgements, select, receiptRecovery, revocations,
+    revoke: () => revokeMembership(),
     wipe: () => deviceListener('wipe'),
     changeMembership: async (role, publish = true) => act(() => {
       membership = role;
@@ -134,6 +150,89 @@ const operations = {
 const completionResult = name => name === 'commitBilling'
   ? { patientRevision: 1, state: { balanceMinor: 120000, lastEntryId: 'opening' }, stock: [{ itemCode: item.itemCode, stock: 8, revision: 1 }] }
   : { revision: 1 };
+
+test('confirmed revocation closes the workspace when neither storage getter is accessible', async () => {
+  const app = await mountApp();
+  const scope = app.receiptRecovery.receiptRecoveryScope('clinic-a', 'owner', item.itemCode);
+  app.receiptRecovery.rememberStockReceipt(scope, { kind: 'receive', operationId: 'pending-receipt' });
+  try {
+    await app.tab('patients');
+    const oldProps = { ...app.props };
+    delete app.props.ClinicWorkspaceScreen;
+    for (const name of ['localStorage', 'sessionStorage']) {
+      Object.defineProperty(app.window, name, {
+        configurable: true,
+        get() { throw new Error('Storage access denied'); },
+      });
+    }
+    await act(() => app.revoke());
+    assert.ok(app.props.ClinicWorkspaceScreen, 'confirmed revocation returns to the picker');
+    assert.equal(app.revocations.isClinicAccessRevoked('owner', 'clinic-a'), true);
+    assert.equal(app.receiptRecovery.pendingStockReceipt(scope), null);
+    await act(async () => { await operations.createQuickPatient[1](oldProps); });
+    assert.equal(app.calls.length, 0, 'the revoked workspace cannot start a write');
+    await app.select('clinic-b');
+    await app.tab('patients');
+    assert.deepEqual(app.props.PatientRecordsView.patients.map(row => row.name), ['Synthetic B']);
+  } finally { await app.close(); }
+});
+
+test('connected selection cannot open a clinic based on the index alone', async () => {
+  const app = await mountApp({ confirmClinicMembership: async (_uid, clinicId) => clinicId === 'clinic-a' ? 'owner' : null });
+  try {
+    await act(() => app.props.Sidebar.onSwitchClinic());
+    delete app.props.Sidebar;
+    await app.select('clinic-b');
+    assert.equal(app.props.Sidebar, undefined, 'the clinic workspace must never mount without confirmation');
+  } finally { await app.close(); }
+});
+
+test('a superseded picker callback cannot replace the current workspace', async () => {
+  const app = await mountApp();
+  try {
+    await app.select('clinic-b');
+    assert.equal(app.props.Sidebar.currentClinicName, 'clinic-a');
+  } finally { await app.close(); }
+});
+
+test('connected selection honors confirmed reinvitation when a stored marker cannot be cleared', async () => {
+  const app = await mountApp();
+  try {
+    await act(() => app.revoke());
+    for (const storage of [app.window.localStorage, app.window.sessionStorage]) {
+      Object.defineProperty(Object.getPrototypeOf(storage), 'setItem', {
+        configurable: true, value() { throw new Error('Storage writes denied'); },
+      });
+    }
+    app.revocations.clearClinicAccessRevoked('owner', 'clinic-a');
+    assert.equal(app.revocations.isClinicAccessRevoked('owner', 'clinic-a'), true);
+    delete app.props.Sidebar;
+    await app.select('clinic-a');
+    assert.ok(app.props.Sidebar, 'server-confirmed access opens despite the unreadjusted marker');
+    await app.tab('patients');
+    assert.deepEqual(app.props.PatientRecordsView.patients.map(row => row.name), ['Synthetic A']);
+  } finally { await app.close(); }
+});
+
+test('trusted offline selection remains available for a different clinic after revocation', async () => {
+  const app = await mountApp({ trusted: true });
+  try {
+    await act(() => app.revoke());
+    Object.defineProperty(app.window.navigator, 'onLine', { configurable: true, value: false });
+    await act(() => app.window.dispatchEvent(new app.window.Event('offline')));
+    delete app.props.Sidebar;
+    await app.select('clinic-a');
+    assert.equal(app.props.Sidebar, undefined, 'a marked clinic must remain closed offline');
+    await app.select('clinic-b');
+    await app.tab('patients');
+    assert.deepEqual(app.props.PatientRecordsView.patients.map(row => row.name), ['Synthetic B']);
+    assert.equal(app.props.PatientRecordsView.online, false);
+    await act(async () => {
+      assert.equal(await operations.createQuickPatient[1](app.props), false);
+    });
+    assert.equal(app.calls.length, 0);
+  } finally { await app.close(); }
+});
 
 test('uncertain checkout blocks a replacement and survives a clinic switch', async () => {
   let sends = 0;
@@ -403,6 +502,7 @@ test('late rename and toast callbacks cannot change another clinic', async () =>
 test('Members can change clinic settings and open the audit log', async () => {
   const app = await mountApp();
   try {
+    await act(() => app.props.Sidebar.onSwitchClinic());
     await app.select('clinic-b', 'member');
     await app.tab('settings');
     assert.equal(app.props.SystemSettingsView.canManageAI, true);

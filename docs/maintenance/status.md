@@ -31,8 +31,8 @@ interchangeable. A passing local build does not close a live gate.
 | Inventory catalogue | **Verified** on emulator and browser checks | Visit and checkout pickers load the next catalog page without losing selections or drafts; exercised in Chromium with 51 fictional catalog records. Lot and return history remains available. |
 | Inventory lots and expiry | **Implemented and isolated-verified; not activated in production** | FEFO, receipts, dispensing, returns, held lots, reconciliation, Manila expiry. Production flag is off; trusted service and rules must be live before activation. |
 | Billing and checkout | **Implemented; production receipts disabled** | The end-of-day report surfaces clinic-wide pending visit charges and opens patient Billing directly. Confirmed locally with fictional records. Existing posting, settlement, reversal and recovery boundaries still apply. |
-| Payroll | **Implemented; release gates open** | Member-readable staff roster; owner-only pay profiles, periods, approvals, payout limits, compensation snapshots, hash-chained ledger, advances, payouts, reversals, and corrections. Payroll review and written accounting-policy approval are pending. |
-| Audit | **Implemented metadata protocol; hosted checkpoints deferred** | Immutable head/event records, emulator tests, external Ed25519 checkpoint rehearsal. No clinical-content snapshots. Project admins can bypass rules. |
+| Payroll | **Implemented; release gates open** | Owners and Members can manage the staff roster. Pay profiles, periods, approvals, payout limits, compensation snapshots, hash-chained ledger, advances, payouts, reversals, and corrections are Owner-only. Payroll review and written accounting-policy approval are pending. |
+| Audit | **Implemented metadata protocol; hosted checkpoints deferred** | Owners and Members can read general audit metadata. Immutable head/event records, emulator tests, external Ed25519 checkpoint rehearsal. No clinical-content snapshots. Project admins can bypass rules. |
 | Patient images | **Implemented; live Worker lags source** | Private R2, signed URLs, membership checks, upload hardening, deletion disabled. Full-bucket recovery, orphan cleanup, strict quotas, live expiry, and live base64 migration are open. |
 | Offline / PWA | **Implemented and locally verified; no write queue** | Public shell, trusted-device read cache, memory-only default, cross-tab clear. Not a physically separate-device or real-outage proof. |
 | Backup and export | **Partially verified** | Clinic JSON v2, referenced-image tools, full-bucket R2 tool and offline verifier, hosted fictional restore. No in-app restore. Production recovery sign-off is open. |
@@ -107,7 +107,7 @@ Do not start these without a new product and safety decision:
 - Offline clinical write queue or draft synchronization.
 - In-app clinic restore or account deletion.
 - Receipt history and receipt-based reporting in the production pilot.
-- Clinic-configurable timezone (the app uses the device's named timezone).
+- Clinic-configurable timezone. The clinic business day and end-of-day reporting use Asia/Manila.
 - Supplier/purchase-order, multi-location, or advanced lot planning.
 - Tax, accounting, payroll-compliance, SMS/email reminders, attendance, and HR.
 - MFA enrollment for the application.

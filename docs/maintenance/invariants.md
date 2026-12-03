@@ -190,11 +190,20 @@ and tests while the matching production gate is still open.
   seconds. A blocked deletion reports failure and asks the user to close other
   tabs; it must not claim the data was erased. The SDK may finish deletion later.
 - **Confirmed membership revocation invalidates the open workspace.** A
-  server-confirmed removal (index deletion or a membership rules denial) marks
-  that user and clinic revoked, clears the clinic's application state and pending
-  receipt recovery, and returns to the clinic picker. Cached snapshots and
-  transient listener errors must not revoke; the marker clears only after
-  server-confirmed membership returns.
+  server-confirmed removal (index or canonical membership deletion, or a
+  membership rules denial) invalidates outstanding requests and clears the
+  affected clinic's application state and in-memory receipt recovery. This
+  returns to the picker without draft confirmation, even if browser storage
+  fails. Cached snapshots and transient listener errors do not revoke access.
+- **Connected entry requires canonical membership.** The picker and workspace
+  entry confirm membership and role with the server, including after reload
+  and reinvitation. A stale index or an unwritable revocation marker cannot
+  override the connected result. Only trusted devices can enter from cache
+  while offline, and a known revocation blocks that clinic. If browser storage
+  is unavailable, an in-memory revocation marker may be lost on reload and a
+  stored marker may fail to clear after access is restored. Revocation does
+  not erase Firestore's IndexedDB cache or guarantee removal of persisted
+  receipt recovery. A disconnected device cannot learn new server revocations.
 - **Old requests must not repopulate a new session.** Late mutations, searches, or
   lookups after clinic switch, logout, or wipe are rejected. Keep the scope guards.
 - **Cached data can be incomplete or stale.** Show that state; never present it as

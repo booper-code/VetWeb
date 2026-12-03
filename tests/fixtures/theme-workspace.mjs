@@ -169,6 +169,14 @@ const adapters = {
           exists: () => path === 'clinics/fixture-clinic',
           data: () => ({ name: 'Owner clinic' }),
         }),
+        getDocFromServer: async path => {
+          const roles = {
+            'clinics/fixture-clinic/members/fixture': 'owner',
+            'clinics/member-clinic/members/fixture': 'member',
+          };
+          const role = roles[path];
+          return { exists: () => Boolean(role), metadata: { hasPendingWrites: false }, data: () => ({ role }) };
+        },
       } };
     }
   `,

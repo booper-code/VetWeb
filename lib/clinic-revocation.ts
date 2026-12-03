@@ -5,6 +5,7 @@
  * by the server. It never substitutes for Firestore rules.
  */
 const STORAGE_KEY = 'vetcloud.clinic-revocations.v1';
+const storageNames = ['localStorage', 'sessionStorage'] as const;
 const memory = new Set<string>();
 
 const keyFor = (uid: string, clinicId: string) => JSON.stringify([uid, clinicId]);
@@ -12,9 +13,9 @@ const keyFor = (uid: string, clinicId: string) => JSON.stringify([uid, clinicId]
 function readStored(): string[] {
   if (typeof window === 'undefined') return [];
   const values = new Set<string>();
-  for (const storage of [window.localStorage, window.sessionStorage]) {
+  for (const name of storageNames) {
     try {
-      const raw = storage?.getItem(STORAGE_KEY);
+      const raw = window[name]?.getItem(STORAGE_KEY);
       if (!raw) continue;
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
@@ -28,8 +29,9 @@ function readStored(): string[] {
 function writeStored(values: Set<string>): void {
   if (typeof window === 'undefined') return;
   const serialized = JSON.stringify([...values]);
-  try { window.localStorage.setItem(STORAGE_KEY, serialized); } catch { /* Fall through to session storage. */ }
-  try { window.sessionStorage.setItem(STORAGE_KEY, serialized); } catch { /* Memory remains authoritative for this tab. */ }
+  for (const name of storageNames) {
+    try { window[name]?.setItem(STORAGE_KEY, serialized); } catch { /* Continue with the other store and memory. */ }
+  }
 }
 
 export function isClinicAccessRevoked(uid: string, clinicId: string): boolean {

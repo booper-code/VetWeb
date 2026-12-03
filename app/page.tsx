@@ -66,7 +66,7 @@ import { AccountSettingsView } from '@/components/AccountSettingsView';
 import { StaffPayrollView } from '@/components/StaffPayrollView';
 import { ClinicWorkspaceScreen } from '@/components/ClinicWorkspaceScreen';
 import { ClinicTeamView } from '@/components/ClinicTeamView';
-import { renameClinic, setClinicAIEnabled, subscribeClinicAI, subscribeClinicMembership } from '@/lib/clinics';
+import { confirmClinicMembership, renameClinic, setClinicAIEnabled, subscribeClinicAI, subscribeClinicMembership } from '@/lib/clinics';
 import { isClinicAccessRevoked, markClinicAccessRevoked } from '@/lib/clinic-revocation';
 import { clearClinicStockReceiptRecovery } from '@/lib/inventory-receipt-recovery';
 import { commitStockBilling, createStockCatalogItem, readInventoryLots, returnBilledStock, returnVisitStock, saveStockVisit, usesTrustedInventory } from '@/lib/inventory-lot-client';
@@ -363,12 +363,12 @@ export default function App() {
     void subscribeClinicMembership(clinicId, uid, () => {
       if (!active || revoked) return;
       revoked = true;
-      markClinicAccessRevoked(uid, clinicId);
       mutationScope.invalidate();
+      try { markClinicAccessRevoked(uid, clinicId); } catch { /* Marker persistence must not interrupt teardown. */ }
       for (const key of [...pendingBilling.current.keys()]) {
         if (pendingBilling.current.get(key)?.clinicId === clinicId) pendingBilling.current.delete(key);
       }
-      try { clearClinicStockReceiptRecovery(clinicId); } catch { /* The marker still blocks reopening. */ }
+      try { clearClinicStockReceiptRecovery(clinicId); } catch { /* Continue teardown if receipt storage is unavailable. */ }
       setPatients([]);
       setInventory([]);
       setConsultations([]);
@@ -1597,16 +1597,24 @@ export default function App() {
       await endSession();
     };
 
-    const handleSelectClinic = (membership: ClinicMembership) => {
-      if (leaving.current) return;
-      if (sessionUser && isClinicAccessRevoked(sessionUser.uid, membership.clinicId)) {
+    const handleSelectClinic = async (membership: ClinicMembership) => {
+      if (leaving.current || !sessionUser || !mutationScope.isCurrent(workspaceGeneration)) return;
+      const captured = mutationScope.capture();
+      const { clinicId } = membership;
+      // Recheck at entry: the picker could have been open during revocation or
+      // could have loaded from the trusted cache before reconnecting.
+      const role = navigator.onLine
+        ? await confirmClinicMembership(sessionUser.uid, clinicId).catch(() => null)
+        : getDevicePreference() === 'trusted' && !isClinicAccessRevoked(sessionUser.uid, clinicId) ? membership.role : null;
+      if (leaving.current || !mutationScope.isCurrent(captured)) return;
+      if (!role) {
         triggerToast('Clinic access has not been confirmed. Reconnect and try again.');
         return;
       }
       mutationScope.invalidate();
-      setCurrentClinicId(membership.clinicId);
+      setCurrentClinicId(clinicId);
       setCurrentClinicName(membership.clinicName);
-      setCurrentClinicRole(membership.role);
+      setCurrentClinicRole(role);
       setPatientToOpen(null); setSearchQuery('');
       setCurrentUser(`${membership.clinicName} (${sessionUser?.email || ''})`);
       setActiveTab('dashboard');
@@ -1691,6 +1699,7 @@ export default function App() {
         user={sessionUser}
         invitationClinicId={inviteClinicId}
         invitationId={inviteId}
+        notice={successToast}
         onSelectClinic={handleSelectClinic}
         onLogout={handleLogout}
       />

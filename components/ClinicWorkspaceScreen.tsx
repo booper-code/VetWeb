@@ -16,13 +16,15 @@ export const ClinicWorkspaceScreen = ({
   user,
   invitationClinicId,
   invitationId,
+  notice,
   onSelectClinic,
   onLogout
 }: {
   user: ClinicSessionUser;
   invitationClinicId: string;
   invitationId: string;
-  onSelectClinic: (membership: ClinicMembership) => void;
+  notice?: string | null;
+  onSelectClinic: (membership: ClinicMembership) => void | Promise<void>;
   onLogout: () => void;
 }) => {
   const [memberships, setMemberships] = useState<{
@@ -125,7 +127,7 @@ export const ClinicWorkspaceScreen = ({
     setError('');
     try {
       const membership = await createClinic(user, clinicName);
-      onSelectClinic(membership);
+      await onSelectClinic(membership);
     } catch (createError) {
       console.error('[Clinic workspace] Failed to create clinic:', createError);
       setError(createError instanceof Error ? createError.message : 'Could not create the clinic.');
@@ -140,7 +142,7 @@ export const ClinicWorkspaceScreen = ({
     setError('');
     try {
       const membership = await acceptClinicInvitation(invitationClinicId, invitation.id, user);
-      onSelectClinic(membership);
+      await onSelectClinic(membership);
     } catch (acceptError) {
       console.error('[Clinic workspace] Failed to accept invitation:', acceptError);
       setError(acceptError instanceof Error ? acceptError.message : 'Could not accept this invitation.');
@@ -149,9 +151,13 @@ export const ClinicWorkspaceScreen = ({
     }
   };
 
-  const handleSelectClinic = (membership: ClinicMembership) => {
+  const handleSelectClinic = async (membership: ClinicMembership) => {
     setIsWorking(true);
-    onSelectClinic(membership);
+    try {
+      await onSelectClinic(membership);
+    } finally {
+      setIsWorking(false);
+    }
   };
 
   return (
@@ -176,6 +182,7 @@ export const ClinicWorkspaceScreen = ({
         </div>
 
         <div className="p-6 sm:p-8 space-y-7">
+          {notice && <p role="status" className="text-sm text-content-hint">{notice}</p>}
           {needsVerification && (
             <section className="rounded-xl border border-warning-stroke bg-warning-wash p-4 text-sm text-content-title">
               <h2 className="font-bold">Verify your email to open and accept this invitation</h2>
