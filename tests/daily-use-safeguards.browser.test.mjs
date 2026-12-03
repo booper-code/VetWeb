@@ -25,6 +25,11 @@ const nextDialog = (page, action, pattern, accept) => {
   });
 };
 
+const openNavigation = async (page, button) => {
+  const toggle = button(page, 'Toggle navigation');
+  if (await toggle.count() && await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
+};
+
 test('saving removal of a previously saved lab panel asks for confirmation', { timeout: 40000 }, () =>
   withStaticDemoBrowser(async app => {
     const { page, button } = app;
@@ -266,4 +271,58 @@ test('inventory editing rejects blank, fractional and ambiguous numbers while ke
     const rowText = await row.textContent();
     assert.match(rowText, /PHP 5\.25/);
     assert.match(rowText, /PHP 12\.50/);
+  }));
+
+test('user logout protects an unsaved admission draft and still signs out when confirmed', { timeout: 60000 }, () =>
+  withStaticDemoBrowser(async ({ page, button, go }) => {
+    const isUnloadGuarded = () => page.evaluate(() => {
+      const event = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+    const signIn = async () => {
+      await page.getByPlaceholder('you@example.com').fill('admin@binanvet.com');
+      await page.getByPlaceholder('Enter your password').fill('admin123');
+      await button(page, 'Sign In').click();
+      await button(page, 'Toggle navigation').waitFor();
+    };
+
+    await go('Patients');
+    await button(page, 'Add patient').click();
+    const name = page.getByPlaceholder('e.g. Buster');
+    await name.fill('Fictional Logout Draft');
+    await button(page, 'Back to patient directory').click();
+    await button(page, 'Add patient').waitFor();
+    assert.equal(await isUnloadGuarded(), true, 'returning to the directory must keep the admission draft');
+
+    // Canceling logout keeps the signed-in session and the draft.
+    await openNavigation(page, button);
+    await nextDialog(page, () => button(page, 'Logout').click(), /admission/i, false);
+    await button(page, 'Close navigation').click();
+    await button(page, 'Add patient').click();
+    assert.equal(await name.inputValue(), 'Fictional Logout Draft');
+    await button(page, 'Back to patient directory').click();
+
+    // Confirming logout discards the draft and returns to sign-in.
+    await openNavigation(page, button);
+    await nextDialog(page, () => button(page, 'Logout').click(), /admission/i, true);
+    await page.getByPlaceholder('you@example.com').waitFor();
+
+    // Signing back in shows a fresh admission form, not the discarded draft.
+    await signIn();
+    await go('Patients');
+    await button(page, 'Add patient').click();
+    assert.equal(await name.inputValue(), '');
+    await button(page, 'Back to patient directory').click();
+
+    // Logout without unsaved changes proceeds without a confirmation.
+    await openNavigation(page, button);
+    let dialogs = 0;
+    page.on('dialog', async dialog => { dialogs += 1; await dialog.dismiss(); });
+    await button(page, 'Logout').click();
+    await page.getByPlaceholder('you@example.com').waitFor();
+    assert.equal(dialogs, 0);
+
+    // Leave the app mounted so the shared harness can run its final checks.
+    await signIn();
   }));
