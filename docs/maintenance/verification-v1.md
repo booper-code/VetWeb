@@ -1,9 +1,47 @@
 # v1 development-freeze verification
 
+The [acceptance record](acceptance.md) owns the decision and required sign-offs.
+
+## Session 46 candidate evidence
+
+Recorded 2026-12-03 on Windows using local fixtures, Firestore/Auth emulators,
+and Chromium. Application commit `cdc727ad686074e371fa6ae011bd8d91e3e61148`,
+tree `c6154dc88f552b390f5e608f5bb464d7ca45aadd`. These results summarize the
+existing Session 46 checks.
+
+| Checks | Recorded result |
+| --- | --- |
+| `npm run lint -- --max-warnings=1` | Passed. |
+| `npm run test:offline`; `npm run test:workflows` | 13/13 and 104/104 passed. Workflows include the controlled delayed-membership race regression in `tests/mutation-scope.test.mjs`. |
+| `npm run test:images`; `npm run test:backup`; `npm run test:production`; `npm run test:records` | Passed: 22, 23, 2 and 6 tests respectively; two backup tests skipped. |
+| `node --test` on `login-recovery`, `payroll-values`, `assistant-investigation`, `billing-reconciliation`, `billing-workflow`, and `end-of-day-workflow` | 44/44 passed. |
+| `npm run test:assistant:phase2b`; `npm run test:assistant:phase3`; `npm run test:appointments`; `npm run test:prototype` | 23/23, 8/8, 25/25 and 1/1 passed respectively. |
+| `npm run test:rules`; `npm run test:assistant:phase3:firestore`; `npm run test:inventory-lots`; `npm run test:offline:browser` | All exited 0 on the serial emulator run. Offline Chromium passed 17/17; inventory lots passed 4 unit and 12 service tests, with one optional benchmark skipped. |
+| `npm run test:safeguards`; `npm run test:consultations`; `node --test` on `password-reset-demo`, `backup-values`, `billing-values`, `end-of-day-values`, `patient-search-workflow`, `patient-dossier-overview`, `dashboard-expiry-render`, and `clinic-query` | All exited 0. |
+| `npm run build`; `npm run build:staging`; `npm run build:production`; `npm run build:inventory-lots` | All exited 0. Next.js completed its TypeScript phase in the normal, staging and production builds. |
+| `npm run test:appointments:browser`; `npm run test:theme`; `npm run test:safeguards:browser`; `npm run test:billing:browser` | 1/1, 13/13, 8/8 and 1/1 passed respectively. |
+| `node --test tests/offline-banner.browser.test.mjs tests/patient-search.browser.test.mjs`; `node --test tests/production-static.browser.test.mjs` | 9/9 and 1/1 passed respectively. |
+| Independent cross-tab storage ordering checks | Passed. The checks confirmed that newer revocation state wins over older membership state. |
+
+The first emulator batch and standalone `npx --no-install tsc --noEmit`
+invocation logged npm `EUSAGE`. The serial emulator rerun passed, and the three
+Next.js builds completed their TypeScript phases. No successful standalone
+`tsc` invocation is recorded here. The production export logged a `theme.css`
+resolution error before completing successfully and passing its browser check.
+
+**Outstanding:** The exact end-to-end Chromium/emulator
+delayed-membership-response race was not executed. The controlled regression,
+storage ordering checks, and passing offline browser suite provide partial
+evidence for that scenario. No new implementation defect was identified by the
+checks that ran. Exact-SHA remote CI, formal source acceptance, and production
+authorization remain pending. The status remains **CONDITIONAL GO for
+development freeze**.
+
+## Session 39 integration baseline
+
 Session 39, 2026-12-03: local evidence for application commit
 `493656f8e32ffa60aed86da0f3b145054ef516f9` on `staging-acceptance`
-(tree `b66991956483b6adc3db32840ea63a52540aa5a2`). The [acceptance
-record](acceptance.md) owns the decision and required sign-offs.
+(tree `b66991956483b6adc3db32840ea63a52540aa5a2`).
 
 ## Recorded results
 
@@ -30,7 +68,9 @@ and emulator action links and are not required to reproduce the checks.
 
 ## Reproduce from a clean checkout
 
-Check out the full application SHA above and confirm `git rev-parse HEAD` matches.
+Check out the full application SHA for the session being reproduced and confirm
+`git rev-parse HEAD` matches. The following commands are the Session 39 baseline;
+see the Session 46 table for the checks recorded on the corrected candidate.
 Use [development prerequisites](development.md#prerequisites), `npm ci`, and
 `npx playwright install chromium` (or the documented Linux CI variant). Use no
 live Firebase config, credentials, or real clinic data. Run commands in order;

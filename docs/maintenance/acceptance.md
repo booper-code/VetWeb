@@ -1,8 +1,9 @@
 # Final v1 integration acceptance record
 
-> **CONDITIONAL GO for development freeze (2026-12-03).** Session 39 integrated
-> and locally verified the candidate below. **Formal source acceptance is
-> pending. Production cutover and real clinic data remain blocked.**
+> **CONDITIONAL GO for development freeze (2026-12-03).** Session 46 recorded
+> local verification for the candidate below with one outstanding exact
+> Chromium/emulator race check. **Formal source acceptance and production
+> authorization are pending. Production cutover and real clinic data remain blocked.**
 
 ## Purpose and boundary
 
@@ -33,10 +34,11 @@ location; record only the minimum result summary needed for durable review.
 | Field | Record |
 | --- | --- |
 | Acceptance state | **Pending** — conditional development freeze only |
-| Candidate integration branch | `staging-acceptance` |
-| Full integrated application SHA | `493656f8e32ffa60aed86da0f3b145054ef516f9` |
-| Verified Git tree | `b66991956483b6adc3db32840ea63a52540aa5a2` |
+| Candidate lineage | Session 39 `staging-acceptance` integration, followed by the maintenance handoff and Session 46 membership revocation correction |
+| Full application candidate SHA | `cdc727ad686074e371fa6ae011bd8d91e3e61148` |
+| Application candidate Git tree | `c6154dc88f552b390f5e608f5bb464d7ca45aadd` |
 | Integration / conditional freeze date | 2026-12-03 (Session 39) |
+| Candidate verification update | 2026-12-03 (Session 46) |
 | Acceptance owner / formal decision reference | Release owner; written decision and evidence references pending |
 | Scope and limitations | Local fictional verification and focused independent review; see [verification evidence](verification-v1.md) and [limitations](#limitations) |
 | Approved production exceptions | None recorded here; Option C remains a recommendation pending written approval |
@@ -95,6 +97,11 @@ The six included branch tips below are ancestors of the application SHA.
   timeouts. The production-locked export used placeholder origins. Linux
   remote CI, exact-candidate hosted rehearsal and live cutover were not verified
   by Session 39. See [production gates](production.md#release-gates).
+- Session 46 passed the controlled race regression and independent cross-tab
+  storage ordering checks. The exact end-to-end delayed-membership-response
+  race in Chromium with emulators was not executed and remains outstanding.
+  No new implementation defect was identified by the checks that ran. See
+  [Session 46 evidence](verification-v1.md#session-46-candidate-evidence).
 
 Do not mark the source snapshot **Accepted** until CI is green on the exact full
 SHA, the treatment boundary acceptance is recorded, and both payroll review and
@@ -112,17 +119,18 @@ date, and a durable evidence reference. Use `Pending` until evidence exists.
 | Treatment owner/reviewer sign-off | Explicit acceptance of the treatment boundary and its evidence | **Pending** |
 | Payroll owner review | Explicit review acceptance, separate from deployment approval | **Pending** |
 | Clinic accounting-policy approval | Written approval for closed-period corrections; record separately from payroll review | **Pending** |
-| Other agreed local checks | Record each agreed check and any skipped check with a reason | 2026-12-03: workflows 102/102; offline browser 17/17 on final serial run; type-check, lint, rules, service, targeted browser suites and builds passed. See [full local evidence](verification-v1.md). |
+| Other agreed local checks | Record each agreed check and any skipped check with a reason | 2026-12-03, Session 46: workflows 104/104, offline browser 17/17 on the serial run, and local CI-equivalent checks passed as documented in [Session 46 evidence](verification-v1.md#session-46-candidate-evidence). |
+| Exact Chromium/emulator delayed-membership-response race | Verify the original end-to-end scenario | **Outstanding** — the requested scenario was not executed. Controlled race and independent cross-tab storage ordering checks passed. |
 
 ## Final decision
 
 - **Source acceptance decision and date:** **Pending** release-owner decision.
-- **Unresolved conditions:** exact-SHA remote CI, treatment sign-off, payroll
-  sign-off, and separate written clinic accounting-policy approval for
-  closed-period corrections. Record the approver, date, scope and durable
-  evidence reference for each.
+- **Unresolved conditions:** exact Chromium/emulator race verification,
+  exact-SHA remote CI, treatment sign-off, payroll sign-off, and separate written
+  clinic accounting-policy approval for closed-period corrections. Record the
+  approver, date, scope and durable evidence reference for each.
 - **Next action:** obtain repository-owner authorization to publish a ref
-  pointing exactly at `493656f8e32ffa60aed86da0f3b145054ef516f9`, then dispatch
+  pointing exactly at `cdc727ad686074e371fa6ae011bd8d91e3e61148`, then dispatch
   [Verify application](../../.github/workflows/verify.yml) on that ref. Record
   the successful run URL and matching head SHA. CI on the documentation commit
   or on a generated PR merge SHA does not close this gate.

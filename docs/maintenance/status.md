@@ -1,8 +1,11 @@
 # Implementation and release status
 
-**CONDITIONAL GO for development freeze** on the locally verified v1 application
-candidate `493656f8e32ffa60aed86da0f3b145054ef516f9` (`staging-acceptance`).
-Formal source acceptance is **pending** and production cutover is **blocked**.
+**CONDITIONAL GO for development freeze** on v1 application candidate
+`cdc727ad686074e371fa6ae011bd8d91e3e61148`. Session 46 local checks passed within
+the [recorded scope](verification-v1.md#session-46-candidate-evidence); the exact
+end-to-end Chromium/emulator membership race remains outstanding.
+Formal source acceptance and production authorization are **pending**.
+Production cutover is **blocked**.
 See the [acceptance record](acceptance.md) for the decision and evidence.
 
 Source status reconciled 2026-12-03. Production facts are dated separately in
@@ -41,7 +44,7 @@ interchangeable. A passing local build does not close a live gate.
 | AI and assistant | **Implemented locally; live clinical AI deferred** | Provider-agnostic settings, connection test, deterministic assistant/briefing, demo-only lab analysis. No hosted model call or execution path. Production build locks AI off. |
 | Reports | **Partial** | Saved clinical visits are reported by actual Manila visit day, including walk-ins. Drafts and legacy records without an actual visit timestamp are excluded. The new composite index requires production `READY` evidence. |
 | CI | **Exact-SHA remote run pending** | `Verify application` runs credential-free tests and builds. Local passes and earlier CI do not close the gate for this candidate. |
-| Final v1 source acceptance | **Pending** | The [acceptance record](acceptance.md) contains local evidence. Exact-SHA remote CI, treatment and payroll sign-offs, and written clinic accounting-policy approval remain open. |
+| Final v1 source acceptance | **Pending** | The [acceptance record](acceptance.md) contains local evidence. The exact Chromium/emulator race, exact-SHA remote CI, treatment and payroll sign-offs, and written clinic accounting-policy approval remain open. |
 | Production deployment | **Not production-ready** | Pilot hostname not serving; Cloud Run origin placeholder; rules/Worker behind source; legacy staging shares the production backend; recovery sign-off open. |
 
 ## Verified implementation highlights
@@ -105,8 +108,9 @@ Blocking until closed and signed off. See
    to publish a ref at the [exact application SHA](acceptance.md#source-acceptance)
    and dispatch `Verify application` on it. Attach the green run and matching
    head SHA to the acceptance record; collect treatment and payroll sign-offs
-   and the separate written clinic accounting-policy approval. Record the
-   release owner's decision when those conditions are met.
+   and the separate written clinic accounting-policy approval. Resolve the
+   outstanding Chromium/emulator race verification and record the release
+   owner's decision when those conditions are met.
 2. **Production preparation.** Review the [release gates](production.md#release-gates),
    obtain the recovery owner's independently recorded sign-off, prepare matching
    artifacts and an isolated fictional rehearsal, and record the security,
