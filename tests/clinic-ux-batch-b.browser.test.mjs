@@ -190,6 +190,13 @@ journey('an unfinished admission does not survive sign-out', async ({ page, butt
   const patientName = page.getByLabel('Patient Name *');
   await patientName.fill('Fictional Unfinished');
   await button(page, 'Toggle navigation').click();
+  page.once('dialog', async dialog => {
+    assert.match(dialog.message(), /unsaved patient admission draft/i);
+    await dialog.dismiss();
+  });
+  await button(page, 'Logout').click();
+  assert.equal(await patientName.inputValue(), 'Fictional Unfinished');
+  page.once('dialog', dialog => dialog.accept());
   await button(page, 'Logout').click();
   await page.getByPlaceholder('you@example.com').fill('admin@binanvet.com');
   await page.getByPlaceholder('Enter your password').fill('admin123');

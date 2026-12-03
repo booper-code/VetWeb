@@ -2,7 +2,7 @@
 
 import type { ComponentType } from 'react';
 import {
-  Activity, Briefcase, Building2, ChevronDown, LayoutDashboard,
+  Activity, BookOpen, Briefcase, Building2, ChevronDown, ClipboardList,
   LogOut, Package, PawPrint, Settings, TestTube, UserCog, Users
 } from 'lucide-react';
 import type { ClinicRole } from '@/types';
@@ -23,6 +23,7 @@ export const Sidebar = ({
   currentClinicName,
   currentClinicRole,
   isDemo,
+  canOpenClose,
   aiEnabled,
   onSwitchClinic,
   onLogout
@@ -36,6 +37,7 @@ export const Sidebar = ({
   currentClinicName: string;
   currentClinicRole: ClinicRole | null;
   isDemo: boolean;
+  canOpenClose: boolean;
   aiEnabled: boolean;
   onSwitchClinic: () => void;
   onLogout: () => void;
@@ -48,9 +50,10 @@ export const Sidebar = ({
   // production UI. Their views and data remain available in non-production
   // builds and for later work.
   const everydayItems: NavItem[] = [
-    { id: 'dashboard', label: 'Overview', icon: LayoutDashboard },
+    { id: 'dashboard', label: 'Overview', icon: BookOpen },
     { id: 'patients', label: 'Patients', icon: PawPrint },
     { id: 'inventory', label: 'Inventory', icon: Package },
+    ...(canOpenClose ? [{ id: 'end-of-day-close', label: 'End-of-day report', icon: ClipboardList }] : []),
   ];
 
   const clinicItems: NavItem[] = [
@@ -79,13 +82,9 @@ export const Sidebar = ({
         type="button"
         onClick={() => go(item.id)}
         aria-current={active ? 'page' : undefined}
-        className={`flex w-full items-center gap-3 rounded-[9px] px-2.5 py-2.5 text-left text-[13px] font-semibold transition-colors ${
-          active
-            ? 'bg-[#144f4c] text-[#c9fff0]'
-            : 'text-[#d5dee9] hover:bg-nav-hover hover:text-white'
-        }`}
+        className="daybook-nav-item"
       >
-        <Icon className={`h-[18px] w-[18px] shrink-0 ${active ? 'text-[#9ef2d8]' : 'text-[#8fa4b8]'}`} aria-hidden="true" />
+        <Icon className="h-[19px] w-[19px] shrink-0" aria-hidden="true" />
         <span className="flex-1">{item.label}</span>
       </button>
     );
@@ -95,25 +94,25 @@ export const Sidebar = ({
     <aside
       id="workspace-navigation"
       aria-label="Main navigation"
-      className={`fixed inset-y-0 left-0 z-50 flex w-[246px] shrink-0 flex-col overflow-hidden bg-nav px-3 py-4 text-slate-200 transition-transform duration-200 md:relative md:translate-x-0 ${
+      className={`daybook-rail fixed inset-y-0 left-0 z-50 flex w-[min(300px,85vw)] shrink-0 flex-col overflow-y-auto bg-nav px-3 py-4 text-white transition-transform duration-200 md:relative md:w-[222px] md:translate-x-0 ${
         isOpen ? 'translate-x-0' : 'invisible -translate-x-full md:visible'
       }`}
     >
       <div className="flex items-center gap-2 px-2 pb-5 text-[21px] font-extrabold tracking-[-0.9px] text-white">
         <span
           aria-hidden="true"
-          className="grid h-[35px] w-[35px] place-items-center rounded-[10px] bg-[#194e4e] text-[19px] leading-none text-[#b6f4dd]"
+          className="daybook-mark grid h-[35px] w-[35px] place-items-center rounded-[10px]"
         >
-          ✚
+          <Activity aria-hidden="true" size={23} />
         </span>
-        <span>VetCloud<span className="text-[#91dfc8]">Pro</span></span>
+        <span>VetCloud<span className="daybook-wordmark">Pro</span></span>
         <button type="button" aria-label="Close navigation" className="ml-auto grid h-8 w-8 place-items-center rounded-lg hover:bg-white/10 md:hidden"
           onClick={onCloseNavigation ?? (() => setIsOpen(false))}>×</button>
       </div>
 
       {currentClinicName && (
         isDemo ? (
-          <div className="mb-4 w-full rounded-[11px] border border-[#304158] bg-[#1b2c43] px-3 py-2.5">
+          <div className="mb-4 w-full rounded-lg border border-white/20 bg-white/5 px-3 py-2.5">
             <span className="block text-[11px] text-[#b3c7d2]">Current clinic · preview only</span>
             <strong className="mt-0.5 block truncate text-[13px] text-white">{currentClinicName}</strong>
           </div>
@@ -122,7 +121,7 @@ export const Sidebar = ({
             type="button"
             onClick={onSwitchClinic}
             title="Switch clinic"
-            className="mb-4 flex w-full items-center gap-2 rounded-[11px] border border-[#304158] bg-[#1b2c43] px-3 py-2.5 text-left hover:bg-[#22374f]"
+            className="mb-4 flex w-full items-center gap-2 rounded-lg border border-white/20 bg-white/5 px-3 py-2.5 text-left hover:bg-white/10"
           >
             <span className="min-w-0 flex-1">
               <span className="flex items-center gap-1.5 text-[11px] text-[#b3c7d2]">
@@ -169,6 +168,7 @@ export const Sidebar = ({
           </span>
           <div className="min-w-0">
             <strong className="block truncate text-[12.5px] font-semibold text-white">{displayName}</strong>
+            <span className="text-xs capitalize text-white/80 md:hidden">{currentClinicRole ?? 'Demo'}</span>
             <p className="truncate text-[11px] text-[#aec2c3]">{currentEmail || (isDemo ? 'Fictional demo account' : 'Active session')}</p>
           </div>
         </div>

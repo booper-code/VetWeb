@@ -26,7 +26,7 @@ test('production static export retains the offline shell and applies the v1 UI s
     await go('Overview');
     assert.equal(await button(page, 'Follow-up queue').count(), 0);
     assert.equal(await page.getByRole('button', { name: 'Appointments', exact: true }).count(), 0);
-    await button(page, 'End-of-day report').click();
+    await go('End-of-day report');
     await page.getByRole('heading', { name: 'Saved clinical visits' }).waitFor();
     await page.getByRole('heading', { name: 'Pending visit charges' }).waitFor();
     assert.equal(await page.getByRole('heading', { name: 'Completed appointments' }).count(), 0);

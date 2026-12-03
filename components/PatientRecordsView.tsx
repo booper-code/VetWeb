@@ -630,9 +630,11 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
       </p>}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 ref={patientsHeading} tabIndex={-1} className="text-2xl font-bold text-ink">
+          <p className="vc-kicker">Clinical records / Directory</p>
+          <h2 ref={patientsHeading} tabIndex={-1} className="daybook-title">
             Patients
           </h2>
+          {!showAdmission && !visitPicker && <p className="mt-1 text-sm text-muted">Choose a chart by patient, guardian and record ID.</p>}
         </div>
         {!showAdmission && !visitPicker && <div className="flex flex-wrap gap-2">
         <button ref={addAction} type="button" disabled={!canEdit || isSavingPatient}
@@ -905,15 +907,15 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
 
 <div hidden={showAdmission || !!visitPicker} className="overflow-hidden rounded-[14px] border border-line bg-panel shadow-[0_2px_10px_#243e5607]">
   <div className="p-3 sm:p-5 border-b border-outline-soft bg-panel-subtle/50 space-y-2">
-    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div className="flex flex-wrap items-center justify-between gap-2">
       <div>
-        <h3 className="text-lg font-bold text-ink">
+        <h3 className="daybook-directory-heading">
           Patient Directory
         </h3>
       </div>
 
       <span className="text-xs font-bold text-content-hint bg-panel-pressed px-3 py-1 rounded-full w-fit">
-        {visiblePatients.length} Records
+        {visiblePatients.length} {paging ? 'loaded records' : 'records'}
       </span>
     </div>
 
@@ -945,7 +947,7 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
             onLoad={() => paging.load(patientDirectoryFilter)} />}
 
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
+            <table className="vc-table daybook-directory" aria-label="Patient directory">
               <thead>
                 <tr className="bg-panel-subtle text-content-hint text-[10px] font-black tracking-wider uppercase border-b border-outline-soft">
                   <th className="p-4">Patient Profile</th>
@@ -977,8 +979,8 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                           )}
                         </div>
 
-                        <div>
-                          <button type="button" className="text-left font-bold text-content-title group-hover:text-brand-text transition-colors"
+                        <div className="daybook-identity min-w-0">
+                          <button type="button" aria-describedby={`guardian-${pat.id}`} className="daybook-chart-link text-left text-base text-content-title group-hover:text-brand-text"
                             onClick={event => {
                               event.stopPropagation();
                               openDossier(pat);
@@ -988,8 +990,8 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                           <p className="text-xs text-content-faint font-medium">
                             {pat.species} • {pat.breed}
                           </p>
-                          <p className="text-[10px] text-content-faint uppercase mt-0.5">
-                            Owner: {pat.ownerName}
+                          <p id={`guardian-${pat.id}`} className="mt-1 text-xs text-content-copy">
+                            Guardian: {pat.ownerName || 'Not recorded'} · <span className="font-mono">{pat.id}</span>
                           </p>
                         </div>
                       </div>
@@ -1067,7 +1069,7 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
             event.preventDefault();
             requestCloseDossier();
           }}
-          className="fixed inset-0 m-auto w-[calc(100%-1rem)] max-w-4xl overflow-hidden rounded-2xl border border-outline-soft bg-panel p-0 text-content-heading shadow-2xl backdrop:bg-slate-900/60"
+          className="daybook-dialog fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-5xl overflow-hidden p-0 text-content-heading shadow-2xl"
         >
           <div className="flex max-h-[calc(100dvh-1rem)] flex-col md:max-h-[90dvh]">
             <header className="shrink-0 border-b border-hairline bg-panel px-3 pt-3 sm:px-6 sm:pt-4">
@@ -1080,7 +1082,7 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                   </div>
                   <div className="min-w-0 break-words">
                     <h2 id="patient-dossier-title" className="text-xs font-bold text-content-hint">Patient Clinical Dossier</h2>
-                    <h3 className="text-xl font-black leading-tight text-content-title">{currentDossierPatient.name}</h3>
+                    <h3 className="daybook-patient-name text-content-title">{currentDossierPatient.name}</h3>
                     <p className="text-xs text-content-hint">{[currentDossierPatient.species, currentDossierPatient.breed, currentDossierPatient.id].filter(Boolean).join(' · ')}</p>
                     <p className="mt-1 flex flex-wrap gap-x-2 text-sm text-content-copy">
                       <span>Guardian: <strong>{currentDossierPatient.ownerName || 'Not recorded'}</strong></span>

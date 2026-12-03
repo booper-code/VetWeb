@@ -96,7 +96,7 @@ export function ClinicPatientSearch({ online, isCurrent, load, onOpenPatient, ch
       {!online ? <p role="status" className="text-sm text-muted">
         Offline: use Filter loaded records to search records already on this device. Clinic-wide search requires a connection.
       </p> : <>
-        <p className="text-sm text-muted">Clinic-wide search of active and discharged records by patient name, owner name, or patient ID. The header filter only narrows records already loaded below.</p>
+        <p className="text-sm text-muted">Search active and discharged charts. The header filter covers loaded records only.</p>
         <form aria-label="Search clinic patients" onSubmit={submit} className="flex flex-wrap items-center gap-2">
           <input ref={field} type="search" aria-label="Patient name, owner name, or patient ID" value={query}
             maxLength={150} onChange={event => changeQuery(event.target.value)}

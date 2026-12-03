@@ -8,7 +8,7 @@ import { buildThemeWorkspaceFixture } from './fixtures/theme-workspace.mjs';
 import { openAppointments } from './helpers/static-demo-browser.mjs';
 
 const STORAGE_KEY = 'vetcloud.appearance.v1';
-const canvasByTheme = { dark: 'rgb(17, 24, 39)', light: 'rgb(246, 248, 251)' };
+const canvasByTheme = { dark: 'rgb(20, 32, 27)', light: 'rgb(247, 247, 241)' };
 
 async function assertDarkSurface(locator) {
   const { background, contrast } = await locator.evaluate(element => {

@@ -3,30 +3,30 @@
 /* The existing print/export flow keeps the light palette regardless of choice. */
 @media screen {
   :root[data-theme="dark"] {
-    --color-muted: #a7b7ca;
-    --color-line: #36465e;
-    --color-nav: #0f172a;
-    --color-nav-hover: #1e293b;
-    --color-accent: #0d766e;
-    --color-accent-strong: #10665f;
+    --color-muted: #b3c5b6;
+    --color-line: #425548;
+    --color-nav: #112d24;
+    --color-nav-hover: #254635;
+    --color-accent: #35684b;
+    --color-accent-strong: #417454;
     --color-soft: #183438;
     --color-mint: #21443d;
     --theme-heading: var(--theme-ink);
-    --night-outline: #36465e;
-    --night-hairline: #303f55;
-    --night-panel: #1e293b;
-    --night-subtle: #243448;
-    --night-raised: #293a50;
-    --night-pressed: #354960;
-    --night-field: #1b293b;
-    --night-field-line: #687e98;
-    --night-copy: #d0dbe9;
-    --night-secondary: #b0bed0;
-    --night-hint: #9eafc3;
-    --night-brand: #74ead8;
-    --night-brand-bg: #1c3a40;
-    --night-brand-tint: #21474b;
-    --night-brand-line: #406e71;
+    --night-outline: #435647;
+    --night-hairline: #374a3f;
+    --night-panel: var(--daybook-paper);
+    --night-subtle: #26362b;
+    --night-raised: #304235;
+    --night-pressed: #3a4f40;
+    --night-field: #1b2a21;
+    --night-field-line: #728d79;
+    --night-copy: #d8e4d9;
+    --night-secondary: #bdcebf;
+    --night-hint: #adbfaf;
+    --night-brand: #cce595;
+    --night-brand-bg: #2b3d2f;
+    --night-brand-tint: #374d3b;
+    --night-brand-line: #57765f;
     --night-success: #86e9b9;
     --night-success-bg: #1e3b34;
     --night-success-line: #397360;
@@ -56,7 +56,7 @@
 /* Tailwind v4 inlines the role reference so the active document's values win.
    No stock palette entries, deliberate inverse text, or media are remapped. */
 @theme inline {
-  --color-panel: var(--night-panel, #fff);
+  --color-panel: var(--daybook-paper);
   --color-panel-subtle: var(--night-subtle, var(--color-slate-50));
   --color-panel-raised: var(--night-raised, var(--color-slate-100));
   --color-panel-pressed: var(--night-pressed, var(--color-slate-200));

@@ -10,7 +10,7 @@ test('the offline demo reviews fictional appointment notes only while AI is enab
     const note = preview.getByRole('textbox', { name: 'Fictional appointment note' });
     const proposal = preview.getByRole('region', { name: 'Appointment proposal' });
     const openClose = async () => {
-      await button(main, 'End-of-day report').click();
+      await button(main, 'View report').click();
       await main.getByRole('heading', { name: 'End-of-day report', exact: true }).waitFor();
     };
     const setAI = async enabled => {

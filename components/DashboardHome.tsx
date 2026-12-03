@@ -1,17 +1,27 @@
 "use client";
 
-import { Package, PawPrint, Plus } from 'lucide-react';
+import { PawPrint, Plus } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { DaybookIllustration } from './DaybookIllustration';
+import type { PageStatus } from '@/lib/useClinicPages';
 import type { Appointment, Consultation, InventoryItem, PatientRecord } from '@/types';
-import { manilaBusinessDay, manilaBusinessDayLabel } from '@/lib/billing-values';
+import { BILLING_DAY_MS, billingDayStartMs, billingLocalTime, manilaBusinessDay, manilaBusinessDayLabel } from '@/lib/billing-values';
 import { compareConsultationHistory } from '@/lib/consultation-values';
 import { formatCloseMinor, patientBalanceDisplay, patientBalanceRow, summarizeBalances } from '@/lib/end-of-day-values';
 import { buildInventoryExpiryNotices, type ExpiryNoticeStatus } from '@/lib/inventory-expiry-notices';
 import type { InventoryLot } from '@/lib/inventory-lots';
-import { manilaStockDay } from '@/lib/stock-alert-values';
 
 type WorkspaceView = 'quick' | 'advanced';
 
 const formatMoney = (amount: number) => `PHP ${amount.toFixed(2)}`;
+
+function pageCoverage(status?: PageStatus, offline?: boolean) {
+  if (!status) return 'Session records';
+  if (status.error) return 'Read incomplete · check connection';
+  if (offline) return 'Offline · loaded records only';
+  if (status.busy || !status.loaded) return 'Loading records';
+  return status.hasMore ? 'Partial · more records available' : 'Loaded records';
+}
 
 export const DashboardHome = ({
   patients,
@@ -20,6 +30,9 @@ export const DashboardHome = ({
   chronologicalConsultations = false,
   onToggleStatus,
   partialData = false,
+  visitPage,
+  stockPage,
+  offline,
   mode = 'quick',
   clinicName = '',
   canEdit = false,
@@ -42,6 +55,9 @@ export const DashboardHome = ({
   appointments?: Appointment[];
   onToggleStatus: (id: string) => void;
   partialData?: boolean;
+  visitPage?: PageStatus;
+  stockPage?: PageStatus;
+  offline?: boolean;
   mode?: WorkspaceView;
   clinicName?: string;
   canEdit?: boolean;
@@ -55,7 +71,7 @@ export const DashboardHome = ({
   expiryToday?: string;
   onNavigate?: (tab: string) => void;
   onRecordVisit?: React.MouseEventHandler<HTMLButtonElement>;
-  onOpenPatient?: (id: string) => void;
+  onOpenPatient?: (id: string, stillOpen: () => boolean) => void | Promise<void>;
   onOpenAppointments?: () => void;
   onBookAppointment?: () => void;
   onOpenStockAlerts?: () => void;
@@ -67,7 +83,28 @@ export const DashboardHome = ({
   appointmentsFromCache?: boolean;
   appointmentsRange?: string;
 }) => {
-  const businessDayLabel = manilaBusinessDayLabel(manilaBusinessDay(new Date()));
+  const [today, setToday] = useState(() => manilaBusinessDay());
+  useEffect(() => {
+    if (expiryToday) return;
+    let timer: number;
+    const refresh = () => {
+      const now = Date.now();
+      setToday(manilaBusinessDay(now));
+      window.clearTimeout(timer);
+      timer = window.setTimeout(refresh, billingDayStartMs(now) + BILLING_DAY_MS - now);
+    };
+    refresh();
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      document.removeEventListener('visibilitychange', refresh);
+      window.clearTimeout(timer);
+    };
+  }, [expiryToday]);
+  const businessDay = expiryToday ?? today;
+  const patientRequest = useRef(0);
+  const [patientError, setPatientError] = useState('');
+  useLayoutEffect(() => () => { patientRequest.current++; }, []);
+  const businessDayLabel = manilaBusinessDayLabel(businessDay);
   // Visit entry uses a datetime-local field, so reviews render in this device's zone.
   const deviceTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'this device';
 
@@ -94,8 +131,7 @@ export const DashboardHome = ({
   const recentConsultations = (chronologicalConsultations ? consultations : [...consultations].sort(compareConsultationHistory)).slice(0, 5);
   const recentLegacyConsultations = recentConsultations.filter(item => !item.patientId);
 
-  const expiryTodayDay = expiryToday ?? manilaStockDay(new Date());
-  const expiryNotices = buildInventoryExpiryNotices(inventory, expiryLots, expiryTodayDay);
+  const expiryNotices = buildInventoryExpiryNotices(inventory, expiryLots, businessDay);
   const expiryLabel: Record<ExpiryNoticeStatus, string> = {
     expired: 'Expired',
     'expires-today': 'Expires today',
@@ -118,17 +154,21 @@ export const DashboardHome = ({
 
   const go = (tab: string) => () => onNavigate?.(tab);
 
-  const openPatient = (id: string) => {
-    if (onOpenPatient) onOpenPatient(id);
-    else onNavigate?.('patients');
+  const openPatient = async (id: string) => {
+    if (!onOpenPatient) { onNavigate?.('patients'); return; }
+    const request = ++patientRequest.current;
+    const stillOpen = () => request === patientRequest.current;
+    setPatientError('');
+    try { await onOpenPatient(id, stillOpen); }
+    catch { if (stillOpen()) setPatientError('Could not open this chart. Search the patient directory or try again.'); }
   };
 
-  const attentionList = (limit: number) => {
+  const attentionList = (limit: number, stockOnly = false) => {
     const expiryRows = expiryNotices.slice(0, limit);
     const stockRows = lowStockItems.slice(0, Math.max(0, limit - expiryRows.length));
-    const balanceRows = patientsWithBalance.slice(0, Math.max(0, limit - expiryRows.length - stockRows.length));
+    const balanceRows = stockOnly ? [] : patientsWithBalance.slice(0, Math.max(0, limit - expiryRows.length - stockRows.length));
     if (!expiryRows.length && !stockRows.length && !balanceRows.length) {
-      return <p className="vc-empty">No expiry, stock or balance alerts in the loaded records.</p>;
+      return <p className="vc-empty">{stockOnly ? 'No stock exceptions in the loaded records.' : 'No expiry, stock or balance alerts in the loaded records.'}</p>;
     }
     return (
       <div className="vc-clean-list">
@@ -186,58 +226,90 @@ export const DashboardHome = ({
   };
 
   if (!isAdvanced) {
+    const visits = consultations.flatMap(visit => {
+      if (!visit.occurredAt || !/T\d{2}:\d{2}.*(?:Z|[+-]\d{2}:\d{2})$/i.test(visit.occurredAt)) return [];
+      const time = Date.parse(visit.occurredAt ?? '');
+      if (visit.status !== 'Completed' || !Number.isFinite(time) || manilaBusinessDay(time) !== businessDay) return [];
+      return [{ visit, time }];
+    }).sort((a, b) => b.time - a.time);
+    const stockCount = new Set([...expiryNotices, ...lowStockItems].map(row => row.itemCode)).size;
+    const visitCoverage = pageCoverage(visitPage, offline);
+    const stockCoverage = pageCoverage(stockPage, offline);
     return (
       <div className="flex flex-col gap-[17px]">
         {partialData && (
           <p role="note" className="rounded-[12px] border border-warning-stroke bg-warning-wash p-3 text-[12.5px] text-warning-text-deep">
             Loaded-page summary only, not clinic-wide totals. Patient history, inventory and
-            consultations load in bounded pages.
+            consultations load in bounded pages and may be cached.
           </p>
         )}
 
-        <div className="vc-page-heading">
-          <div>
-            <div className="vc-kicker">Welcome to your clinic</div>
-            <h1>Good day. What needs doing?</h1>
-            <p suppressHydrationWarning>
-              {clinicName || 'Clinic workspace'}
-              {businessDayLabel ? ` · Business day ${businessDayLabel} (Asia/Manila)` : ''}
-            </p>
+        <div className="daybook-hero">
+          <DaybookIllustration />
+          <div className="daybook-hero-copy">
+            <div className="vc-kicker">Practice journal / {businessDayLabel} · Manila</div>
+            <h1>Clinic daybook</h1>
+            <p>The day’s clinical work, collections and stock exceptions.</p>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <button type="button" className="vc-btn vc-btn-primary" onClick={go('patients')}><PawPrint size={16} /> Find a patient</button>
+              <button type="button" className="vc-btn" disabled={!canEdit} onClick={onRecordVisit}><Plus size={16} /> Record a visit</button>
+            </div>
           </div>
-          {(canOpenClose || canOpenFollowUps || canOpenStockAlerts) && <div className="flex flex-wrap gap-2">
-            {canOpenFollowUps && <button type="button" className="vc-btn" onClick={go('follow-ups')}>Follow-up queue</button>}
-            {canOpenStockAlerts && <button type="button" className="vc-btn" onClick={onOpenStockAlerts ?? go('inventory')}>Stock alerts</button>}
-            {canOpenClose && <button type="button" className="vc-btn" onClick={go('end-of-day-close')}>End-of-day report</button>}
-          </div>}
         </div>
 
-        <div className="vc-action-grid" aria-label="Common clinic tasks">
-          <button type="button" onClick={onRecordVisit} disabled={!canEdit} className="vc-action-card">
-            <span className="vc-action-icon" aria-hidden="true"><Plus className="h-5 w-5" /></span>
-            <strong>Record a visit</strong>
-            <span className="vc-action-desc">Open the patient record to enter completed work, even from an earlier date.</span>
-          </button>
-          <button type="button" onClick={go('patients')} className="vc-action-card">
-            <span className="vc-action-icon" aria-hidden="true"><PawPrint className="h-5 w-5" /></span>
-            <strong>Find a patient</strong>
-            <span className="vc-action-desc">Open their medical and owner information.</span>
-          </button>
-          <button type="button" onClick={go('inventory')} className="vc-action-card">
-            <span className="vc-action-icon" aria-hidden="true"><Package className="h-5 w-5" /></span>
-            <strong>Check stock</strong>
-            <span className="vc-action-desc">Find supplies and see low-stock alerts.</span>
-          </button>
+        {patientError && <p role="alert" className="vc-note">{patientError}</p>}
+        <div className="vc-stat-grid daybook-metrics">
+          <div className="vc-stat">
+            <p className="vc-eyebrow">Visits today</p>
+            <p className="vc-metric">{visitPage && !visitPage.loaded && !visits.length ? '—' : visits.length}</p>
+            <p className="vc-caption">{visitCoverage}</p>
+          </div>
+          <div className="vc-stat">
+            <p className="vc-eyebrow">Collected today</p>
+            {canOpenClose ? <button className="daybook-report" onClick={go('end-of-day-close')}>View report</button> : <p className="vc-metric">—</p>}
+            <p className="vc-caption">{canOpenClose ? 'Daily collections' : 'Report unavailable'}</p>
+          </div>
+          <div className="vc-stat">
+            <p className="vc-eyebrow">Stock to review</p>
+            <p className="vc-metric">{stockPage && !stockPage.loaded && !inventory.length ? '—' : stockCount}</p>
+            <p className="vc-caption">{stockCoverage}</p>
+          </div>
+        </div>
+        <div className="daybook-columns">
+          <section aria-label="Visit register" className="vc-card vc-section">
+            <div className="vc-section-head"><div><h2>Visit register</h2><p>Completed visits with a known occurrence time · Asia/Manila</p></div></div>
+            {visits.length ? <ul className="vc-clean-list">{visits.slice(0, 8).map(({ visit, time }) => (
+              <li key={visit.id} className="vc-clean-row">
+                <div className="vc-clean-item">
+                  {visit.patientId ? <button className="daybook-chart-link" aria-describedby={`register-${visit.id}`}
+                    onClick={() => { if (visit.patientId) void openPatient(visit.patientId); }}>{visit.patient}</button> : <strong>{visit.patient}</strong>}
+                  <p id={`register-${visit.id}`}>{visit.client} · {visit.patientId || 'Unlinked visit'} · {visit.type}</p>
+                </div>
+                <time className="font-mono text-sm" dateTime={visit.occurredAt}>{billingLocalTime(time).slice(11)}</time>
+              </li>))}</ul> : <p className="vc-empty">No matching visits in the loaded records.</p>}
+            {visits.length > 8 && <p className="vc-note">Latest 8 of {visits.length} matching loaded visits. See consultation history below.</p>}
+          </section>
+          <section className="vc-card vc-section">
+            <div className="vc-section-head"><div><h2>Stock watch</h2><p>Expiry and on-hand thresholds · loaded items</p></div>
+              {canOpenStockAlerts && <button className="vc-btn vc-btn-sm" onClick={onOpenStockAlerts ?? go('inventory')}>Stock alerts</button>}</div>
+            {attentionList(4, true)}
+            <button className="vc-btn justify-self-start" onClick={go('inventory')}>Check stock</button>
+          </section>
         </div>
 
         <section className="vc-card vc-section">
           <div className="vc-section-head">
             <div>
               <h2>Things to review</h2>
-              <p>Expiries, stock levels and loaded balances</p>
+              <p>Loaded patient balances · separate from collections</p>
             </div>
             <button type="button" onClick={go('patients')} className="vc-btn vc-btn-sm">Patient directory</button>
           </div>
-          {attentionList(4)}
+          {canOpenFollowUps && <button className="vc-btn justify-self-start" onClick={go('follow-ups')}>Follow-up queue</button>}
+          {patientsWithBalance.slice(0, 4).map(({ patient, display }) => <div className="vc-clean-row" key={patient.id}>
+            <div className="vc-clean-item"><strong>{patient.name} · {patient.ownerName}</strong><p>{display.text}</p></div>
+            <button className="vc-btn vc-btn-sm" onClick={() => openPatient(patient.id)}>Open patient</button>
+          </div>)}
           {patients.length > 0 && <dl className="space-y-1 border-t border-line pt-3 text-[13px]">
             <div className="flex flex-wrap justify-between gap-x-2"><dt>Current ledger debt</dt><dd>{formatCloseMinor(balanceTotals.ledgerMinor)}</dd></div>
             <div className="flex flex-wrap justify-between gap-x-2"><dt>Unverified opening balance (not a confirmed debt) ({balanceTotals.unverifiedCount})</dt><dd>{formatCloseMinor(balanceTotals.unverifiedMinor)}</dd></div>

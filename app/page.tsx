@@ -110,7 +110,7 @@ export default function App() {
   const mobileMenuOpen = smallViewport && sidebarOpen;
   const mainPane = useRef<HTMLElement>(null);
   const previousTab = useRef(activeTab);
-  const navigationFocus = useRef<'module' | 'toggle' | null>(null);
+  const navigationFocus = useRef<'module' | 'toggle' | 'find-patient' | null>(null);
   useLayoutEffect(() => {
     const changed = previousTab.current !== activeTab;
     previousTab.current = activeTab;
@@ -118,6 +118,11 @@ export default function App() {
     if (!main || mobileMenuOpen) return;
     const requested = navigationFocus.current;
     navigationFocus.current = null;
+    if (requested === 'find-patient' && activeTab === 'patients') {
+      const field = main.querySelector<HTMLInputElement>('input[type="search"]') ??
+        main.ownerDocument.getElementById('workspace-search');
+      if (field) { field.focus(); return; }
+    }
     if (!changed && requested === 'toggle') {
       main.ownerDocument.getElementById('workspace-navigation-toggle')?.focus();
       return;
@@ -1070,9 +1075,9 @@ export default function App() {
   };
 
   const navigateTo = (tab: string) => {
-    if (!schedulingUiEnabled && (tab === 'appointments' || tab === 'follow-ups')) return;
+    if (!schedulingUiEnabled && (tab === 'appointments' || tab === 'follow-ups')) return false;
     if (tab !== activeTab) {
-      if (!confirmDiscardUnsavedDrafts()) return;
+      if (!confirmDiscardUnsavedDrafts()) return false;
       setSearchQuery('');
       setPatientToOpen(null);
       setPatientDossierView(null);
@@ -1080,6 +1085,7 @@ export default function App() {
     setShortcut(null);
     setTreatmentLink(null);
     setActiveTab(tab);
+    return true;
   };
 
   const openShortcut = (tab: string, action: WorkspaceShortcut) => {
@@ -1306,6 +1312,9 @@ export default function App() {
             appointments={appointments.rows}
             onToggleStatus={toggleConsultationStatus}
             partialData={currentClinicId !== 'demo-clinic'}
+            visitPage={isDemoWorkspace ? undefined : clinicPages.state.consultations}
+            stockPage={isDemoWorkspace ? undefined : clinicPages.state.inventory}
+            offline={!online && !isDemoWorkspace}
             clinicName={currentClinicName}
             canEdit={canChangeRecords}
             canOpenClose={canOpenClose}
@@ -1734,15 +1743,20 @@ export default function App() {
         currentClinicName={currentClinicName}
         currentClinicRole={currentClinicRole}
         isDemo={sessionUser?.isDemo ?? false}
+        canOpenClose={canOpenClose}
         aiEnabled={aiEnabled}
         onSwitchClinic={handleSwitchClinic}
         onLogout={handleLogout}
       />
 
-      <div inert={mobileMenuOpen} className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div inert={mobileMenuOpen} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <Header
           toggleSidebar={() => sidebarOpen ? closeMobileNavigation() : setSidebarOpen(true)}
           sidebarOpen={sidebarOpen}
+          clinicName={currentClinicName}
+          onFindPatient={activeTab === 'patients' ? undefined : () => {
+            if (navigateTo('patients')) navigationFocus.current = 'find-patient';
+          }}
           filterLabel={listReplaced || (activeShortcut?.kind === 'record-visit' && canChangeRecords) ? undefined : filterLabels[activeTab]}
           searchQuery={searchQuery}
           setSearchQuery={setSearchQuery}

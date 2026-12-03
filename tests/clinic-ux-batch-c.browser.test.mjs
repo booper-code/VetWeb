@@ -24,7 +24,7 @@ journey('the mobile report starts with the date and collections even with the fi
   await openSetup(page, button);
   await page.getByRole('switch', { name: 'Enable AI features' }).check();
   await go('Overview');
-  await button(page, baseline ? 'End-of-Day Close' : 'End-of-day report').click();
+  await button(page, baseline ? 'End-of-Day Close' : 'View report').click();
   const date = page.getByLabel('Business day (Asia/Manila)');
   const collections = page.getByRole('region', { name: 'Recorded collections' });
   await collections.getByText('Cash', { exact: true }).waitFor();

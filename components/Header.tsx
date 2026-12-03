@@ -1,7 +1,7 @@
 "use client";
 
 import React from 'react';
-import { Menu, Plus } from 'lucide-react';
+import { Menu, Plus, Search } from 'lucide-react';
 import type { ClinicRole } from '@/types';
 import { ThemeSelector } from '@/components/ThemeSelector';
 
@@ -20,6 +20,8 @@ export const Header = ({
   currentClinicRole,
   onRecordVisit,
   canEdit,
+  clinicName,
+  onFindPatient,
   assistantAction
 }: {
   toggleSidebar: () => void;
@@ -30,10 +32,12 @@ export const Header = ({
   currentClinicRole: ClinicRole | null;
   onRecordVisit: (event: React.MouseEvent<HTMLButtonElement>) => void;
   canEdit: boolean;
+  clinicName?: string;
+  onFindPatient?: () => void;
   assistantAction?: React.ReactNode;
 }) => (
   <header className="sticky top-0 z-40 border-b border-line bg-panel">
-    <div className="grid grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-2 px-3 py-2.5 md:flex md:gap-3 md:px-6 md:py-3">
+    <div className="daybook-toolbar">
       <button
         type="button"
         aria-label="Toggle navigation"
@@ -45,18 +49,22 @@ export const Header = ({
       >
         <Menu className="h-5 w-5" aria-hidden="true" />
       </button>
+      <strong className="daybook-clinic" title={clinicName}>{clinicName}</strong>
+      {onFindPatient && <button type="button" className="vc-btn daybook-find" onClick={onFindPatient}>
+        <Search size={16} aria-hidden="true" /> Find patient
+      </button>}
 
-      <ThemeSelector className="col-start-2 row-start-1 justify-self-start md:order-4 md:shrink-0" />
+      <ThemeSelector className="daybook-appearance md:order-4 md:shrink-0" />
 
       <div
-        className="col-start-3 row-start-1 flex h-10 items-center justify-self-end gap-1.5 rounded-[9px] border border-control-line px-2.5 text-[12px] font-semibold text-role-text md:order-3 md:shrink-0"
+        className="hidden h-10 items-center gap-1.5 rounded-[9px] border border-control-line px-2.5 text-[12px] font-semibold text-role-text md:order-3 md:flex md:shrink-0"
         title="Roles and permissions are managed by the clinic owner"
       >
         <span className="text-[10px] font-bold uppercase tracking-[0.8px] text-role-label">Role</span>
         {roleLabel(currentClinicRole)}
       </div>
 
-      {filterLabel && <div className="col-span-2 col-start-1 row-start-2 flex min-w-0 flex-wrap items-center gap-1 md:order-1 md:mr-auto md:max-w-[470px] md:flex-1">
+      {filterLabel && <div className="daybook-filter flex min-w-0 flex-wrap items-center gap-1 md:order-1 md:mr-auto md:max-w-[470px] md:flex-1">
         <label htmlFor="workspace-search" className="w-full text-xs font-semibold text-ink md:w-auto">{filterLabel}</label>
         <input
           id="workspace-search"
@@ -72,7 +80,7 @@ export const Header = ({
         }}>Clear filter</button>}
       </div>}
 
-      <div className={`col-start-3 row-start-2 flex items-center justify-end gap-2 self-end md:order-2 md:ml-auto md:self-center ${assistantAction ? 'max-[359px]:col-span-3 max-[359px]:row-start-3' : ''}`}>
+      <div className="daybook-tools flex flex-wrap items-center justify-end gap-2 self-end md:order-2 md:ml-auto md:self-center">
         {assistantAction}
         <button
           type="button"
