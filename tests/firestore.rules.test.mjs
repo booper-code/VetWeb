@@ -73,7 +73,8 @@ const verificationUrl = await loadClientModule('../lib/invitation-verification.t
 const clinicsUrl = await loadClientModule('../lib/clinics.ts', {
   '@/lib/firebase': handlesUrl,
   '@/lib/invitation-verification': verificationUrl,
-  '@/lib/clinic-role': await loadClientModule('../lib/clinic-role.ts', {})
+  '@/lib/clinic-role': await loadClientModule('../lib/clinic-role.ts', {}),
+  '@/lib/clinic-revocation': await loadClientModule('../lib/clinic-revocation.ts', {})
 });
 const { acceptClinicInvitation, createClinic: createClientClinic, createClinicInvitation, listUserClinics } = await import(clinicsUrl);
 const { refreshInvitationVerification } = await import(verificationUrl);
@@ -134,7 +135,8 @@ async function adversarialClaim(clinicId, invitationRef, uid, email, verified) {
 
 const suffix = Date.now();
 const emails = Object.fromEntries(
-  ['owner', 'viewer', 'editor', 'outsider'].map(role => [role, `${role}-${suffix}@example.com`])
+  ['owner', 'viewer', 'editor', 'outsider', 'revoked', 'expired']
+    .map(role => [role, `${role}-${suffix}@example.com`])
 );
 
 const pass = label => console.log(`PASS ${label}`);
@@ -270,12 +272,13 @@ async function transferOwnership(clinicId, fromUid, toUid) {
   });
 }
 
-async function seedLegacyInvite(clinicId, clinicName, email, role, owner) {
+async function seedLegacyInvite(clinicId, clinicName, email, role, owner, options = {}) {
+  const { status = 'pending', expiresAt = new Date(Date.now() + 86400000) } = options;
   const ref = doc(collection(db, 'clinics', clinicId, 'invitations'));
   const fields = Object.fromEntries(Object.entries({
-    clinicId, clinicName, email, role, status: 'pending', createdBy: owner.uid, createdByEmail: owner.email
+    clinicId, clinicName, email, role, status, createdBy: owner.uid, createdByEmail: owner.email
   }).map(([name, stringValue]) => [name, { stringValue }]));
-  fields.expiresAt = { timestampValue: new Date(Date.now() + 86400000).toISOString() };
+  fields.expiresAt = { timestampValue: expiresAt.toISOString() };
   const response = await fetch(`http://${firestoreHost}/v1/projects/${projectId}/databases/(default)/documents/${ref.path}`, {
     method: 'PATCH',
     headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' },
@@ -402,6 +405,10 @@ try {
     uid: viewer.uid, email: viewer.email, displayName: 'Viewer'
   });
   pass('verified recipient accepts Member invitation');
+  await assert.rejects(() => acceptClinicInvitation(clinicId, viewerInvite.id, {
+    uid: viewer.uid, email: viewer.email, displayName: 'Viewer'
+  }), /already been used or revoked/);
+  pass('already-used invitation cannot be accepted again');
   assert.equal((await getDoc(patientRef)).exists(), true);
   pass('member reads clinic data');
   assert.equal((await getDoc(clinicRef)).data().aiEnabled, false);
@@ -593,6 +600,38 @@ try {
   assert.equal(memberships.clinics[0].role, 'member');
   await denied('member cannot revoke a pending invite', () => updateDoc(pending, { status: 'revoked', revokedAt: serverTimestamp() }));
   await updateDoc(clinicRef, { name: 'Member Renamed Clinic' });
+
+  await signOut(auth);
+  await signInWithEmailAndPassword(auth, emails.owner, password);
+  const revokedInvite = await createClinicInvitation({
+    clinicId, clinicName: 'Member Renamed Clinic', email: emails.revoked, user: auth.currentUser
+  });
+  const revokedInviteRef = doc(db, 'clinics', clinicId, 'invitations', revokedInvite.id);
+  await updateDoc(revokedInviteRef, { status: 'revoked', revokedAt: serverTimestamp() });
+  const revokedRecipient = await signUp(emails.revoked);
+  await verifyCurrentEmail();
+  await assert.rejects(() => acceptClinicInvitation(clinicId, revokedInvite.id, {
+    uid: revokedRecipient.uid, email: revokedRecipient.email, displayName: 'Revoked Recipient'
+  }), error => error.code === 'permission-denied');
+  await signInWithEmailAndPassword(auth, emails.owner, password);
+  assert.equal((await getDoc(revokedInviteRef)).data().status, 'revoked');
+  assert.equal((await getDoc(doc(db, 'clinics', clinicId, 'members', revokedRecipient.uid))).exists(), false);
+  pass('revoked invitation cannot be accepted by its verified recipient');
+
+  const expiredInvite = await seedLegacyInvite(
+    clinicId, 'Member Renamed Clinic', emails.expired, 'member', owner,
+    { expiresAt: new Date(Date.now() - 1000) }
+  );
+  const expiredRecipient = await signUp(emails.expired);
+  await verifyCurrentEmail();
+  await assert.rejects(() => acceptClinicInvitation(clinicId, expiredInvite.id, {
+    uid: expiredRecipient.uid, email: expiredRecipient.email, displayName: 'Expired Recipient'
+  }), error => error.code === 'permission-denied');
+  await signInWithEmailAndPassword(auth, emails.owner, password);
+  assert.equal((await getDoc(doc(db, 'clinics', clinicId, 'members', expiredRecipient.uid))).exists(), false);
+  pass('expired invitation cannot be accepted by its verified recipient');
+
+  await signInWithEmailAndPassword(auth, emails.editor, password);
 
   // --- Staff & payroll ---
   payrollService = await openInventoryLotService(projectId, 'http://localhost:3000');

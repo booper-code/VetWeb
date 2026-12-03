@@ -140,6 +140,10 @@ test('receipt recovery survives reload only on trusted devices and stays clinic 
   assert.equal(JSON.stringify(reopened.pendingStockReceipt(scope)), JSON.stringify(receipt));
   assert.equal(reopened.pendingStockReceipt(otherMember), null);
   assert.equal(reopened.pendingStockReceipt(otherClinic), null);
+  reopened.rememberStockReceipt(otherClinic, receipt);
+  reopened.clearClinicStockReceiptRecovery('clinic');
+  assert.equal(openPage().pendingStockReceipt(scope), null);
+  assert.equal(openPage().pendingStockReceipt(otherClinic).operationId, 'review-id');
   reopened.clearStockReceiptRecovery();
   assert.equal(openPage().pendingStockReceipt(scope), null);
 });

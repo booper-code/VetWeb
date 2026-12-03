@@ -4,13 +4,15 @@ import type {
   ClinicMembership,
   ClinicSessionUser
 } from '@/types';
+import type { Auth } from 'firebase/auth';
 import type { DocumentData, Firestore, Transaction } from 'firebase/firestore';
 import { initializeFirebase } from '@/lib/firebase';
 import { normalizeClinicRole } from '@/lib/clinic-role';
 import { refreshInvitationVerification } from '@/lib/invitation-verification';
+import { clearClinicAccessRevoked, isClinicAccessRevoked, isConfirmedMembershipRevocation, revokedClinicIds } from '@/lib/clinic-revocation';
 
 type FirestoreModule = typeof import('firebase/firestore');
-type FirebaseHandles = { db: Firestore; fs: FirestoreModule };
+type FirebaseHandles = { db: Firestore; auth: Auth; fs: FirestoreModule };
 
 const requireConnection = () => {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -19,11 +21,12 @@ const requireConnection = () => {
 };
 
 const getHandles = async (): Promise<FirebaseHandles> => {
-  const { db: initializedDb, firestore: initializedModule } = await initializeFirebase();
+  const { db: initializedDb, auth: initializedAuth, firestore: initializedModule } = await initializeFirebase();
   const db = initializedDb as Firestore | null;
+  const auth = initializedAuth as Auth | null;
   const fs = initializedModule as FirestoreModule | null;
-  if (!db || !fs) throw new Error('Firebase is not available. Check the connection and try again.');
-  return { db, fs };
+  if (!db || !auth || !fs) throw new Error('Firebase is not available. Check the connection and try again.');
+  return { db, auth, fs };
 };
 
 const membershipFromData = (clinicId: string, data: DocumentData): ClinicMembership | null => {
@@ -45,6 +48,17 @@ export const listUserClinics = async (uid: string): Promise<{
     memberships.docs.map(async snapshot => {
       const membership = membershipFromData(snapshot.id, snapshot.data());
       if (!membership) return null;
+      // A revoked clinic can still be present in a cached membership index. Do
+      // not reopen it until the server confirms the canonical membership again.
+      if (isClinicAccessRevoked(uid, snapshot.id)) {
+        try {
+          const member = await fs.getDocFromServer(fs.doc(db, 'clinics', snapshot.id, 'members', uid));
+          if (!member.exists()) return null;
+          clearClinicAccessRevoked(uid, snapshot.id);
+        } catch {
+          return null;
+        }
+      }
       try {
         const clinic = await fs.getDoc(fs.doc(db, 'clinics', snapshot.id));
         const liveName = clinic.exists() ? clinic.data().name : null;
@@ -56,9 +70,34 @@ export const listUserClinics = async (uid: string): Promise<{
     })
   );
 
+  // A cached index can omit a clinic that was legitimately restored. For known
+  // revocations only, confirm both the index and canonical membership against
+  // the server before allowing the clinic back into the picker.
+  const listed = new Set(memberships.docs.map(snapshot => snapshot.id));
+  const recovered = await Promise.all(
+    revokedClinicIds(uid).filter(clinicId => !listed.has(clinicId)).map(async clinicId => {
+      try {
+        const [index, member] = await Promise.all([
+          fs.getDocFromServer(fs.doc(db, 'users', uid, 'clinics', clinicId)),
+          fs.getDocFromServer(fs.doc(db, 'clinics', clinicId, 'members', uid)),
+        ]);
+        if (!index.exists() || !member.exists()) return null;
+        const membership = membershipFromData(clinicId, index.data());
+        if (!membership) return null;
+        clearClinicAccessRevoked(uid, clinicId);
+        return membership;
+      } catch {
+        return null;
+      }
+    })
+  );
+  const clinics = new Map<string, ClinicMembership>();
+  for (const membership of [...resolved, ...recovered]) {
+    if (membership) clinics.set(membership.clinicId, membership);
+  }
+
   return {
-    clinics: resolved
-      .filter((membership): membership is ClinicMembership => membership !== null)
+    clinics: [...clinics.values()]
       .sort((a: ClinicMembership, b: ClinicMembership) => a.clinicName.localeCompare(b.clinicName)),
     serverConfirmed: !memberships.metadata.fromCache && !memberships.metadata.hasPendingWrites,
   };
@@ -151,6 +190,63 @@ export const subscribeClinicAI = async (
     snapshot => onChange(snapshot.exists() && snapshot.data().aiEnabled === true),
     onError
   );
+};
+
+/**
+ * Watches the signed-in user's own clinic index and canonical membership. Owner
+ * removal deletes the index in the same transaction as canonical membership, and
+ * the index stays readable by its owner after removal. Only a server-confirmed
+ * absence or a canonical rules denial revokes; cached snapshots, sign-out, and
+ * transient listener errors do not.
+ */
+export const subscribeClinicMembership = async (
+  clinicId: string,
+  uid: string,
+  onRevoked: () => void,
+  onError: (error: Error) => void
+): Promise<() => void> => {
+  const { db, auth, fs } = await getHandles();
+  let active = true;
+  let stopSnapshot: (() => void) | undefined;
+  let stopMember: (() => void) | undefined;
+  const stopAuth = auth.onAuthStateChanged(user => {
+    if (!active) return;
+    if (user?.uid !== uid) {
+      stopSnapshot?.();
+      stopSnapshot = undefined;
+      stopMember?.();
+      stopMember = undefined;
+      return;
+    }
+    if (stopSnapshot) return;
+    stopSnapshot = fs.onSnapshot(
+      fs.doc(db, 'users', uid, 'clinics', clinicId),
+      { includeMetadataChanges: true },
+      snapshot => {
+        if (!active || auth.currentUser?.uid !== uid) return;
+        if (isConfirmedMembershipRevocation({
+          fromCache: snapshot.metadata.fromCache,
+          exists: snapshot.exists(),
+        })) onRevoked();
+      },
+      error => {
+        if (active && auth.currentUser?.uid === uid) onError(error);
+      }
+    );
+    // Canonical membership is the access boundary. A rules denial is a
+    // server-confirmed revocation even if the convenience index has not
+    // propagated a deletion to this client yet.
+    stopMember = fs.onSnapshot(
+      fs.doc(db, 'clinics', clinicId, 'members', uid),
+      () => { /* A readable member document confirms access remains. */ },
+      error => {
+        if (!active || auth.currentUser?.uid !== uid) return;
+        if ((error as { code?: string }).code === 'permission-denied') onRevoked();
+        else onError(error);
+      }
+    );
+  });
+  return () => { active = false; stopAuth(); stopSnapshot?.(); stopMember?.(); };
 };
 
 export const listClinicMembers = async (clinicId: string): Promise<ClinicMember[]> => {

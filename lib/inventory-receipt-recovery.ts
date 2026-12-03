@@ -42,3 +42,16 @@ export function clearStockReceiptRecovery(): void {
     if (key?.startsWith(storagePrefix)) storage.removeItem(key);
   }
 }
+
+/** Clears only one clinic's pending receipts, leaving other clinics available. */
+export function clearClinicStockReceiptRecovery(clinicId: string): void {
+  const prefix = `${storagePrefix}[${JSON.stringify(clinicId)},`;
+  for (const key of [...sharedDeviceReceipts.keys()]) {
+    if (key.startsWith(prefix)) sharedDeviceReceipts.delete(key);
+  }
+  const storage = window.localStorage;
+  for (let index = storage.length - 1; index >= 0; index--) {
+    const key = storage.key(index);
+    if (key?.startsWith(prefix)) storage.removeItem(key);
+  }
+}

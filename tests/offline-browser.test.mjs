@@ -65,7 +65,10 @@ const inventoryFixture = `
   import React from 'react';
   import {createRoot} from 'react-dom/client';
   import {applyActionCode, signOut as firebaseSignOut} from 'firebase/auth';
+  import {doc, getDocFromServer, updateDoc} from 'firebase/firestore';
   import * as firebase from './lib/firebase';
+  import {listUserClinics} from './lib/clinics';
+  import {isClinicAccessRevoked} from './lib/clinic-revocation';
   import App from './app/page';
   import OfflineStatus from './components/OfflineStatus';
   createRoot(document.getElementById('root')).render(<><OfflineStatus staticShell={false} /><App /></>);
@@ -84,6 +87,46 @@ const inventoryFixture = `
     async signOut() {
       const { auth } = await firebase.initializeFirebase();
       await firebaseSignOut(auth);
+    },
+    async currentUserUid() {
+      const { auth } = await firebase.initializeFirebase();
+      return auth.currentUser?.uid ?? null;
+    },
+    async probeClinicAccess(clinicId) {
+      const { db } = await firebase.initializeFirebase();
+      let read, write;
+      try {
+        await getDocFromServer(doc(db, 'clinics', clinicId, 'patients', 'live-schedule-patient'));
+        read = 'allowed';
+      } catch (error) {
+        read = error.code;
+      }
+      try {
+        await updateDoc(doc(db, 'clinics', clinicId), { name: 'Fictional CSV release clinic' });
+        write = 'allowed';
+      } catch (error) {
+        write = error.code;
+      }
+      return { read, write };
+    },
+    async listClinics() {
+      const { auth } = await firebase.initializeFirebase();
+      return listUserClinics(auth.currentUser.uid);
+    },
+    async isClinicRevoked(clinicId) {
+      const { auth } = await firebase.initializeFirebase();
+      return isClinicAccessRevoked(auth.currentUser.uid, clinicId);
+    },
+    async probeInventoryWrite(clinicId, itemCode) {
+      const { db, firestore: fs } = await firebase.initializeFirebase();
+      try {
+        await fs.setDoc(fs.doc(db, 'clinics', clinicId, 'inventory', itemCode), {
+          itemCode, itemName: 'Denied by rules', category: 'Supplies', stock: 1,
+        });
+        return 'allowed';
+      } catch (error) {
+        return error.code;
+      }
     },
   };
 `;
@@ -1551,9 +1594,74 @@ test('clinic work is audited, scoped, and fresh across open Owner and Member vie
     }]);
     await viewer.page.getByText('No scheduled follow-ups are due.').waitFor();
 
-    // Keep this session's in-memory role, but remove the canonical membership
-    // behind it. The UI still offers an import; the emulator
-    // rules must reject the transaction independently of the front-end guard.
+    await t.test('Owner removal denies an authenticated Member reads and writes', async () => {
+      await commitFixtures([{
+        update: { name: `${clinic}/patients/live-schedule-patient`, fields: {
+          name: { stringValue: 'Fictional live follow-up' },
+          status: { stringValue: 'Waiting' },
+          ownerName: { stringValue: 'Alex Reyes' },
+          ownerContact: { stringValue: '5550001111' },
+          ownerEmail: { stringValue: 'private@example.com' },
+          ownerAddress: { stringValue: 'Synthetic private address' },
+        } },
+      }]);
+      await viewer.page.getByRole('button', { name: 'Patients', exact: true }).click();
+      const patient = viewer.page.getByRole('row').filter({ hasText: 'Fictional live follow-up' });
+      await patient.waitFor();
+      await patient.click();
+      const privateAddress = viewer.page.getByText('Synthetic private address', { exact: true });
+      await privateAddress.waitFor();
+
+      let removed = false;
+      try {
+        await remote.page.getByRole('navigation', { name: 'Administration' })
+          .getByRole('button', { name: 'Team & invitations', exact: true }).click();
+        const memberEmail = remote.page.getByText(accounts.viewer.email, { exact: true });
+        const memberRow = memberEmail.locator('xpath=../..');
+        remote.page.once('dialog', dialog => dialog.accept());
+        await memberRow.getByRole('button', { name: 'Remove', exact: true }).click();
+        await remote.page.getByRole('status').filter({ hasText: 'Member removed from the clinic.' }).waitFor();
+        await memberRow.waitFor({ state: 'detached' });
+        removed = true;
+
+        assert.equal(await viewer.page.evaluate(() => window.fixture.currentUserUid()), accounts.viewer.uid,
+          'removal must not be confused with signing the Member out');
+        assert.deepEqual(
+          await viewer.page.evaluate(id => window.fixture.probeClinicAccess(id), clinicId),
+          { read: 'permission-denied', write: 'permission-denied' }
+        );
+        await viewer.page.getByRole('heading', { name: 'Clinics you can access' }).waitFor();
+        assert.equal(await privateAddress.count(), 0,
+          'sensitive patient details should no longer remain visible after Member removal');
+        assert.equal(await viewer.page.evaluate(id => window.fixture.isClinicRevoked(id), clinicId), true,
+          'confirmed removal must leave a user- and clinic-scoped revocation marker');
+        assert.equal(await viewer.page.getByText(clinicName, { exact: true }).count(), 0,
+          'the revoked clinic must not remain selectable');
+      } finally {
+        if (removed) {
+          const restored = await fetch(`http://${host}/v1/${documents}:commit`, {
+            method: 'POST', headers: admin,
+            body: JSON.stringify({ writes: [
+              write(`${clinic}/members/${accounts.viewer.uid}`, {
+                uid: accounts.viewer.uid, email: accounts.viewer.email, role: 'viewer',
+              }),
+              write(`${documents}/users/${accounts.viewer.uid}/clinics/${clinicId}`, {
+                clinicId, clinicName, role: 'viewer',
+              }),
+            ] }),
+          });
+          assert.equal(restored.status, 200, await restored.text());
+        }
+      }
+      const restoredClinics = await viewer.page.evaluate(() => window.fixture.listClinics());
+      assert.equal(await viewer.page.evaluate(id => window.fixture.isClinicRevoked(id), clinicId), false,
+        'a server-confirmed membership clears the revocation marker');
+      assert.ok(restoredClinics.clinics.some(clinic => clinic.clinicId === clinicId),
+        'a server-confirmed membership restores the clinic to the picker');
+    });
+
+    // Removing the owner's canonical membership must revoke the open workspace
+    // rather than leaving an import screen over stale clinic data.
     const revokeAccess = await fetch(`http://${host}/v1/${documents}:commit`, {
       method: 'POST', headers: admin,
       body: JSON.stringify({ writes: [
@@ -1562,23 +1670,16 @@ test('clinic work is audited, scoped, and fresh across open Owner and Member vie
       ] }),
     });
     assert.equal(revokeAccess.status, 200, await revokeAccess.text());
-    await remote.page.getByRole('navigation', { name: 'Administration' }).getByRole('button', { name: 'Clinic setup' }).click();
-    await remote.page.locator('#inventoryCsvUpload').setInputFiles({
-      name: 'fictional-denied.csv', mimeType: 'text/csv',
-      buffer: Buffer.from('Item Code,Item Name,Category,Stock\nCSV-DENIED,Denied by rules,Supplies,1\n'),
-    });
-    await remote.page.getByRole('button', { name: 'Import 1 item' }).click();
-    const denied = remote.page.getByRole('status', { name: 'Inventory CSV import result' });
-    await denied.filter({ hasText: /Confirmed saved: 0/ }).waitFor();
-    const deniedText = await denied.innerText();
-    // The emulator reports a real rules denial (non-members cannot point-read the
-    // audited head inside the transaction), not the client-side role guard.
-    assert.match(deniedText, /Rejected before save: row 2.*denied permission/i, deniedText);
-    assert.doesNotMatch(deniedText, /online clinic session/i);
-    assert.doesNotMatch(deniedText, /Imported \d+ inventory item/i);
-    assert.equal(await remote.page.evaluate(() => navigator.onLine), true);
-    assert.equal(await offlineBanner(remote.page).count(), 0);
-    assert.equal(await remote.page.getByText(/saved to cloud database/i).count(), 0);
+    await remote.page.getByRole('heading', { name: 'Clinics you can access' }).waitFor();
+    assert.equal(await remote.page.getByRole('button', { name: 'Clinic setup' }).count(), 0);
+    assert.equal(await remote.page.evaluate(id => window.fixture.isClinicRevoked(id), clinicId), true);
+    assert.deepEqual(
+      await remote.page.evaluate(id => window.fixture.probeClinicAccess(id), clinicId),
+      { read: 'permission-denied', write: 'permission-denied' }
+    );
+    // Rules remain the boundary independently of the client revocation path.
+    assert.equal(await remote.page.evaluate(id => window.fixture.probeInventoryWrite(id, 'CSV-DENIED'), clinicId),
+      'permission-denied');
     assert.deepEqual(remote.errors, []);
     assert.equal((await list('inventory')).some(row => row.name.endsWith('/CSV-DENIED')), false);
 
