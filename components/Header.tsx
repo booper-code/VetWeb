@@ -49,7 +49,7 @@ export const Header = ({
       >
         <Menu className="h-5 w-5" aria-hidden="true" />
       </button>
-      <strong className="daybook-clinic" title={clinicName}>{clinicName}</strong>
+      <strong className="daybook-clinic md:hidden" title={clinicName}>{clinicName}</strong>
       {onFindPatient && <button type="button" className="vc-btn daybook-find" onClick={onFindPatient}>
         <Search size={16} aria-hidden="true" /> Find patient
       </button>}
@@ -64,8 +64,8 @@ export const Header = ({
         {roleLabel(currentClinicRole)}
       </div>
 
-      {filterLabel && <div className="daybook-filter flex min-w-0 flex-wrap items-center gap-1 md:order-1 md:mr-auto md:max-w-[470px] md:flex-1">
-        <label htmlFor="workspace-search" className="w-full text-xs font-semibold text-ink md:w-auto">{filterLabel}</label>
+      {filterLabel && <div className="daybook-filter flex min-w-0 flex-wrap md:flex-nowrap items-center gap-1 md:order-1 md:mr-auto md:min-w-[18rem] md:max-w-[470px] md:flex-1">
+        <label htmlFor="workspace-search" className="w-full text-xs font-semibold text-ink md:w-auto md:whitespace-nowrap">{filterLabel}</label>
         <input
           id="workspace-search"
           type="search"
