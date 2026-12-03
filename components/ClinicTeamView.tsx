@@ -140,112 +140,120 @@ export const ClinicTeamView = ({
 
   if (role !== 'owner') {
     return (
-      <div className="rounded-2xl border border-outline-soft bg-panel p-6 text-sm text-content-secondary">
-        Only this clinic’s owner can manage invitations.
-      </div>
+      <section className="vc-card">
+        <p className="vc-note">Only this clinic’s owner can manage invitations.</p>
+      </section>
     );
   }
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-black text-content-title">Team &amp; Invitations</h2>
-        <p className="text-sm text-content-hint mt-1">Manage who can access {clinicName}.</p>
+    <div className="min-w-0 space-y-4">
+      <div className="vc-page-heading">
+        <div>
+          <p className="vc-kicker">Administration / access</p>
+          <h1>Team &amp; invitations</h1>
+          <p>Manage who can access {clinicName}.</p>
+        </div>
+        <div className="vc-lead-action flex flex-wrap gap-2">
+          <span className="vc-badge vc-badge-teal">{members.length} members</span>
+          <span className="vc-badge vc-badge-amber">{invitations.length} pending</span>
+        </div>
       </div>
 
-      {error && <div role="alert" className="rounded-xl border border-danger-stroke bg-danger-wash px-4 py-3 text-sm text-danger-text-deep">{error}</div>}
+      {error && <div role="alert" className="rounded-[11px] border border-danger-stroke bg-danger-wash px-4 py-3 text-sm text-danger-text-deep">{error}</div>}
 
-      <section className="bg-panel border border-outline-soft rounded-2xl p-5 sm:p-6 space-y-4">
-        <div className="flex items-center gap-2">
-          <MailPlus className="w-5 h-5 text-brand-text-strong" />
-          <h3 className="font-black text-content-title">Invite someone</h3>
+      <section className="vc-card vc-section">
+        <div className="vc-section-head">
+          <div className="flex items-center gap-2">
+            <MailPlus className="h-5 w-5 text-brand-text-strong" aria-hidden="true" />
+            <h2>Invite someone</h2>
+          </div>
         </div>
-        <p className="text-sm text-content-hint">
+        <p className="vc-note">
           Create a 7-day Member invite, then copy and send it yourself. Members have full clinic access except for managing invitations and removing members.
         </p>
-        <form onSubmit={handleCreateInvite} className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3">
-          <input
-            type="email"
-            required
-            value={inviteEmail}
-            onChange={event => setInviteEmail(event.target.value)}
-            placeholder="person@example.com"
-            className="rounded-xl border border-field-outline bg-field-subtle px-4 py-3 text-sm text-content-title outline-none focus:ring-2 focus:ring-teal-500"
-          />
+        <form onSubmit={handleCreateInvite} className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_auto]">
+          <label className="vc-label min-w-0">
+            Invitee email
+            <input
+              type="email"
+              required
+              value={inviteEmail}
+              onChange={event => setInviteEmail(event.target.value)}
+              placeholder="person@example.com"
+              className="vc-input"
+            />
+          </label>
           <button
             type="submit"
             disabled={isWorking || !inviteEmail.trim()}
-            className="rounded-xl bg-teal-700 px-5 py-3 text-sm font-black text-white hover:bg-teal-800 disabled:opacity-50 inline-flex items-center justify-center gap-2"
+            className="vc-btn vc-btn-primary self-end"
           >
-            {isWorking ? <Loader2 className="w-4 h-4 animate-spin" /> : <MailPlus className="w-4 h-4" />}
+            {isWorking ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <MailPlus className="h-4 w-4" aria-hidden="true" />}
             Create invite
           </button>
         </form>
         {newInviteUrl && (
-          <div className="flex flex-col sm:flex-row gap-2 rounded-xl bg-brand-wash border border-brand-stroke p-3">
+          <div className="flex flex-col gap-2 rounded-[11px] border border-line bg-canvas p-3 sm:flex-row sm:items-center">
             <input
               aria-label="New invitation link"
               readOnly
               value={newInviteUrl}
               onFocus={event => event.currentTarget.select()}
-              className="min-w-0 flex-1 bg-transparent px-2 py-2 text-xs font-mono text-content-copy outline-none"
+              className="vc-input min-w-0 flex-1 font-mono text-xs"
             />
-            <button
-              type="button"
-              onClick={() => handleCopy(newInviteUrl)}
-              className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-black text-white hover:bg-teal-800 inline-flex items-center justify-center gap-2"
-            >
-              <Copy className="w-4 h-4" /> Copy link
+            <button type="button" onClick={() => handleCopy(newInviteUrl)} className="vc-btn">
+              <Copy className="h-4 w-4" aria-hidden="true" /> Copy link
             </button>
           </div>
         )}
       </section>
 
-      <section className="bg-panel border border-outline-soft rounded-2xl p-5 sm:p-6">
-        <div className="flex items-center justify-between gap-3 mb-4">
+      <section className="vc-card vc-section">
+        <div className="vc-section-head">
           <div className="flex items-center gap-2">
-            <UserRound className="w-5 h-5 text-brand-text-strong" />
-            <h3 className="font-black text-content-title">Clinic members</h3>
+            <UserRound className="h-5 w-5 text-brand-text-strong" aria-hidden="true" />
+            <h2>Clinic members</h2>
           </div>
           <button
             type="button"
             onClick={() => { setIsLoading(true); refresh().catch(() => setError('Could not refresh clinic members.')).finally(() => setIsLoading(false)); }}
-            className="p-2 rounded-lg text-content-hint hover:bg-panel-raised"
+            className="vc-btn vc-btn-sm"
             aria-label="Refresh clinic team"
           >
-            <RefreshCw className="w-4 h-4" />
+            <RefreshCw className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
         {isLoading ? (
-          <div className="py-6 flex justify-center"><Loader2 className="w-5 h-5 animate-spin text-brand-text-strong" /></div>
+          <div className="flex justify-center py-6"><Loader2 className="h-5 w-5 animate-spin text-brand-text-strong" aria-hidden="true" /></div>
         ) : members.length ? (
-          <div className="divide-y divide-hairline">
+          <div className="vc-clean-list">
             {members.map(member => (
-              <div key={member.uid} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="font-bold text-sm text-content-title truncate">
+              <div key={member.uid} className="vc-clean-row">
+                <div className="vc-clean-item min-w-0">
+                  <strong className="break-words">
                     {member.displayName || member.email || member.uid}
                     {member.uid === user.uid && (
-                      <span className="ml-2 text-[10px] font-black uppercase tracking-wider text-brand-text-strong">You</span>
+                      <span className="vc-badge ml-2">You</span>
                     )}
-                  </p>
-                  <p className="text-xs text-content-hint truncate">{member.email}</p>
+                  </strong>
+                  <p className="break-all">{member.email}</p>
                 </div>
 
                 {member.uid === user.uid || member.role === 'owner' ? (
-                  <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-panel-raised px-3 py-1 text-[10px] font-black uppercase tracking-wider text-content-secondary">
-                    <Shield className="w-3 h-3" /> {member.role}
+                  <span className="vc-badge vc-badge-teal shrink-0">
+                    <Shield className="h-3 w-3" aria-hidden="true" /> {member.role}
                   </span>
                 ) : (
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <span className="text-xs font-bold text-content-copy">Member</span>
+                  <div className="vc-clean-actions">
+                    <span className="vc-badge">Member</span>
                     <button
                       type="button"
                       disabled={isWorking}
                       onClick={() => handleRemoveMember(member)}
-                      className="rounded-lg bg-danger-wash px-2.5 py-1.5 text-xs font-bold text-danger-text hover:bg-danger-tint disabled:opacity-50 inline-flex items-center gap-1"
+                      className="vc-btn vc-btn-sm vc-btn-danger"
                     >
-                      <Trash2 className="w-3.5 h-3.5" /> Remove
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" /> Remove
                     </button>
                   </div>
                 )}
@@ -253,40 +261,43 @@ export const ClinicTeamView = ({
             ))}
           </div>
         ) : (
-          <p className="py-4 text-sm text-content-hint">No members loaded yet.</p>
+          <p className="vc-empty">No members loaded yet.</p>
         )}
       </section>
 
-      <section className="bg-panel border border-outline-soft rounded-2xl p-5 sm:p-6">
-        <div className="flex items-center gap-2 mb-4">
-          <MailPlus className="w-5 h-5 text-brand-text-strong" />
-          <h3 className="font-black text-content-title">Pending invitations</h3>
+      <section className="vc-card vc-section">
+        <div className="vc-section-head">
+          <div className="flex items-center gap-2">
+            <MailPlus className="h-5 w-5 text-brand-text-strong" aria-hidden="true" />
+            <h2>Pending invitations</h2>
+          </div>
         </div>
         {invitations.length ? (
-          <div className="space-y-3">
+          <ul className="vc-clean-list">
             {invitations.map(invitation => (
-                <div key={invitation.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-outline-soft p-3">
-                  <div>
-                    <p className="text-sm font-bold text-content-title">{invitation.email}</p>
-                    <p className="text-xs text-content-hint capitalize">
-                      {invitation.role === 'viewer' ? 'Legacy Viewer · Reissue required' : 'Member access'} · {invitation.expiresAt?.toMillis
-                        ? `expires ${new Date(invitation.expiresAt.toMillis()).toLocaleDateString()}`
-                        : 'expiry unavailable'}
-                    </p>
-                  </div>
-                  <div className="flex gap-2">
-                    {invitation.role !== 'viewer' && <button type="button" onClick={() => handleCopy(invitationUrl(invitation.id))} className="rounded-lg bg-panel-raised px-3 py-2 text-xs font-bold text-content-copy hover:bg-panel-pressed inline-flex items-center gap-1">
-                      <Copy className="w-3.5 h-3.5" /> Copy link
-                    </button>}
-                    <button type="button" disabled={isWorking} onClick={() => handleRevoke(invitation)} className="rounded-lg bg-danger-wash px-3 py-2 text-xs font-bold text-danger-text hover:bg-danger-tint disabled:opacity-50 inline-flex items-center gap-1">
-                      <X className="w-3.5 h-3.5" /> Revoke
-                    </button>
-                  </div>
+              <li key={invitation.id} className="vc-clean-row">
+                <div className="vc-clean-item min-w-0">
+                  <strong className="break-all">{invitation.email}</strong>
+                  <p className="capitalize">
+                    {invitation.role === 'viewer' ? 'Legacy Viewer · Reissue required' : 'Member access'} · {invitation.expiresAt?.toMillis
+                      ? `expires ${new Date(invitation.expiresAt.toMillis()).toLocaleDateString()}`
+                      : 'expiry unavailable'}
+                  </p>
                 </div>
+                <div className="vc-clean-actions">
+                  {invitation.role === 'viewer' && <span className="vc-badge vc-badge-amber">Reissue required</span>}
+                  {invitation.role !== 'viewer' && <button type="button" onClick={() => handleCopy(invitationUrl(invitation.id))} className="vc-btn vc-btn-sm">
+                    <Copy className="h-3.5 w-3.5" aria-hidden="true" /> Copy link
+                  </button>}
+                  <button type="button" disabled={isWorking} onClick={() => handleRevoke(invitation)} className="vc-btn vc-btn-sm vc-btn-danger">
+                    <X className="h-3.5 w-3.5" aria-hidden="true" /> Revoke
+                  </button>
+                </div>
+              </li>
             ))}
-          </div>
+          </ul>
         ) : (
-          <p className="text-sm text-content-hint">No pending invitations.</p>
+          <p className="vc-empty">No pending invitations.</p>
         )}
       </section>
     </div>

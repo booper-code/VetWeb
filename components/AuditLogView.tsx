@@ -51,25 +51,46 @@ export function AuditLogView({ clinicId, searchQuery }: { clinicId: string; sear
   }, [clinicId]);
   const q = searchQuery.trim().toLowerCase();
   const visible = events.filter(event => `${eventAction(event)} ${payrollLabels[event.entityType] ?? ''} ${event.entityType} ${event.entityId} ${event.actorUid}`.toLowerCase().includes(q));
-  return <section className="space-y-4">
-    <h2 className="text-2xl font-bold text-content-title">Clinical audit trail</h2>
-    <p className="text-sm text-content-secondary">Change history for patients, inventory, consultations, appointments, staff profiles, pay rates and payroll periods. Events cannot be edited or deleted through application rules. Posted payroll transactions have a separate Ledger history.</p>
-    <p className="text-xs text-content-hint">Search covers the {events.length} loaded events. Newest events first.</p>
-    {error && <p role="alert" className="text-danger-text">{error}</p>}
-    <div className="overflow-x-auto rounded-xl border border-outline-soft bg-panel">
-      <table className="w-full text-left text-sm">
-        <thead><tr>{['Time', 'Action', 'Record', 'Revision', 'Actor UID'].map(label => <th key={label} className="p-3">{label}</th>)}</tr></thead>
-        <tbody>{visible.map(event => <tr key={event.id} className="border-t border-hairline">
-          <td className="p-3">{event.time?.toDate?.().toLocaleString() ?? 'Pending'}</td>
-          <td className="p-3">{eventAction(event)}</td><td className="max-w-xs break-all p-3">{payrollLabels[event.entityType] ?? event.entityType}/{event.entityId}</td>
-          <td className="p-3">{event.seq}</td><td className="max-w-xs break-all p-3 font-mono text-xs">{event.actorUid}</td>
-        </tr>)}</tbody>
-      </table>
+  return <section className="min-w-0 space-y-4">
+    <div className="vc-page-heading">
+      <div>
+        <p className="vc-kicker">Administration / audit</p>
+        <h1>Clinical audit trail</h1>
+        <p>Change history for patients, inventory, consultations, appointments, staff profiles, pay rates and payroll periods. Events cannot be edited or deleted through application rules. Posted payroll transactions have a separate Ledger history.</p>
+      </div>
+      <div className="vc-lead-action flex flex-wrap gap-2">
+        <span className="vc-badge vc-badge-blue">{events.length} loaded</span>
+        <span className="vc-badge">{visible.length} shown</span>
+      </div>
     </div>
-    {!visible.length && !busy && <p className="text-content-secondary">No matching loaded events.</p>}
-    {(more || error) && <button type="button" disabled={busy} onClick={() => void load()}
-      className="rounded-xl bg-slate-900 px-4 py-2 font-bold text-white disabled:opacity-50">
-      {busy ? 'Loading audit events…' : error ? 'Retry audit events' : 'Load more audit events'}
-    </button>}
+    <section className="vc-card vc-section">
+      <div className="vc-section-head">
+        <div>
+          <h2>Loaded events</h2>
+          <p>Search covers the {events.length} loaded events. Newest events first.</p>
+        </div>
+      </div>
+      {error && <p role="alert" className="text-sm text-danger-text">{error}</p>}
+      <div className="vc-table-wrap">
+        <table className="vc-table">
+          <thead><tr>{['Time', 'Action', 'Record', 'Revision', 'Actor UID'].map(label => <th key={label}>{label}</th>)}</tr></thead>
+          <tbody>{visible.map(event => <tr key={event.id}>
+            <td>{event.time?.toDate?.().toLocaleString() ?? 'Pending'}</td>
+            <td><span className="vc-badge">{eventAction(event)}</span></td>
+            <td className="max-w-xs break-all">
+              <strong>{payrollLabels[event.entityType] ?? event.entityType}</strong>
+              <small className="font-mono">{event.entityId}</small>
+            </td>
+            <td>{event.seq}</td>
+            <td className="max-w-xs break-all font-mono text-xs">{event.actorUid}</td>
+          </tr>)}</tbody>
+        </table>
+      </div>
+      {!visible.length && !busy && <p className="vc-empty">No matching loaded events.</p>}
+      {(more || error) && <button type="button" disabled={busy} onClick={() => void load()}
+        className="vc-btn justify-self-start">
+        {busy ? 'Loading audit events…' : error ? 'Retry audit events' : 'Load more audit events'}
+      </button>}
+    </section>
   </section>;
 }
