@@ -1,7 +1,8 @@
 # Architecture and infrastructure
 
-Last reconciled against source on 2026-12-02. Live deployment state is recorded
-in [`production.md`](production.md); re-verify it before acting.
+The [acceptance record](acceptance.md) identifies the locally verified v1
+candidate. Live deployment state is recorded separately in
+[`production.md`](production.md); re-verify it before acting.
 
 ## What the system is
 
@@ -9,7 +10,7 @@ VetCloudPro is a multi-clinic veterinary practice-management web application. It
 covers patient records and dossiers, consultations and treatment visits,
 appointments and follow-ups, inventory and lot-tracked stock, billing and
 payments, end-of-day close, staff and payroll, audit, patient images, PDF/JSON
-exports, and an offline read-only demo shell.
+exports, and an offline demo with session-only edits.
 
 The product is an operational pilot candidate. It is **not** a certified medical
 record, accounting, tax, or payroll-compliance system. See
@@ -41,8 +42,9 @@ Browser
 Frontend hosting is a **static export** served by Cloudflare Workers Static
 Assets (legacy staging) or Firebase Hosting (isolated staging preview). There is
 no Next.js server runtime in the deployed app, no Next API route, and no Cloud
-Functions. All authorization is enforced by Firestore rules or by the trusted
-Node service, never by hiding a button.
+Functions. Firestore rules authorize browser data access; the trusted Node
+service enforces authorization for Admin SDK writes, and the image Worker
+checks membership before issuing signed URLs. UI visibility is not authorization.
 
 The ordinary `npm run build` still produces a normal Next.js build for local
 development. The staging and production profiles set `output: 'export'`.
@@ -88,6 +90,9 @@ development. The staging and production profiles set `output: 'export'`.
 Canonical membership is `clinics/{clinicId}/members/{uid}`. The user-side clinic
 picker index is `users/{uid}/clinics/{clinicId}`. Clinic creation and invitation
 acceptance must write both sides atomically; rules verify the pairing.
+Connected workspace entry confirms canonical membership and role with the
+server before opening, including after reload or reinvitation. See the
+[offline invariants](invariants.md#offline-and-device-behaviour) for cache limits.
 
 Authentication is Firebase email/password. Invitations are addressed to an exact
 email and require `email_verified == true`; an invitee can read, claim, and

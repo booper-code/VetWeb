@@ -4,7 +4,9 @@
 > preserve dated handoff and verification evidence; do not treat older
 > descriptions as current state. Use the [maintenance status](maintenance/status.md)
 > and [maintenance handbook](maintenance/README.md) for current durable status,
-> the [source-acceptance record](maintenance/acceptance.md) for final integration,
+> the [source-acceptance record](maintenance/acceptance.md) for the locally
+> verified v1 candidate and conditional development freeze, the
+> [continuation plan](maintenance/status.md#continuation-plan) for next steps,
 > and the [production cutover runbook](PRODUCTION-CUTOVER.md) for release gates.
 
 > **Deployment status superseded 2026-12-02.** Use
@@ -21,7 +23,7 @@
 > invariants, status, and approvals, use
 > [`maintenance/README.md`](maintenance/README.md).
 
-**Remaining work for the next chat:** `docs/NEXT-TASKS.md` (actionable list only).
+**Historical backlog at the time of this handoff:** `docs/NEXT-TASKS.md`.
 
 **Latest AI status:** The [Phase 2B offline lab](ASSISTANT-PHASE-2B-RESULTS.md)
 is complete. Deterministic scope extraction matched the scripted fallback on the

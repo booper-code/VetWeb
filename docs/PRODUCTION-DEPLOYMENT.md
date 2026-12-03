@@ -1,7 +1,9 @@
 # VetCloudPro production deployment and recovery
 
-Live state verified 2026-12-02 from `2053920`; release sequence reconciled from
-integrated candidate `d1eb497`. **This is an approval-gated runbook.**
+Live state verified 2026-12-02 from `2053920`. The
+[v1 acceptance record](maintenance/acceptance.md) identifies the locally verified
+application candidate and open source-acceptance gates. **This is an
+approval-gated runbook.**
 Provisioning, live settings, deployments, and data operations below require
 separate approval. Recovery execution is owned by Session 2; do not duplicate
 its backup/restore work. The exact coordinated release is in
@@ -17,9 +19,8 @@ its backup/restore work. The exact coordinated release is in
 | Isolated staging | `vetcloudpro-staging-6f819b`; web app `VetCloudPro Staging Web`; preview `https://vetcloudpro-staging-6f819b--phase3-rehearsal-nt9wadp2.web.app` returns 200 with **Isolated Firebase project**. |
 | Legacy staging | `https://vetcloudpro-staging.jmferrari16.workers.dev` still serves the older shared-backend export (Worker `d8098314…`). Retire or isolate before real records. |
 | Firestore | Deletion protection and PITR enabled. Daily 14-day and weekly 56-day schedules created `2026-12-02T01:01:58Z`; no native backup was listed at `05:14Z`. |
-| Indexes | All repo indexes are live; `consultations(patientId ASC, historySortAt DESC)` is `READY`. |
+| Indexes | `consultations(patientId ASC, historySortAt DESC)` was recorded `READY`. The newer `consultations(status ASC, occurredAt ASC)` index needs production `READY` evidence before frontend cutover. |
 | Rules | Live rules are older than current source; role predicates differ. See the cutover checklist. |
-| Integrated release candidate | `d1eb497` on `staging-acceptance` combines treatment candidate `0353ded`, payroll candidate `4ac6a64` and cutover candidate `cd951a7`. Its acceptance, both prerequisite sign-offs and a green CI run are not recorded here; it is not yet the approved final integrated release commit. |
 | Production build | `build:production` now forces `NEXT_PUBLIC_CSV_IMPORT_RECEIPTS=0`; the previous build could inherit a set value. |
 
 ## Handoff: blockers and next steps
@@ -34,11 +35,10 @@ its backup/restore work. The exact coordinated release is in
   not reopen the A/B/C investigation or expose the service as an unapproved
   workaround; see
   [Cloud Run connectivity decision](CLOUD-RUN-CONNECTIVITY-DECISION.md).
-- **The independent fix acceptances are prerequisites, not assumptions.** The
-   treatment boundary changes from `3b104d8` and payroll regression coverage
-   from `af63fe3` are integrated on `staging-acceptance` over `d1eb497`. Record
-   treatment and payroll acceptance, written clinic accounting-policy approval
-   for closed-period corrections, and green CI for the final SHA.
+- **Formal source acceptance is pending.** Record treatment and payroll
+  sign-offs, separate written clinic accounting-policy approval for closed-period
+  corrections, and green remote CI for the exact application SHA in the
+  [acceptance record](maintenance/acceptance.md).
 - **The trusted service must be rebuilt from that final commit.** The existing
   `00001-khl` image predates both fixes. Do not deploy it or use it as a
   rollback target; rebuild from the accepted commit and record the full digest.
@@ -54,8 +54,8 @@ its backup/restore work. The exact coordinated release is in
 - **Live rules and the deployed image Worker are behind current source.** The
   live rules and Worker predate the owner/member role change. Deploy them from
   the same final integrated release commit as the service and frontend, and
-  coordinate the pending Viewer-invitation migration; the previously missing
-  index is now ready.
+  coordinate the pending Viewer-invitation migration. Record `READY` for the
+  saved-clinical-visits index before frontend cutover.
 - **Legacy shared staging still targets `vetcloudpro`.** The old Cloudflare
    site must be isolated or retired and removed from the production allowlists
    before public invocation or frontend publication. Use the isolated

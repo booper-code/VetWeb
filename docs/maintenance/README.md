@@ -19,15 +19,17 @@ links to the existing runbooks instead of copying them.
    recovery, or live-data operation.
 6. Check [`status.md`](status.md) before describing anything as complete,
    verified, or production-ready.
-7. If preparing final v1 source acceptance, use [`acceptance.md`](acceptance.md).
-   Source acceptance is separate from production deployment approval.
+7. Read [`acceptance.md`](acceptance.md) for the pinned v1 candidate, conditional
+   freeze, evidence and remaining source sign-offs. Use the
+   [continuation plan](status.md#continuation-plan) to pick up outstanding work.
 8. Read [`decisions.md`](decisions.md) before reopening a settled design choice.
 
 ## Source-of-truth order
 
 When documents disagree, use this order and then fix the stale document:
 
-1. **Accepted source code, rules, indexes, and tests** for what the software does.
+1. **Source code, rules, indexes, and tests at the revision in question** for
+   what that revision does.
 2. **Recorded live evidence** (verified state, ruleset IDs, deployment versions,
    test output) for what is actually deployed.
 3. **This handbook** for intent, invariants, and operating procedure.
@@ -49,7 +51,8 @@ deployed.
 | [`production.md`](production.md) | Verified live state, release gates, recovery, approvals, rollback | Authoritative |
 | [`decisions.md`](decisions.md) | Architectural decisions and rationale | Authoritative |
 | [`status.md`](status.md) | Verified / outstanding / deferred matrix and provisional release status | Authoritative |
-| [`acceptance.md`](acceptance.md) | Final v1 source-acceptance record and post-integration documentation checklist | Pending record template |
+| [`acceptance.md`](acceptance.md) | Exact v1 candidate, conditional freeze, integration/review and formal sign-offs | Local evidence recorded; formal acceptance pending |
+| [`verification-v1.md`](verification-v1.md) | Local verification, fictional visual evidence and reproduction commands | Recorded evidence |
 | [`../PRODUCTION-CUTOVER.md`](../PRODUCTION-CUTOVER.md) | Exact coordinated cutover sequence and sign-off table | Runbook |
 | [`../PRODUCTION-DEPLOYMENT.md`](../PRODUCTION-DEPLOYMENT.md) | Artifact build, cost policy, recovery reference | Runbook |
 | [`../RECOVERY-REHEARSAL.md`](../RECOVERY-REHEARSAL.md) | Restore rehearsal evidence and operator runbook | Runbook |
@@ -81,7 +84,7 @@ Use these labels consistently in issues, commits, and handoffs:
 - **Verified** — exercised by the cited automated or recorded live check, on the
   stated environment. Local, emulator, isolated-staging, and production evidence
   are not interchangeable.
-- **Implemented, not yet verified** — present in the accepted source, but not
+- **Implemented, not yet verified** — present in source, but not
   exercised on the environment that matters.
 - **Outstanding gate** — required before real clinic data or production release.
 - **Deferred** — intentionally not built; requires a new decision to start.

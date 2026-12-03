@@ -48,8 +48,10 @@ atomically.
 **Why:** The clinic-side path is the authorization source; the user-side path
 makes the clinic picker efficient without a collection-group scan.
 
-**Consequence:** A partial write is a bug. Rules verify the pairing. Backups and
-migrations must account for the index; the clinic JSON export does not include it.
+**Consequence:** A partial write is a bug. Rules verify the pairing. Connected
+entry independently verifies canonical membership and role; the index is not
+an authorization source. Backups and migrations must account for the index;
+the clinic JSON export does not include it.
 
 **Status:** Settled.
 
@@ -245,8 +247,9 @@ assumed. See [`../RECOVERY-REHEARSAL.md`](../RECOVERY-REHEARSAL.md).
 
 **Decision:** Require explicit owner approval for deployment, rules publication,
 IAM, allowlists, role migration, real data, payroll policy, recovery, spending,
-and destructive cleanup. Keep the overall release status provisional until the
-final product assessment closes.
+and destructive cleanup. The [conditional development freeze](acceptance.md)
+pins the locally verified candidate; formal source acceptance and production
+authorization are separate decisions.
 
 **Why:** The system handles clinic records, money, and payroll. A passing build is
 not authorization, and a local test is not production evidence.

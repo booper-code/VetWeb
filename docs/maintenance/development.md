@@ -62,6 +62,8 @@ demo login is always offline and needs no configuration.
 
 See [`TESTING.md`](../TESTING.md) for each suite's coverage boundaries. The
 table here is a quick index, not a replacement.
+For the pinned v1 baseline, see [recorded results and reproduction
+commands](verification-v1.md) and the [formal acceptance gates](acceptance.md).
 
 ## Choosing checks for a change
 

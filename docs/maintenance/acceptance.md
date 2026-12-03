@@ -1,8 +1,8 @@
 # Final v1 integration acceptance record
 
-> **Record status: PENDING.** This template is not evidence that final integration,
-> CI, review, or sign-off has completed. Fill it only from evidence for the final
-> integrated source revision.
+> **CONDITIONAL GO for development freeze (2026-12-03).** Session 39 integrated
+> and locally verified the candidate below. **Formal source acceptance is
+> pending. Production cutover and real clinic data remain blocked.**
 
 ## Purpose and boundary
 
@@ -10,12 +10,11 @@ Use this record for final v1 **source acceptance**: identifying the integrated
 source snapshot, recording CI for that exact commit, and attaching the required
 treatment and payroll acceptance evidence.
 
-Development freeze acceptance means the named source snapshot is accepted as a
-handoff baseline. It does not permanently freeze development, prohibit later
-changes, establish production readiness, or authorize production deployment. A
-later change to the v1 release candidate before deployment approval requires a
-replacement record for its new integrated commit. This candidate-control rule
-does not freeze future development.
+The conditional freeze pins the locally verified application snapshot for
+handoff and sign-off. Future development may continue separately. A change to
+the v1 application candidate before deployment approval requires a replacement
+record and evidence for the new integrated SHA. The documentation-only handoff
+commit records this evidence; it is not the application SHA under verification.
 
 **Production deployment approval is separate. This record does not authorize
 production deployment.** Deployment, rules/index
@@ -33,14 +32,69 @@ location; record only the minimum result summary needed for durable review.
 
 | Field | Record |
 | --- | --- |
-| Acceptance state | **Pending** — `Pending / Accepted / Rejected / Deferred` |
-| Accepted integration branch | **Pending** |
-| Full integrated commit SHA | **Pending** — record the full 40-character commit SHA; do not infer it from a candidate or abbreviated log |
-| Integration / decision date | **Pending** |
-| Acceptance owner / reviewer | **Pending** |
-| Decision reference (issue, signed record, or equivalent) | **Pending** |
-| Scope accepted and known limitations | **Pending** |
-| Exceptions and rationale | **Pending** — write `None` only after review |
+| Acceptance state | **Pending** — conditional development freeze only |
+| Candidate integration branch | `staging-acceptance` |
+| Full integrated application SHA | `493656f8e32ffa60aed86da0f3b145054ef516f9` |
+| Verified Git tree | `b66991956483b6adc3db32840ea63a52540aa5a2` |
+| Integration / conditional freeze date | 2026-12-03 (Session 39) |
+| Acceptance owner / formal decision reference | Release owner; written decision and evidence references pending |
+| Scope and limitations | Local fictional verification and focused independent review; see [verification evidence](verification-v1.md) and [limitations](#limitations) |
+| Approved production exceptions | None recorded here; Option C remains a recommendation pending written approval |
+
+The integration started from `6a165cf15341d97ac11effc0f61c84fb0676ca0d`.
+The six included branch tips below are ancestors of the application SHA.
+`ff2d511` already includes the daily-use work, so that history was merged once.
+
+| Scope | Included commit |
+| --- | --- |
+| Payroll integrity and Owner-only authorization | `8f921416e336cc56c41ee46097a9b900e4b59771` |
+| Daily-use safeguards | `fd52ab8f8ddd8296b73ff1a6eeb562ec74903aa8` |
+| Logout draft protection | `ff2d511993061430a7e464abcb3ea16dcfdeeaa5` |
+| Staff-facing assessment corrections | `9b62592ca1918d8bbbb1e170ca2aab71fbdb6d9f` |
+| Membership revocation and corrections | `72257ad8a9e104b45b39a6035c53731bc823bf15` |
+| Maintenance handoff preparation | `22203348ee8a82caa9688a75c29961013aec48d1` |
+
+## Independent review and integration corrections
+
+- A fresh reviewer examined `3a6642f..72257ad`. On `72257ad`, 75 marker and
+  mutation-scope tests passed. The corrected harness used the real marker and
+  receipt-recovery modules and showed teardown on storage failure: return to
+  the picker, clear in-memory receipt recovery, reject a late write callback
+  and allow entry to another clinic. The reviewer did not run browser/emulator
+  tests; Session 39 ran those on the integrated candidate.
+- The reviewer found two gaps. **High:** a connected reload could offer or open
+  a clinic using an unmarked stale index before the revocation listener ran.
+  Server rules still denied unauthorized reads and writes, but trusted cached
+  data could appear. **Medium:** a readable but unwritable stored revocation
+  marker could block entry after successful reinvitation. The integration
+  requires server-confirmed canonical membership and role before connected
+  picker/workspace entry, and lets confirmed reinvitation reopen the clinic
+  despite a stale marker. The integrated regressions exercise stale index
+  rejection on fresh connected load, actual invitation acceptance in Chromium,
+  failed marker writes, and another authorized clinic remaining usable offline
+  in read-only mode.
+- Integration conflicts preserved Owner-only payroll and compensation, Members'
+  ordinary clinic operations, roster management and general audit metadata,
+  and explicit unknown historical compensation and unverified opening
+  balances. User-initiated logout protects unsaved drafts; revocation, device
+  clearing and forced invalidation bypass confirmation and invalidate stale work.
+
+## Limitations
+
+- A disconnected device cannot learn new membership revocations. Only trusted
+  devices may enter from cache offline; a known revocation blocks that clinic
+  when its marker is available. Unavailable browser storage can lose a marker
+  on reload or leave an old marker after reinstatement. Connected entry always
+  confirms canonical membership and role with the server.
+- Revocation clears scoped application state and in-memory receipt recovery.
+  Firestore IndexedDB is SDK-managed; revocation is not cache erasure and does
+  not guarantee persisted receipt recovery is removed. See the
+  [offline invariants](invariants.md#offline-and-device-behaviour).
+- Windows local builds, emulators and Chromium exercised fictional data. The
+  final serial browser run passed after earlier fixture races and reconnect
+  timeouts. The production-locked export used placeholder origins. Linux
+  remote CI, exact-candidate hosted rehearsal and live cutover were not verified
+  by Session 39. See [production gates](production.md#release-gates).
 
 Do not mark the source snapshot **Accepted** until CI is green on the exact full
 SHA, the treatment boundary acceptance is recorded, and both payroll review and
@@ -53,30 +107,36 @@ date, and a durable evidence reference. Use `Pending` until evidence exists.
 
 | Evidence item | Required result | Outcome, environment, date, evidence reference |
 | --- | --- | --- |
-| CI for final integrated commit | Green on the **same full SHA** recorded above | **Pending** |
-| Treatment boundary acceptance | Direct client catalog-backed visit creation is rejected when the lot flag is absent, false, and true; the trusted path works in lot mode | **Pending** |
+| Remote CI for the application candidate | Green on the **same full SHA** recorded above | **Pending** — attach workflow run URL and verify its head SHA |
+| Treatment boundary evidence | Direct client catalog-backed visit creation is rejected when the lot flag is absent, false, and true; the trusted path works in lot mode | **Passed locally**, 2026-12-03, Firestore rules and trusted service emulators; see [evidence and commands](verification-v1.md) |
 | Treatment owner/reviewer sign-off | Explicit acceptance of the treatment boundary and its evidence | **Pending** |
 | Payroll owner review | Explicit review acceptance, separate from deployment approval | **Pending** |
 | Clinic accounting-policy approval | Written approval for closed-period corrections; record separately from payroll review | **Pending** |
-| Other agreed source-acceptance checks | Record each agreed check and any skipped check with a reason | **Pending** |
+| Other agreed local checks | Record each agreed check and any skipped check with a reason | 2026-12-03: workflows 102/102; offline browser 17/17 on final serial run; type-check, lint, rules, service, targeted browser suites and builds passed. See [full local evidence](verification-v1.md). |
 
 ## Final decision
 
-- **Source acceptance decision:** **Pending**
-- **Decision date and approving owner:** **Pending**
-- **Unresolved source-acceptance conditions:** **Pending**
-- **Handoff notes for the next maintainer:** **Pending**
+- **Source acceptance decision and date:** **Pending** release-owner decision.
+- **Unresolved conditions:** exact-SHA remote CI, treatment sign-off, payroll
+  sign-off, and separate written clinic accounting-policy approval for
+  closed-period corrections. Record the approver, date, scope and durable
+  evidence reference for each.
+- **Next action:** obtain repository-owner authorization to publish a ref
+  pointing exactly at `493656f8e32ffa60aed86da0f3b145054ef516f9`, then dispatch
+  [Verify application](../../.github/workflows/verify.yml) on that ref. Record
+  the successful run URL and matching head SHA. CI on the documentation commit
+  or on a generated PR merge SHA does not close this gate.
 
 An incomplete row, missing attachment, failed check, or unapproved exception
 keeps source acceptance pending. A local pass is not a live pass, and a CI result
 for a different SHA does not accept this source snapshot.
 
-## After final integration
+## Record the formal decision
 
-Once integration evidence exists:
+Once exact-SHA CI and the required sign-offs are recorded:
 
-1. Complete this record with the accepted full SHA, branch, exact-SHA CI result,
-   required reviews, decision date, and evidence references.
+1. Record the release owner's decision, date, scope and evidence references
+   against the verified application SHA. Keep the documentation commit distinct.
 2. Update [`status.md`](status.md) and the concise status summary in
    [`../../AGENTS.md`](../../AGENTS.md) to match the recorded source-acceptance
    result. Do not infer production readiness from source acceptance.

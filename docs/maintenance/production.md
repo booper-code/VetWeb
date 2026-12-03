@@ -9,10 +9,9 @@ The exact, ordered release procedure is
 [`../PRODUCTION-CUTOVER.md`](../PRODUCTION-CUTOVER.md). This page explains the
 requirements, the current verified state, and who must approve what.
 
-The [final v1 acceptance record](acceptance.md) captures source/CI acceptance for
-the integrated commit. That development handoff baseline is not a permanent
-development freeze and does not authorize production deployment; all production
-gates and approvals below still apply.
+The [v1 acceptance record](acceptance.md) pins the locally verified application
+candidate and its conditional development freeze. Formal source acceptance is
+pending; production cutover has separate gates and written approvals below.
 
 ## Current verified state
 
@@ -34,25 +33,26 @@ state changes without the repository changing.
 | Firestore indexes | Prior evidence recorded the consultation history index as `READY`. The new report index `consultations(status ASC, occurredAt ASC)` is declared in source; live readiness is unverified. |
 | Firestore rules | Live rules are older than current source; role predicates differ |
 | Production build | `build:production` forces receipt history and AI off and excludes appointments and follow-ups per the clinic owner's v1 decision. |
-| Integration lineage | `staging-acceptance` integrates `da25610`, `2e6bf68`, and `bc4d6f8` on `10a3a4c`. The exact approved release SHA and its green CI are still required. |
 | Recovery rehearsal | Local and hosted fictional restores passed; production recovery sign-off is open |
 | CI | Workflow exists with pinned action SHAs; an earlier staging candidate passed, but green CI for the final integrated SHA is not recorded here |
 
 ## Release gates
 
-All gates are blocking unless the release owner records a written exception.
-Group them; do not treat a passing local build as closure.
+Gates are blocking until their required evidence and approvals are recorded.
+Where a gate allows an exception or risk disposition, record it in writing.
 
 ### 1. Release acceptance
 
-- Treatment-boundary fix accepted: direct client rejection with the lot flag
-  absent, false, and true; trusted path works in lot mode.
+- Obtain treatment sign-off. Local emulators verified direct client rejection
+  with the lot flag absent, false, and true and the trusted treatment path in
+  lot mode. Attach exact-candidate hosted rehearsal evidence before cutover.
 - Payroll owner review and written clinic accounting-policy approval for
   closed-period corrections are separate, pending gates.
-- Final integrated SHA recorded, with green CI on that exact SHA.
-- Both prerequisite sign-offs and the completed
-  [source-acceptance record](acceptance.md) attached. Completing it does not by
-  itself approve deployment or close the remaining production gates.
+- Full integrated application SHA is recorded; green remote CI on that exact SHA
+  is pending.
+- Attach the sign-offs, accounting-policy approval, and completed
+  [source-acceptance record](acceptance.md) to the release evidence.
+  Production deployment still requires the remaining gates and approvals.
 
 ### 2. Cloud Run connectivity
 
@@ -96,8 +96,9 @@ Group them; do not treat a passing local build as closure.
 
 ### 5. Recovery
 
-- Recovery is a separate workstream owned by **Session 2**. Consume its recorded
-  sign-off; do not duplicate exports, copies, Auth recovery, or restore drills.
+- Obtain written sign-off from the recovery owner (the workstream historically
+  called **Session 2**); do not duplicate exports, copies, Auth recovery or
+  restore drills. See the [recovery runbook](../RECOVERY-REHEARSAL.md).
 - Required evidence: first native backup `READY`, independent encrypted copy,
   Auth recovery material (UID map and password-hash coverage or an approved reset
   plan), full-bucket R2 copy with verification, successful restore drill, and a
@@ -119,6 +120,16 @@ Group them; do not treat a passing local build as closure.
 - Live signed-URL expiry, live base64 migration, and a physically separate
   browser/device check where the release requires them.
 - Privacy/security/operational review appropriate to real clinic data.
+- Record the release owner's disposition of the trusted-device limits during
+  that review. Offline devices cannot learn new membership revocations. The
+  Firestore SDK manages IndexedDB cache retention; confirmed revocation clears
+  scoped app state and in-memory recovery, without guaranteeing erasure of
+  cached records or persisted recovery data. Unavailable marker storage can
+  lose revocation state on reload or leave stale markers. Connected workspace
+  entry must confirm canonical membership and role with the server even when
+  marker storage fails. Keep memory-only as the default, trusted cache
+  read-only, and verify these behaviors with fictional accounts during isolated
+  rehearsal. See [offline invariants](invariants.md#offline-and-device-behaviour).
 
 ### 7. Pilot activation
 

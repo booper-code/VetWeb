@@ -1,10 +1,12 @@
 # Implementation and release status
 
-**Release status: provisional.** The final product assessment is still underway.
-No statement here is a production-readiness claim.
+**CONDITIONAL GO for development freeze** on the locally verified v1 application
+candidate `493656f8e32ffa60aed86da0f3b145054ef516f9` (`staging-acceptance`).
+Formal source acceptance is **pending** and production cutover is **blocked**.
+See the [acceptance record](acceptance.md) for the decision and evidence.
 
-Last reconciled 2026-12-02. Re-verify live facts before acting; see
-[`production.md`](production.md).
+Source status reconciled 2026-12-03. Production facts are dated separately in
+[`production.md`](production.md); re-verify them before acting.
 
 ## How to read this page
 
@@ -26,7 +28,7 @@ interchangeable. A passing local build does not close a live gate.
 | Invitations and admission | **Verified** for the verified-email rules fix on the then-active ruleset | Live negative and positive checks passed; the fix is deployed in the older ruleset. Current source rules are newer and not live. |
 | Roles and ownership | **Implemented, not verified in production**; transitional | Source normalizes to owner/member; legacy editor/viewer map to member. Live rules lag. `viewer` is currently accepted as writable. Role migration and pending invitations are release gates. |
 | Patients and dossier | **Verified** on emulator, React, and hosted synthetic checks | Profiles, owner snapshots, status, notes, photos, dossier, PDF. No normalized multi-pet owner directory. No complete encounter timeline beyond the implemented visits/labs. |
-| Consultations and treatment visits | **Implemented, not verified in production** | Structured treatment lines, occurred time, actor, appointment link, bounded stock moves, audit. Trusted-service direct-write rejection and lot-mode acceptance are release gates. |
+| Consultations and treatment visits | **Verified locally; sign-off pending** | Structured visits, bounded stock moves and audit. Emulator rules reject direct catalog-backed creation with the lot flag absent, false and true; trusted lot-mode treatment passed locally. |
 | Appointments and follow-ups | **Excluded from production v1 by the clinic owner** | Scheduling remains available in scheduling-enabled builds for staging/QA. The production build disables appointment and follow-up views and reads, including appointment panels in the dossier and end-of-day report. |
 | Inventory catalogue | **Verified** on emulator and browser checks | Visit and checkout pickers load the next catalog page without losing selections or drafts; exercised in Chromium with 51 fictional catalog records. Lot and return history remains available. |
 | Inventory lots and expiry | **Implemented and isolated-verified; not activated in production** | FEFO, receipts, dispensing, returns, held lots, reconciliation, Manila expiry. Production flag is off; trusted service and rules must be live before activation. |
@@ -34,12 +36,12 @@ interchangeable. A passing local build does not close a live gate.
 | Payroll | **Implemented; release gates open** | Owners and Members can manage the staff roster. Pay profiles, periods, approvals, payout limits, compensation snapshots, hash-chained ledger, advances, payouts, reversals, and corrections are Owner-only. Payroll review and written accounting-policy approval are pending. |
 | Audit | **Implemented metadata protocol; hosted checkpoints deferred** | Owners and Members can read general audit metadata. Immutable head/event records, emulator tests, external Ed25519 checkpoint rehearsal. No clinical-content snapshots. Project admins can bypass rules. |
 | Patient images | **Implemented; live Worker lags source** | Private R2, signed URLs, membership checks, upload hardening, deletion disabled. Full-bucket recovery, orphan cleanup, strict quotas, live expiry, and live base64 migration are open. |
-| Offline / PWA | **Implemented and locally verified; no write queue** | Public shell, trusted-device read cache, memory-only default, cross-tab clear. Not a physically separate-device or real-outage proof. |
+| Offline / PWA | **Implemented and locally verified; no write queue** | Public shell, trusted-device read cache, memory-only default, cross-tab clear and server-confirmed connected entry. Offline revocation, marker persistence and SDK cache retention limits remain; see [offline invariants](invariants.md#offline-and-device-behaviour). |
 | Backup and export | **Partially verified** | Clinic JSON v2, referenced-image tools, full-bucket R2 tool and offline verifier, hosted fictional restore. No in-app restore. Production recovery sign-off is open. |
 | AI and assistant | **Implemented locally; live clinical AI deferred** | Provider-agnostic settings, connection test, deterministic assistant/briefing, demo-only lab analysis. No hosted model call or execution path. Production build locks AI off. |
 | Reports | **Partial** | Saved clinical visits are reported by actual Manila visit day, including walk-ins. Drafts and legacy records without an actual visit timestamp are excluded. The new composite index requires production `READY` evidence. |
-| CI | **Workflow present; final SHA not proven** | `.github/workflows/verify.yml` runs credential-free tests and builds. An earlier staging candidate passed; green CI for the final integrated SHA is pending. |
-| Final v1 source acceptance | **Pending** | Complete the [acceptance record](acceptance.md) only after final integration and evidence for that exact SHA. Source acceptance is not production deployment approval. |
+| CI | **Exact-SHA remote run pending** | `Verify application` runs credential-free tests and builds. Local passes and earlier CI do not close the gate for this candidate. |
+| Final v1 source acceptance | **Pending** | The [acceptance record](acceptance.md) contains local evidence. Exact-SHA remote CI, treatment and payroll sign-offs, and written clinic accounting-policy approval remain open. |
 | Production deployment | **Not production-ready** | Pilot hostname not serving; Cloud Run origin placeholder; rules/Worker behind source; legacy staging shares the production backend; recovery sign-off open. |
 
 ## Verified implementation highlights
@@ -74,10 +76,8 @@ above:
 Blocking until closed and signed off. See
 [`production.md`](production.md#release-gates) for the full list and owners.
 
-1. Final integrated SHA, green CI on that exact SHA, treatment acceptance,
-   payroll acceptance, and written accounting-policy approval. Record source
-   acceptance in [`acceptance.md`](acceptance.md); this does not authorize
-   production deployment.
+1. Formal source acceptance for the pinned SHA, with green remote CI, treatment
+   and payroll sign-offs, and written clinic accounting-policy approval.
 2. Cloud Run connectivity exception (Option C) and a service rebuilt from the
    accepted commit.
 3. Pilot frontend deployment; Cloud Run origin no longer a placeholder.
@@ -94,7 +94,30 @@ Blocking until closed and signed off. See
    policy.
 10. Live signed-URL expiry, live base64 migration, and any required physically
     separate device check.
-11. Privacy/security/operational review appropriate to real clinic data.
+11. Privacy/security/operational review appropriate to real clinic data,
+    including documented disposition of trusted-device revocation/cache limits.
+12. Written authorization for live changes, fictional pilot activation and smoke
+    checks, monitoring/rollback, and separate sign-off before real clinic data.
+
+## Continuation plan
+
+1. **Formal source acceptance.** First obtain repository-owner authorization
+   to publish a ref at the [exact application SHA](acceptance.md#source-acceptance)
+   and dispatch `Verify application` on it. Attach the green run and matching
+   head SHA to the acceptance record; collect treatment and payroll sign-offs
+   and the separate written clinic accounting-policy approval. Record the
+   release owner's decision when those conditions are met.
+2. **Production preparation.** Review the [release gates](production.md#release-gates),
+   obtain the recovery owner's independently recorded sign-off, prepare matching
+   artifacts and an isolated fictional rehearsal, and record the security,
+   offline/cache, image, cost and rollback decisions still needed for cutover.
+3. **Production authorization.** Obtain the written Option C exception and
+   approvals for each live change. Follow the
+   [ordered cutover](../PRODUCTION-CUTOVER.md), verify the disposable pilot and
+   obtain separate approval before admitting any real clinic records.
+4. **Future maintenance.** Use the [development guide](development.md) for scoped
+   change branches and update evidence with each change. Keep optional features
+   deferred; if the v1 application candidate changes, re-pin and verify its SHA.
 
 ## Deferred functionality
 

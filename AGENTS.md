@@ -12,9 +12,9 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 VetCloudPro is a multi-clinic veterinary practice-management web app. It handles
 patient records, consultations, appointments, inventory and lots, billing,
-payroll, audit, images, exports, and an offline demo. It is a **pilot candidate**,
-not a production-ready clinic system. The final product assessment is still
-underway, so the release status is **provisional**.
+payroll, audit, images, exports, and an offline demo. The locally verified v1
+pilot candidate has a **CONDITIONAL GO for development freeze**. Formal source
+acceptance remains pending and production cutover is blocked.
 
 This file is the common entry point for any engineer or coding agent, using any
 editor, model, or harness. Read it, then follow the links for detail. Nothing here
@@ -75,12 +75,13 @@ If a document is stale, fix it in the same change.
   billing, payroll, audit metadata, image service, offline shell, and fictional
   restore rehearsals. Environment and limits matter; see
   [`status.md`](docs/maintenance/status.md).
-- **Outstanding production gates:** final integrated SHA and green CI, treatment
-  and payroll sign-offs, Cloud Run connectivity exception, pilot frontend and
-  origin, aligned rules/Worker/service, legacy staging isolation, recovery
-  sign-off, the saved-clinical-visits Firestore index, real verification email,
-  quotas/orphan cleanup, and security review. The source-acceptance record is
-  pending; completing it does not authorize production deployment.
+- **Formal source acceptance pending:** exact-SHA remote CI, treatment and
+  payroll sign-offs, and written clinic accounting-policy approval. See the
+  [candidate and local evidence](docs/maintenance/acceptance.md).
+- **Production cutover blocked:** separate
+  [release gates](docs/maintenance/production.md#release-gates) and written
+  approvals apply. Follow the
+  [continuation plan](docs/maintenance/status.md#continuation-plan).
 - **Deferred:** clinical AI, live assistant execution, offline write queue,
   in-app restore, account deletion, receipt history in the pilot, configurable
   clinic timezone, advanced reporting, MFA, and R2 deletion.
@@ -149,8 +150,3 @@ Any capable coding agent, editor, or model may maintain this project. Do not add
 workflows, prompts, file formats, or commands that require a specific vendor,
 model, or harness. Harness-specific preferences belong in untracked local
 configuration, not in project documentation.
-
-The former project note “when delegating to Hy4 Flash, use its high thinking
-variant” is retained only as an optional local preference: if that model is
-chosen, prefer its stronger reasoning variant. It is not a project requirement,
-and no documentation or workflow may depend on it.

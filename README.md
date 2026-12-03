@@ -1,8 +1,8 @@
 # VetCloudPro
 
 VetCloudPro is a multi-clinic veterinary practice-management web application.
-It is a pilot candidate, not a production-ready clinic system; the release status
-is provisional.
+The locally verified v1 pilot candidate has a **CONDITIONAL GO for development
+freeze**. Formal source acceptance is pending and production cutover is blocked.
 
 - **Start here:** [`AGENTS.md`](AGENTS.md)
 - **Maintainer onboarding:** [maintenance handbook](docs/maintenance/README.md)
@@ -10,7 +10,8 @@ is provisional.
 - **Invariants:** [`docs/maintenance/invariants.md`](docs/maintenance/invariants.md)
 - **Development and tests:** [`docs/maintenance/development.md`](docs/maintenance/development.md)
 - **Production and recovery:** [`docs/maintenance/production.md`](docs/maintenance/production.md)
-- **Status:** [`docs/maintenance/status.md`](docs/maintenance/status.md)
+- **Status and next steps:** [`docs/maintenance/status.md`](docs/maintenance/status.md)
+- **v1 candidate and acceptance evidence:** [`docs/maintenance/acceptance.md`](docs/maintenance/acceptance.md)
 
 The section below is the original `create-next-app` boilerplate, retained for
 history. It is not the deployment model for this project: VetCloudPro ships as a

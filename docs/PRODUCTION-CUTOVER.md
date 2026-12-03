@@ -1,16 +1,15 @@
 # Production pilot cutover checklist
 
-**Status:** blocked pending the gates below. Reconciled 2026-12-02 for the
-`staging-acceptance` candidate integrating `da25610`, `2e6bf68`, and `bc4d6f8`
-on `10a3a4c`. This checklist coordinates
-the rebuilt trusted Cloud Run service and the approved pilot frontend; it is
-not an execution authorization.
+**Status: blocked.** The [locally verified v1 candidate](maintenance/acceptance.md)
+has a **CONDITIONAL GO for development freeze** as of 2026-12-03. Formal source
+acceptance and production authorization remain pending. The live facts below
+are the recorded 2026-12-02 baseline.
 
 ## Ownership and guardrails
 
-- **Recovery is owned by Session 2.** Consume Session 2's recorded sign-off. Do
-  not run duplicate exports, independent copies, Auth recovery work or restore
-  drills from this checklist.
+- **Recovery has a separate owner** (workstream historically called Session 2).
+  Obtain the recovery owner's written sign-off. Do not run duplicate exports,
+  independent copies, Auth recovery work or restore drills from this checklist.
 - Record the approved release window and separate approval for each live change,
   including staging retirement, service/Worker/rules deployment, role migration,
   allowlist changes and IAM. Option C requires its own written exception.
@@ -38,7 +37,6 @@ not an execution authorization.
 | Firestore indexes | Prior evidence recorded `consultations(patientId ASC, historySortAt DESC)` as `READY`. The new `consultations(status ASC, occurredAt ASC)` index is declared in source; production readiness has not been verified. |
 | Firestore rules | Live rules are older than current source; live `canEditRole` is owner/editor and live `isClinicMember` is owner/editor/viewer, while current source uses owner/member/editor/viewer. |
 | Production build scope | The clinic owner excluded appointment and follow-up scheduling from production v1. `build:production` disables scheduling and AI, clears the assistant-tools URL, and forces `NEXT_PUBLIC_CSV_IMPORT_RECEIPTS=0`. Saved visits and pending billing remain in the report. |
-| Integrated release candidate | `10a3a4c` carries the treatment boundary delta from `3b104d8`, independent payroll coverage from `af63fe3`, and full-bucket R2 recovery tooling. The current candidate adds the handbook and the billing, reporting and clinical usability changes. Treatment and payroll sign-offs and green CI for the final SHA are pending. |
 
 ### Prior isolated authorization rehearsals
 
@@ -84,9 +82,10 @@ not acceptance of the independent treatment and payroll candidates below.
     `4ac6a64` candidate behavior is retained and `af63fe3` adds independent
     regression coverage. Require the payroll owner's review and written clinic
     accounting-policy approval for closed-period corrections.
-11. **The integrated candidate still requires release acceptance.** Record
-     the full approved SHA, green CI, and the prerequisite sign-offs before
-     treating it as the release source.
+11. **The integrated candidate still requires formal source acceptance.** Attach
+     the exact-SHA remote CI result, treatment and payroll sign-offs, and separate
+     written clinic accounting-policy approval to the
+     [acceptance record](maintenance/acceptance.md).
 12. **Saved clinical visits needs the new Firestore index.** After separate
     approval, publish the matching index and record `READY` for
     `consultations(status ASC, occurredAt ASC)` before pilot frontend cutover.
@@ -148,6 +147,11 @@ do not continue to the next step.
 - [ ] Rehearse with fictional records: report saved visits by actual Manila visit
       day and review a pending charge directly in patient Billing. Verify draft
       protection and catalog paging in both visit recording and manual checkout.
+- [ ] Rehearse membership removal, connected reload with a stale picker index and
+      reinvitation. Verify the server confirms canonical membership and role
+      before connected workspace entry, including with unavailable marker
+      storage. Record the owner disposition of the
+      [trusted-device limitations](maintenance/production.md#6-security-and-operations).
 
 ### 3. Isolate or retire legacy shared staging
 
@@ -273,6 +277,10 @@ do not continue to the next step.
       revision/digest, Worker version, ruleset, indexes, the two prerequisite
       acceptances, Session 2 recovery sign-off, legacy-isolation evidence and
       verification timestamp.
+- [ ] Record closure or written disposition for the remaining
+      [security and operations gates](maintenance/production.md#6-security-and-operations),
+      including historical key revocation, quota and orphan handling, external
+      image-host policy and trusted-device limits.
 - [ ] Before admitting real records, require recorded release-owner sign-off
       and the lot flag on each approved pilot clinic. Keep a clinic closed to
       treatment if activation or verification fails.
@@ -300,8 +308,9 @@ do not continue to the next step.
 | --- | --- | --- | --- |
 | Recovery | Session 2 | Recorded recovery sign-off | |
 | Legacy non-lot treatment fix acceptance | Treatment owner/reviewer | Candidate acceptance, trusted-service and direct-write rejection tests | |
-| Final payroll review acceptance | Payroll owner/clinic | Review acceptance and accounting-policy approval | |
-| Final integrated release commit | Release owner | Completed [source-acceptance record](maintenance/acceptance.md): full SHA, green CI on that SHA, both prerequisite sign-offs. This does not approve deployment. | |
+| Final payroll review acceptance | Payroll owner/reviewer | Written review sign-off | |
+| Clinic accounting policy | Clinic owner + payroll reviewer | Written approval for closed-period corrections | |
+| Final integrated release commit | Release owner | Completed [source-acceptance record](maintenance/acceptance.md): full SHA, green remote CI on that SHA, both sign-offs and accounting-policy approval | |
 | Cloud Run connectivity | Cloud/backend owner | Written exception, 403/401/204 and authorized-call evidence | |
 | Rules and role migration | Data/backend owner | Ruleset ID, role tests, reissued invitations | |
 | Saved clinical visits index | Data/backend owner | Approved publication and `READY` evidence before frontend cutover | |
