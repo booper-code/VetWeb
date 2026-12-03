@@ -50,14 +50,14 @@ function BatchRow({ label, quantity, purchasedOn, expiresOn, onRemove, expiryLab
   children?: ReactNode;
 }) {
   return (
-    <li className="rounded-xl border border-outline-soft bg-panel-subtle p-3">
+    <li className="rounded-[11px] border border-line bg-soft p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <p className="break-words text-sm font-bold text-content-heading">{label}</p>
+          <p className="break-words text-sm font-bold text-ink">{label}</p>
           {edit}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <span className="rounded-full bg-panel-raised px-2.5 py-1 text-xs font-bold text-content-heading">
+          <span className="vc-badge">
             {quantity} {quantity === 1 ? 'unit' : 'units'}
           </span>
           {held && <span className="vc-badge vc-badge-amber">On hold</span>}
@@ -71,12 +71,12 @@ function BatchRow({ label, quantity, purchasedOn, expiresOn, onRemove, expiryLab
       </div>
       <dl className="mt-2 grid grid-cols-2 gap-3 text-sm">
         <div>
-          <dt className="text-xs text-content-hint">Purchase date</dt>
-          <dd className="mt-0.5 font-medium text-content-copy"><BatchDate value={purchasedOn} /></dd>
+          <dt className="text-xs text-muted">Purchase date</dt>
+          <dd className="mt-0.5 font-medium text-ink"><BatchDate value={purchasedOn} /></dd>
         </div>
         <div>
-          <dt className="text-xs text-content-hint">Expiry date</dt>
-          <dd className="mt-0.5 font-medium text-content-copy">{expiryLabel ?? <BatchDate value={expiresOn} />}</dd>
+          <dt className="text-xs text-muted">Expiry date</dt>
+          <dd className="mt-0.5 font-medium text-ink">{expiryLabel ?? <BatchDate value={expiresOn} />}</dd>
         </div>
       </dl>
       {children}
@@ -262,14 +262,14 @@ export function InventoryBatchPreview({ item, live }: { item: InventoryItem; liv
   let deliveryNumber = 0;
 
   return (
-    <section aria-label="Stock batches" className="space-y-4 rounded-2xl border border-outline-soft bg-panel p-5 shadow-sm">
+    <section aria-label="Stock batches" className="vc-card vc-section">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="flex items-center gap-2 font-bold text-content-heading">
+        <h3 className="daybook-directory-heading flex items-center gap-2">
           <Layers className="h-4 w-4 text-brand-text" aria-hidden="true" /> Stock batches
         </h3>
-        {!live && <span className="rounded-full bg-panel-raised px-2.5 py-1 text-xs font-bold text-content-copy">UI preview</span>}
+        {!live && <span className="vc-badge">UI preview</span>}
       </div>
-      <p className="text-sm text-content-hint">
+      <p className="text-sm text-muted">
         Keep each delivery’s quantity, purchase date, and expiry date together.
         {!live && ' Preview batches reset when you leave this view and never update the catalog.'}
       </p>
@@ -295,7 +295,7 @@ export function InventoryBatchPreview({ item, live }: { item: InventoryItem; liv
             held={lot.held}
             edit={live.canEdit && <button type="button" aria-label={`Edit ${label}`} aria-expanded={!!reviewed}
               disabled={!!pending || lotsRevision !== revision}
-              className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-xs font-medium text-content-copy hover:bg-panel-raised disabled:opacity-50"
+              className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-xs font-medium text-ink hover:bg-panel-raised disabled:opacity-50"
               onClick={() => {
                 setAdding(false);
                 setNoExpiry(lot.expiry.kind === 'none');
@@ -304,7 +304,7 @@ export function InventoryBatchPreview({ item, live }: { item: InventoryItem; liv
               <Pencil className="h-3 w-3" aria-hidden="true" /> Edit
             </button>}>
             {editor && reviewed && live.canEdit && <form key={`${lot.id}:${editor.revision}`} onSubmit={reconcile}
-              aria-label="Edit stock batch" className="mt-3 space-y-2 border-t border-outline-soft pt-3 text-sm">
+              aria-label="Edit stock batch" className="mt-3 space-y-2 border-t border-line pt-3 text-sm">
               {adjustmentStale && <p role="alert">The stock changed. Review the current lot and count again before saving.</p>}
               <fieldset disabled={!!pending || saving || adjustmentStale} className="space-y-2">
                 <div className="grid gap-2 sm:grid-cols-2">
@@ -325,7 +325,7 @@ export function InventoryBatchPreview({ item, live }: { item: InventoryItem; liv
                     : <label><input type="checkbox" name="held" defaultChecked={reviewed.held ?? !!reviewed.legacyExpiry} /> Keep on hold</label>}
                 </div>
                 <label className="block">Reason <input className="vc-input w-full" name="reason" maxLength={500} pattern={'.*\\S.*'} required /></label>
-                {!canDelete && <p className="text-xs text-content-hint">This batch must stay on record. Use an adjustment to correct its count.</p>}
+                {!canDelete && <p className="text-xs text-muted">This batch must stay on record. Use an adjustment to correct its count.</p>}
                 <div className="flex flex-wrap items-center justify-end gap-2">
                   {canDelete && <button type="button" className="vc-btn mr-auto text-danger-text-deep"
                     onClick={event => deleteBatch(event.currentTarget.form, label)}>
@@ -345,34 +345,34 @@ export function InventoryBatchPreview({ item, live }: { item: InventoryItem; liv
           ))}
         </>}
       </ul>
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-outline-soft pt-4">
-        <p role="status" className="text-sm font-bold text-content-heading">{live ? `On hand: ${item.stock}` : `Preview total: ${previewTotal}`} {(live ? item.stock : previewTotal) === 1 ? 'unit' : 'units'}</p>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
+        <p role="status" className="text-sm font-bold text-ink">{live ? `On hand: ${item.stock}` : `Preview total: ${previewTotal}`} {(live ? item.stock : previewTotal) === 1 ? 'unit' : 'units'}</p>
         {!item.inventoryRetired && !adding && (!live || live.canEdit) && <button type="button" disabled={!!pending}
           onClick={() => { setAdjustment(null); setNoExpiry(false); setAdding(true); }} className="vc-btn">
           <Plus className="h-4 w-4" aria-hidden="true" /> {live ? 'Receive stock' : 'Receive stock (preview)'}
         </button>}
       </div>
       {adding && (
-        <form aria-label={live ? 'Receive stock' : 'Receive stock preview'} onSubmit={addBatch} className="space-y-3 rounded-xl border border-outline-soft bg-panel-subtle p-3">
+        <form aria-label={live ? 'Receive stock' : 'Receive stock preview'} onSubmit={addBatch} className="space-y-3 rounded-xl border border-line bg-soft p-3">
           <fieldset disabled={!!pending || saving || (!!live && !live.canEdit)} className="space-y-3">
-          <p className="text-sm font-bold text-content-heading">New stock batch</p>
+          <p className="text-sm font-bold text-ink">New stock batch</p>
           <div className="grid gap-3 sm:grid-cols-3">
-            <label className="block min-w-0 text-xs font-bold text-content-copy">
+            <label className="vc-label min-w-0">
               Quantity
-              <input name="quantity" type="number" min="1" step="1" required className="vc-input mt-1 w-full min-w-0" />
+              <input name="quantity" type="number" min="1" step="1" required className="vc-input tabular-nums" />
             </label>
-            <label className="block min-w-0 text-xs font-bold text-content-copy">
+            <label className="vc-label min-w-0">
               Purchase date
-              <input name="purchasedOn" type="date" min="0001-01-01" max="9999-12-31" className="vc-input mt-1 w-full min-w-0" />
+              <input name="purchasedOn" type="date" min="0001-01-01" max="9999-12-31" className="vc-input" />
             </label>
-            <label className="block min-w-0 text-xs font-bold text-content-copy">
+            <label className="vc-label min-w-0">
               Expiry date
-              <input name="expiresOn" type="date" disabled={noExpiry} min="0001-01-01" max="9999-12-31" className="vc-input mt-1 w-full min-w-0" />
+              <input name="expiresOn" type="date" disabled={noExpiry} min="0001-01-01" max="9999-12-31" className="vc-input" />
             </label>
           </div>
           {live && <label className="block text-sm"><input type="checkbox" name="noExpiry" checked={noExpiry}
             onChange={event => setNoExpiry(event.target.checked)} /> This stock does not expire</label>}
-          <p className="text-xs text-content-hint">Leave a date blank if it isn’t recorded.</p>
+          <p className="text-xs text-muted">Leave a date blank if it isn’t recorded.</p>
           <div className="flex flex-wrap justify-end gap-2">
             <button type="button" onClick={() => { setAdding(false); setNoExpiry(false); }} className="vc-btn">Cancel</button>
             <button type="submit" className="vc-btn vc-btn-primary">{live ? 'Save receipt' : 'Add to preview'}</button>
