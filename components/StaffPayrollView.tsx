@@ -7,7 +7,6 @@ import {
   Briefcase,
   CalendarRange,
   CheckCircle2,
-  ChevronDown,
   Loader2,
   PlusCircle,
   ShieldCheck,
@@ -759,20 +758,21 @@ export const StaffPayrollView = ({
 
   if (isLoading) {
     return (
-      <div className="py-20 flex items-center justify-center gap-3 text-content-hint">
-        <Loader2 className="w-5 h-5 animate-spin text-brand-text" /> Loading staff records…
+      <div className="flex items-center justify-center gap-3 py-20 text-muted">
+        <Loader2 className="h-5 w-5 animate-spin text-brand-text" /> Loading staff records…
       </div>
     );
   }
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+      <div className="vc-page-heading">
         <div>
-          <h2 ref={payrollHeading} tabIndex={-1} className="text-2xl font-bold text-content-heading">
+          <div className="vc-kicker">Clinic operations / People</div>
+          <h1 ref={payrollHeading} tabIndex={-1}>
             {canManagePayroll || isDemo ? 'Staff & Payroll' : 'Staff'}
-          </h2>
-          <p className="text-content-hint font-medium">
+          </h1>
+          <p>
             {clinicName || 'Clinic'} {canManagePayroll
               ? 'roster, pay rates, advances, and an append-only payroll ledger.'
               : isDemo ? 'roster. Payroll history needs a real clinic.'
@@ -780,13 +780,15 @@ export const StaffPayrollView = ({
           </p>
         </div>
         {canEditRoster && (
-          <button
-            type="button"
-            onClick={() => openStaffForm()}
-            className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white hover:bg-slate-800"
-          >
-            <PlusCircle className="w-4 h-4" /> Add staff
-          </button>
+          <div className="vc-lead-action">
+            <button
+              type="button"
+              onClick={() => openStaffForm()}
+              className="vc-btn vc-btn-primary w-full"
+            >
+              <PlusCircle className="h-4 w-4" /> Add staff
+            </button>
+          </div>
         )}
       </div>
 
@@ -799,99 +801,110 @@ export const StaffPayrollView = ({
       {review && <dialog
         ref={reviewDialog}
         aria-labelledby="payroll-review-title"
-        className="fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-auto rounded-2xl border border-outline-soft bg-panel p-5 text-content-copy shadow-xl backdrop:bg-black/50"
+        className="daybook-dialog fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-hidden p-0 text-ink shadow-2xl"
         onCancel={event => {
           event.preventDefault();
           if (!reviewBusy.current) closeReview();
         }}
       >
-        <div className="space-y-4">
-          <h3 id="payroll-review-title" className="text-lg font-bold text-content-heading">
-            {review.kind === 'limit' ? 'Review payout limit'
-              : review.closedPeriodCorrection ? 'Correct closed-period payout' : 'Review salary payout'}
-          </h3>
-          <p className="break-words"><strong>{review.member.name}</strong>{review.member.position && ` · ${review.member.position}`}</p>
-          <p className="text-sm">Payroll period: <strong>{review.period.startDate} to {review.period.endDate}</strong></p>
-          <p className="vc-note">{review.kind === 'limit'
-            ? 'Approval reserves any advance deduction. The first confirmed payout applies it to the ledger.'
-            : review.closedPeriodCorrection
-              ? 'This settles only the amount reopened by a reversed payout. The period stays closed and valid installments are unchanged.'
-              : 'Confirming records this payout in the payroll ledger. It does not send money.'}</p>
-          {review.kind === 'limit' && review.outstandingMinor > 0 && <label className="block">
-            <span className="vc-label">Advance deduction (PHP)</span>
-            <input type="text" inputMode="decimal" className="vc-input" value={deductionAmount}
-              disabled={isWorking || retryReview} onChange={event => setDeductionAmount(event.target.value)} />
-            <span className="vc-note">{currency(review.outstandingMinor / 100)} available after other approved reservations.</span>
-          </label>}
-          {review.kind === 'limit' && review.availableMinor > 0 && <div className="space-y-1">
-            <label htmlFor="payroll-reconcile-amount" className="vc-label">Older payouts assigned to this period (PHP)</label>
-            <input id="payroll-reconcile-amount" type="text" inputMode="decimal" className="vc-input" value={reconciledAmount}
-              disabled={isWorking || retryReview} aria-invalid={!!invalidReconciliation} aria-describedby="payroll-reconcile-hint"
-              onChange={event => setReconciledAmount(event.target.value)} />
-            <span id="payroll-reconcile-hint" className="vc-note">
-              {invalidReconciliation
-                ? `Enter a non-negative amount up to ${currency(Math.min(review.availableMinor, reviewRemaining) / 100)} with at most two decimal places.`
-                : `${currency(review.availableMinor / 100)} in older payouts is unassigned. Enter 0 if none belongs to this period.`}
-            </span>
-          </div>}
-          <dl className="space-y-1 rounded-xl bg-panel-subtle p-3 text-sm">
-            <div className="flex flex-wrap justify-between gap-x-3">
-              <dt>{review.kind === 'limit' ? 'Proposed cash limit' : 'Approved cash limit'}</dt>
-              <dd>{invalidReconciliation ? '—' : currency((review.approvedMinor - (deductionMinor ?? 0)) / 100)}</dd>
+        <div className="flex max-h-[calc(100dvh-2rem)] flex-col">
+          <header className="shrink-0 border-b border-line px-5 py-4">
+            <div className="vc-kicker">Payroll review</div>
+            <h3 id="payroll-review-title" className="text-xl font-bold text-ink">
+              {review.kind === 'limit' ? 'Review payout limit'
+                : review.closedPeriodCorrection ? 'Correct closed-period payout' : 'Review salary payout'}
+            </h3>
+          </header>
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
+            <div className="daybook-identity">
+              <p className="break-words font-bold text-ink">{review.member.name}</p>
+              <p className="text-xs text-muted">{review.member.position || 'Position not recorded'}</p>
             </div>
-            {review.kind === 'payout' && pendingPayrollDeduction(review) > 0 && <div className="flex justify-between">
-              <dt>Advance deduction posted with this payout</dt><dd>{currency(pendingPayrollDeduction(review) / 100)}</dd>
+            <p className="text-sm">Payroll period: <strong>{review.period.startDate} to {review.period.endDate}</strong></p>
+            <p className="vc-note">{review.kind === 'limit'
+              ? 'Approval reserves any advance deduction. The first confirmed payout applies it to the ledger.'
+              : review.closedPeriodCorrection
+                ? 'This settles only the amount reopened by a reversed payout. The period stays closed and valid installments are unchanged.'
+                : 'Confirming records this payout in the payroll ledger. It does not send money.'}</p>
+            {review.kind === 'limit' && review.outstandingMinor > 0 && <label className="vc-label">
+              Advance deduction (PHP)
+              <input type="text" inputMode="decimal" className="vc-input" value={deductionAmount}
+                disabled={isWorking || retryReview} onChange={event => setDeductionAmount(event.target.value)} />
+              <span className="vc-note">{currency(review.outstandingMinor / 100)} available after other approved reservations.</span>
+            </label>}
+            {review.kind === 'limit' && review.availableMinor > 0 && <div className="space-y-1">
+              <label htmlFor="payroll-reconcile-amount" className="vc-label">Older payouts assigned to this period (PHP)</label>
+              <input id="payroll-reconcile-amount" type="text" inputMode="decimal" className="vc-input" value={reconciledAmount}
+                disabled={isWorking || retryReview} aria-invalid={!!invalidReconciliation} aria-describedby="payroll-reconcile-hint"
+                onChange={event => setReconciledAmount(event.target.value)} />
+              <span id="payroll-reconcile-hint" className="vc-note">
+                {invalidReconciliation
+                  ? `Enter a non-negative amount up to ${currency(Math.min(review.availableMinor, reviewRemaining) / 100)} with at most two decimal places.`
+                  : `${currency(review.availableMinor / 100)} in older payouts is unassigned. Enter 0 if none belongs to this period.`}
+              </span>
             </div>}
-            <div className="flex flex-wrap justify-between gap-x-3">
-              <dt>Already paid</dt><dd>{invalidReconciliation ? '—' : currency((review.paidMinor + (reconciledMinor ?? 0)) / 100)}</dd>
-            </div>
-            {review.kind === 'payout' && <>
-              <div className="flex flex-wrap justify-between gap-x-3">
-                <dt>Remaining before payout</dt><dd>{currency(reviewRemaining / 100)}</dd>
+            <dl className="space-y-1 rounded-xl border border-line bg-panel-subtle p-3 text-sm">
+              <div className="flex items-start justify-between gap-x-3">
+                <dt>{review.kind === 'limit' ? 'Proposed cash limit' : 'Approved cash limit'}</dt>
+                <dd className="shrink-0 whitespace-nowrap text-right tabular-nums">{invalidReconciliation ? '—' : currency((review.approvedMinor - (deductionMinor ?? 0)) / 100)}</dd>
               </div>
-              <div className="flex flex-wrap justify-between gap-x-3">
-                <dt>Requested payout</dt><dd>{currency(review.requestedMinor / 100)}</dd>
+              {review.kind === 'payout' && pendingPayrollDeduction(review) > 0 && <div className="flex items-start justify-between gap-x-3">
+                <dt>Advance deduction posted with this payout</dt><dd className="shrink-0 whitespace-nowrap text-right tabular-nums">{currency(pendingPayrollDeduction(review) / 100)}</dd>
+              </div>}
+              <div className="flex items-start justify-between gap-x-3">
+                <dt>Already paid</dt><dd className="shrink-0 whitespace-nowrap text-right tabular-nums">{invalidReconciliation ? '—' : currency((review.paidMinor + (reconciledMinor ?? 0)) / 100)}</dd>
               </div>
-            </>}
-            <div className="flex flex-wrap justify-between gap-x-3 font-semibold">
-              <dt>{review.kind === 'payout' ? 'Remaining after payout' : 'Remaining after approval'}</dt>
-              <dd>{invalidReconciliation ? '—' : currency((reviewRemaining - (review.kind === 'payout' ? review.requestedMinor : reconciledMinor ?? 0)) / 100)}</dd>
+              {review.kind === 'payout' && <>
+                <div className="flex items-start justify-between gap-x-3">
+                  <dt>Remaining before payout</dt><dd className="shrink-0 whitespace-nowrap text-right tabular-nums">{currency(reviewRemaining / 100)}</dd>
+                </div>
+                <div className="flex items-start justify-between gap-x-3">
+                  <dt>Requested payout</dt><dd className="shrink-0 whitespace-nowrap text-right tabular-nums">{currency(review.requestedMinor / 100)}</dd>
+                </div>
+              </>}
+              <div className="flex items-start justify-between gap-x-3 border-t border-line pt-1 font-semibold">
+                <dt>{review.kind === 'payout' ? 'Remaining after payout' : 'Remaining after approval'}</dt>
+                <dd className="shrink-0 whitespace-nowrap text-right tabular-nums">{invalidReconciliation ? '—' : currency((reviewRemaining - (review.kind === 'payout' ? review.requestedMinor : reconciledMinor ?? 0)) / 100)}</dd>
+              </div>
+            </dl>
+            {!isWorking && (reviewError || staleReview) && <p role="alert" className="text-sm text-danger-text">
+              {reviewError || 'Payroll amounts or access changed. Cancel and review the latest figures before confirming. Reopen Staff & Payroll to refresh if needed.'}
+            </p>}
+            {isWorking && <p role="status" className="vc-note">Saving payroll review…</p>}
+            <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:flex-wrap">
+              <button ref={reviewCancel} type="button" className="vc-btn flex-1 sm:flex-none" disabled={isWorking} onClick={closeReview}>Cancel</button>
+              <button type="button" className="vc-btn vc-btn-primary flex-1 sm:flex-none"
+                disabled={isWorking || !!invalidReconciliation || (!retryReview && (!!staleReview || !!reviewError))} onClick={confirmReview}>
+                {retryReview ? 'Retry same review' : review.kind === 'limit' ? 'Approve payout limit' : 'Confirm payout'}
+              </button>
             </div>
-          </dl>
-          {!isWorking && (reviewError || staleReview) && <p role="alert" className="text-sm text-danger-text">
-            {reviewError || 'Payroll amounts or access changed. Cancel and review the latest figures before confirming. Reopen Staff & Payroll to refresh if needed.'}
-          </p>}
-          {isWorking && <p role="status" className="vc-note">Saving payroll review…</p>}
-          <div className="flex flex-wrap gap-2">
-            <button ref={reviewCancel} type="button" className="vc-btn" disabled={isWorking} onClick={closeReview}>Cancel</button>
-            <button type="button" className="vc-btn vc-btn-primary"
-              disabled={isWorking || !!invalidReconciliation || (!retryReview && (!!staleReview || !!reviewError))} onClick={confirmReview}>
-              {retryReview ? 'Retry same review' : review.kind === 'limit' ? 'Approve payout limit' : 'Confirm payout'}
-            </button>
           </div>
         </div>
       </dialog>}
 
       {isDemo && (
-        <div className="rounded-xl border border-warning-stroke bg-warning-wash px-4 py-3 text-sm text-warning-text-deep">
+        <div role="status" className="rounded-xl border border-warning-stroke bg-warning-wash px-4 py-3 text-sm text-warning-text-deep">
           Demo workspace: the roster is editable in memory, but payroll history needs a real clinic.
         </div>
       )}
 
       {showStaffForm && canEditRoster && (
-        <form onSubmit={handleSaveStaff} className="bg-panel p-6 rounded-2xl border border-outline-soft shadow-sm space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="text-lg font-bold text-content-heading flex items-center gap-2">
-              <Briefcase className="w-5 h-5 text-brand-text" />
-              {staffDraft.id ? 'Edit staff member' : 'New staff member'}
-            </h3>
-            <button type="button" onClick={() => setShowStaffForm(false)} className="text-xs font-bold text-content-faint hover:text-content-copy">
+        <form onSubmit={handleSaveStaff} className="vc-card vc-section">
+          <div className="vc-section-head">
+            <div>
+              <div className="vc-kicker">Roster / {staffDraft.id ? 'Edit' : 'New'}</div>
+              <h2 className="flex items-center gap-2">
+                <Briefcase className="h-5 w-5 text-brand-text" />
+                {staffDraft.id ? 'Edit staff member' : 'New staff member'}
+              </h2>
+            </div>
+            <button type="button" onClick={() => setShowStaffForm(false)} className="vc-btn vc-btn-sm">
               Cancel
             </button>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            <label className="text-xs font-bold text-content-secondary">
+            <label className="vc-label">
               Full name
               <input
                 autoFocus
@@ -899,70 +912,70 @@ export const StaffPayrollView = ({
                 maxLength={100}
                 value={staffDraft.name}
                 onChange={event => setStaffDraft({ ...staffDraft, name: event.target.value })}
-                className="mt-1 w-full rounded-xl border border-field-outline bg-field-subtle px-3 py-2.5 text-sm font-medium text-content-title outline-none focus:ring-2 focus:ring-teal-500"
+                className="vc-input"
               />
             </label>
-            <label className="text-xs font-bold text-content-secondary">
+            <label className="vc-label">
               Type
               <select
                 value={staffDraft.kind}
                 onChange={event => setStaffDraft({ ...staffDraft, kind: event.target.value as StaffKind })}
-                className="mt-1 w-full rounded-xl border border-field-outline bg-field-subtle px-3 py-2.5 text-sm font-medium text-content-title outline-none"
+                className="vc-input"
               >
                 <option value="veterinarian">Veterinarian</option>
                 <option value="employee">Employee</option>
               </select>
             </label>
-            <label className="text-xs font-bold text-content-secondary">
+            <label className="vc-label">
               Position
               <input
                 value={staffDraft.position}
                 onChange={event => setStaffDraft({ ...staffDraft, position: event.target.value })}
                 placeholder="e.g. Veterinary Assistant"
-                className="mt-1 w-full rounded-xl border border-field-outline bg-field-subtle px-3 py-2.5 text-sm font-medium text-content-title outline-none focus:ring-2 focus:ring-teal-500"
+                className="vc-input"
               />
             </label>
-            <label className="text-xs font-bold text-content-secondary">
+            <label className="vc-label">
               Email
               <input
                 type="email"
                 value={staffDraft.email}
                 onChange={event => setStaffDraft({ ...staffDraft, email: event.target.value })}
-                className="mt-1 w-full rounded-xl border border-field-outline bg-field-subtle px-3 py-2.5 text-sm font-medium text-content-title outline-none focus:ring-2 focus:ring-teal-500"
+                className="vc-input"
               />
             </label>
-            <label className="text-xs font-bold text-content-secondary">
+            <label className="vc-label">
               Phone
               <input
                 value={staffDraft.phone}
                 onChange={event => setStaffDraft({ ...staffDraft, phone: event.target.value })}
-                className="mt-1 w-full rounded-xl border border-field-outline bg-field-subtle px-3 py-2.5 text-sm font-medium text-content-title outline-none focus:ring-2 focus:ring-teal-500"
+                className="vc-input"
               />
             </label>
-            <label className="text-xs font-bold text-content-secondary">
+            <label className="vc-label">
               Hired on
               <input
                 type="date"
                 value={staffDraft.hiredAt}
                 onChange={event => setStaffDraft({ ...staffDraft, hiredAt: event.target.value })}
-                className="mt-1 w-full rounded-xl border border-field-outline bg-field-subtle px-3 py-2.5 text-sm font-medium text-content-title outline-none focus:ring-2 focus:ring-teal-500"
+                className="vc-input"
               />
             </label>
 
             {canViewCompensation && (
               <>
-                <label className="text-xs font-bold text-content-secondary">
+                <label className="vc-label">
                   Pay basis
                   <select
                     value={staffDraft.payBasis}
                     onChange={event => setStaffDraft({ ...staffDraft, payBasis: event.target.value as StaffPayProfile['payBasis'] })}
-                    className="mt-1 w-full rounded-xl border border-field-outline bg-field-subtle px-3 py-2.5 text-sm font-medium text-content-title outline-none"
+                    className="vc-input"
                   >
                     <option value="daily">Daily</option>
                     <option value="monthly">Monthly</option>
                   </select>
                 </label>
-                <label className="text-xs font-bold text-content-secondary">
+                <label className="vc-label">
                   Rate (PHP)
                   <input
                     type="number"
@@ -970,29 +983,29 @@ export const StaffPayrollView = ({
                     step="0.01"
                     value={staffDraft.rate}
                     onChange={event => setStaffDraft({ ...staffDraft, rate: event.target.value })}
-                    className="mt-1 w-full rounded-xl border border-field-outline bg-field-subtle px-3 py-2.5 text-sm font-medium text-content-title outline-none focus:ring-2 focus:ring-teal-500"
+                    className="vc-input"
                   />
                 </label>
               </>
             )}
           </div>
 
-          <label className="text-xs font-bold text-content-secondary block">
+          <label className="vc-label">
             Notes
             <textarea
               rows={2}
               value={staffDraft.notes}
               onChange={event => setStaffDraft({ ...staffDraft, notes: event.target.value })}
-              className="mt-1 w-full rounded-xl border border-field-outline bg-field-subtle px-3 py-2.5 text-sm font-medium text-content-title outline-none focus:ring-2 focus:ring-teal-500"
+              className="vc-input"
             />
           </label>
 
-          <label className="inline-flex items-center gap-2 text-xs font-bold text-content-secondary">
+          <label className="inline-flex w-fit items-center gap-2 text-xs font-bold text-muted">
             <input
               type="checkbox"
               checked={staffDraft.active}
               onChange={event => setStaffDraft({ ...staffDraft, active: event.target.checked })}
-              className="h-4 w-4 rounded border-outline text-brand-text"
+              className="h-4 w-4 rounded border-line text-brand-text"
             />
             Active
           </label>
@@ -1000,64 +1013,78 @@ export const StaffPayrollView = ({
           <button
             type="submit"
             disabled={isWorking}
-            className="inline-flex items-center gap-2 rounded-xl bg-teal-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-teal-700 disabled:opacity-50"
+            className="vc-btn vc-btn-primary w-full sm:w-auto"
           >
-            {isWorking && <Loader2 className="w-4 h-4 animate-spin" />}
+            {isWorking && <Loader2 className="h-4 w-4 animate-spin" />}
             {staffDraft.id ? 'Save changes' : 'Add to roster'}
           </button>
         </form>
       )}
 
-      <div className="bg-panel rounded-2xl border border-outline-soft shadow-sm overflow-hidden">
-        <div className="px-6 py-4 border-b border-hairline flex items-center justify-between">
-          <h3 className="text-lg font-bold text-content-heading">Clinic roster</h3>
-          <span className="text-xs font-bold text-content-faint">{activeStaff.length} active / {staff.length} total</span>
+      <section className="vc-card vc-section">
+        <div className="vc-section-head">
+          <div>
+            <div className="vc-kicker">People / Roster</div>
+            <h2>Clinic roster</h2>
+            <p>{activeStaff.length} active · {staff.length} total</p>
+          </div>
+          <span className="vc-badge vc-badge-teal">{activeStaff.length} active</span>
         </div>
 
         {staff.length ? (
-          <div className="overflow-x-auto">
-            <table role="table" className="block w-full text-sm md:table">
-              <thead className="hidden bg-panel-subtle text-[10px] uppercase tracking-wider text-content-faint md:table-header-group">
+          <div className="vc-table-wrap">
+            <table className="vc-table daybook-directory" aria-label="Clinic roster">
+              <thead>
                 <tr>
-                  <th className="px-6 py-3 text-left">Name</th>
-                  <th className="px-6 py-3 text-left">Type</th>
-                  <th className="px-6 py-3 text-left">Position</th>
-                  <th className="px-6 py-3 text-left">Contact</th>
-                  {canViewCompensation && <th className="px-6 py-3 text-left">Pay</th>}
-                  <th className="px-6 py-3 text-left">Status</th>
-                  {canEditRoster && <th className="px-6 py-3 text-right">Actions</th>}
+                  <th>Staff</th>
+                  <th>Contact</th>
+                  {canViewCompensation && <th>Pay</th>}
+                  <th>Status</th>
+                  {canEditRoster && <th className="text-right">Actions</th>}
                 </tr>
               </thead>
-              <tbody role="rowgroup" className="block divide-y divide-hairline md:table-row-group">
+              <tbody>
                 {staff.map(member => {
                   const profile = profiles[member.id];
+                  const initials = member.name.trim().split(/\s+/).slice(0, 2)
+                    .map(part => part.charAt(0).toUpperCase()).join('');
                   return (
-                    <tr role="row" key={member.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-3 md:table-row md:p-0">
-                      <td role="cell" className="col-start-1 row-start-1 break-words font-bold text-content-heading md:px-6 md:py-3">{member.name}</td>
-                      <td role="cell" className="col-start-1 text-content-secondary capitalize md:px-6 md:py-3">{member.kind}</td>
-                      <td role="cell" className="col-span-2 break-words text-content-secondary md:px-6 md:py-3">{member.position || '-'}</td>
-                      <td role="cell" className="col-span-2 break-words text-content-hint text-xs md:px-6 md:py-3">
+                    <tr key={member.id}>
+                      <td>
+                        <div className="flex items-start gap-3">
+                          <span aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-line bg-panel-raised text-sm font-bold text-muted">
+                            {initials || <Briefcase className="h-4 w-4" />}
+                          </span>
+                          <div className="daybook-identity min-w-0">
+                            <span className="block text-base font-bold text-ink">{member.name}</span>
+                            <p className="mt-0.5 text-xs capitalize text-muted">
+                              {member.kind}{member.position ? ` · ${member.position}` : ''}
+                            </p>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="daybook-identity min-w-0 break-words text-xs text-muted">
                         {member.email && <div>{member.email}</div>}
                         {member.phone && <div>{member.phone}</div>}
-                        {!member.email && !member.phone && '-'}
+                        {!member.email && !member.phone && '—'}
                       </td>
                       {canViewCompensation && (
-                        <td role="cell" className="col-span-2 text-content-secondary md:px-6 md:py-3">
-                          {profile ? `${currency(profile.rate)} / ${profile.payBasis === 'monthly' ? 'month' : 'day'}` : '-'}
+                        <td className="tabular-nums text-sm text-ink">
+                          {profile ? `${currency(profile.rate)} / ${profile.payBasis === 'monthly' ? 'month' : 'day'}` : '—'}
                         </td>
                       )}
-                      <td role="cell" className="col-start-2 row-start-2 text-right md:px-6 md:py-3 md:text-left">
-                        <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-black uppercase tracking-wider ${member.active ? 'bg-success-wash text-success-text' : 'bg-panel-raised text-content-hint'}`}>
+                      <td>
+                        <span className={member.active ? 'vc-badge vc-badge-teal' : 'vc-badge'}>
                           {member.active ? 'Active' : 'Inactive'}
                         </span>
                       </td>
                       {canEditRoster && (
-                        <td role="cell" className="col-start-2 row-start-1 text-right md:px-6 md:py-3">
+                        <td className="ml-auto text-right">
                           <button
                             type="button"
                             aria-label={`Edit ${member.name}`}
                             onClick={() => openStaffForm(member)}
-                            className="min-h-10 rounded-lg border border-outline-soft px-3 text-xs font-bold text-brand-text-strong hover:bg-panel-subtle focus-visible:outline-2 focus-visible:outline-brand-text md:border-0"
+                            className="vc-btn vc-btn-sm"
                           >
                             Edit
                           </button>
@@ -1070,71 +1097,83 @@ export const StaffPayrollView = ({
             </table>
           </div>
         ) : (
-          <p className="px-6 py-8 text-sm text-content-hint">No staff yet. Add your veterinarians and employees to start tracking payroll.</p>
+          <p className="vc-empty">No staff yet. Add your veterinarians and employees to start tracking payroll.</p>
         )}
-      </div>
+      </section>
 
       {canManagePayroll ? (
         <div className="space-y-6">
-          <div className="bg-panel rounded-2xl border border-outline-soft shadow-sm">
-            <div className="px-6 py-4 border-b border-hairline flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <CalendarRange className="w-5 h-5 text-brand-text" />
-                <h3 className="text-lg font-bold text-content-heading">Payroll periods</h3>
+          <section className="vc-card vc-section">
+            <div className="vc-section-head">
+              <div>
+                <div className="vc-kicker">Payroll / Periods</div>
+                <h2 className="flex items-center gap-2">
+                  <CalendarRange className="h-5 w-5 text-brand-text" />
+                  Payroll periods
+                </h2>
+                <p>Owner-only salary limits, advances and payouts. Closed periods stay in history.</p>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative">
-                  <label htmlFor="payroll-period" className="sr-only">Payroll period</label>
-                  <select
-                    id="payroll-period"
-                    value={selectedPeriodId}
-                    disabled={isWorking}
-                    onChange={event => setSelectedPeriodId(event.target.value)}
-                    className="appearance-none rounded-xl border border-field-outline bg-field-panel px-3 py-2 pr-8 text-xs font-bold text-content-copy outline-none"
-                  >
-                    <option value="">Select a period</option>
-                    {periods.map(period => (
-                      <option key={period.id} value={period.id}>
-                        {period.startDate} → {period.endDate} ({period.status})
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown className="pointer-events-none absolute right-2 top-2.5 w-4 h-4 text-content-faint" />
-                </div>
+              <span className={`capitalize ${selectedPeriod?.status === 'closed' ? 'vc-badge' : 'vc-badge vc-badge-teal'}`}>
+                {selectedPeriod ? selectedPeriod.status : 'No period selected'}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="min-w-0 flex-1 basis-52 sm:w-64 sm:flex-none">
+                <label htmlFor="payroll-period" className="sr-only">Payroll period</label>
+                <select
+                  id="payroll-period"
+                  value={selectedPeriodId}
+                  disabled={isWorking}
+                  onChange={event => setSelectedPeriodId(event.target.value)}
+                  className="vc-input font-bold"
+                >
+                  <option value="">Select a period</option>
+                  {periods.map(period => (
+                    <option key={period.id} value={period.id}>
+                      {period.startDate} → {period.endDate} ({period.status})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPeriodForm(value => !value)}
+                className="vc-btn vc-btn-primary"
+              >
+                <PlusCircle className="h-3.5 w-3.5" /> New period
+              </button>
+              <button type="button" className="vc-btn vc-btn-sm" disabled={isWorking}
+                onClick={checkPayrollCoverage}>Check overlapping approvals</button>
+              {selectedPeriod && selectedPeriod.status === 'open' && (
                 <button
                   type="button"
-                  onClick={() => setShowPeriodForm(value => !value)}
-                  className="inline-flex items-center gap-1 rounded-xl bg-slate-900 px-3 py-2 text-xs font-bold text-white hover:bg-slate-800"
+                  onClick={handleClosePeriod}
+                  disabled={isWorking || limits === null || hasUnpaidLimit}
+                  className="vc-btn vc-btn-sm"
                 >
-                  <PlusCircle className="w-3.5 h-3.5" /> New period
+                  Close period
                 </button>
-                <button type="button" className="vc-btn vc-btn-sm" disabled={isWorking}
-                  onClick={checkPayrollCoverage}>Check overlapping approvals</button>
-                {selectedPeriod && selectedPeriod.status === 'open' && (
-                  <button
-                    type="button"
-                    onClick={handleClosePeriod}
-                    disabled={isWorking || limits === null || hasUnpaidLimit}
-                    className="rounded-xl border border-outline-soft px-3 py-2 text-xs font-bold text-content-secondary hover:bg-panel-subtle disabled:opacity-50"
-                  >
-                    Close period
-                  </button>
-                )}
-                {selectedPeriodIsOpen && hasUnpaidLimit && (
-                  <span className="text-xs text-content-hint">Finish confirmed payouts before closing.</span>
-                )}
-              </div>
+              )}
+              {selectedPeriodIsOpen && hasUnpaidLimit && (
+                <span className="vc-note">Finish confirmed payouts before closing.</span>
+              )}
             </div>
-            {coverageConflicts && <div role="status" className="space-y-2 px-6 py-3 text-sm">
+
+            {coverageConflicts && <div role="status"
+              className="space-y-2 rounded-xl border border-warning-stroke bg-warning-wash p-4 text-sm text-warning-text-deep">
               {coverageConflicts.length === 0 ? 'No overlapping approvals found in the records checked.' : <>
                 <p className="font-bold">Overlapping approvals require review before further payment.</p>
-                <ul>
-                  {coverageConflicts.map(({ staffId, first, second }) => <li key={`${staffId}/${first.id}/${second.id}`}>
-                    {staff.find(member => member.id === staffId)?.name ?? staffId}{' · '}
+                <ul className="space-y-2">
+                  {coverageConflicts.map(({ staffId, first, second }) => <li key={`${staffId}/${first.id}/${second.id}`}
+                    className="flex flex-wrap items-center gap-2">
+                    <span className="break-words">
+                      {staff.find(member => member.id === staffId)?.name ?? staffId}
+                    </span>
                     {[first, second].map(period => <button type="button" key={period.id} className="vc-btn vc-btn-sm"
                       disabled={isWorking || !periods.some(row => row.id === period.id)}
                       onClick={() => setSelectedPeriodId(period.id)}>
-                      {period.startDate} to {period.endDate} ({period.id.slice(0, 6)})
+                      {period.startDate} to {period.endDate} <span className="font-mono">({period.id.slice(0, 6)})</span>
                     </button>)}
                   </li>)}
                 </ul>
@@ -1142,52 +1181,54 @@ export const StaffPayrollView = ({
             </div>}
 
             {showPeriodForm && (
-              <form onSubmit={handleCreatePeriod} className="px-6 py-4 border-b border-hairline flex flex-wrap items-end gap-3 bg-panel-subtle">
-                <label className="text-xs font-bold text-content-secondary">
-                  Start
-                  <input
-                    type="date"
-                    required
-                    value={periodStart}
-                    onChange={event => setPeriodStart(event.target.value)}
-                    className="mt-1 block rounded-xl border border-field-outline bg-field-panel px-3 py-2 text-sm text-content-title outline-none"
-                  />
-                </label>
-                <label className="text-xs font-bold text-content-secondary">
-                  End
-                  <input
-                    type="date"
-                    required
-                    value={periodEnd}
-                    onChange={event => setPeriodEnd(event.target.value)}
-                    className="mt-1 block rounded-xl border border-field-outline bg-field-panel px-3 py-2 text-sm text-content-title outline-none"
-                  />
-                </label>
-                <button
-                  type="submit"
-                  disabled={isWorking}
-                  className="rounded-xl bg-teal-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-teal-700 disabled:opacity-50"
-                >
-                  Create period
-                </button>
+              <form onSubmit={handleCreatePeriod} className="rounded-xl border border-line bg-panel-subtle p-4">
+                <div className="grid gap-3 sm:flex sm:flex-wrap sm:items-end">
+                  <label className="vc-label">
+                    Start
+                    <input
+                      type="date"
+                      required
+                      value={periodStart}
+                      onChange={event => setPeriodStart(event.target.value)}
+                      className="vc-input"
+                    />
+                  </label>
+                  <label className="vc-label">
+                    End
+                    <input
+                      type="date"
+                      required
+                      value={periodEnd}
+                      onChange={event => setPeriodEnd(event.target.value)}
+                      className="vc-input"
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={isWorking}
+                    className="vc-btn vc-btn-primary w-full sm:w-auto"
+                  >
+                    Create period
+                  </button>
+                </div>
               </form>
             )}
 
             {selectedPeriod ? (
-              <div className="overflow-x-auto">
-                <table role="table" className="block w-full text-sm lg:table">
-                  <thead className="hidden bg-panel-subtle text-[10px] uppercase tracking-wider text-content-faint lg:table-header-group">
+              <div className="vc-table-wrap">
+                <table className="vc-table min-w-[760px]" aria-label="Payroll balances">
+                  <thead>
                     <tr>
-                      <th className="px-6 py-3 text-left">Staff</th>
-                      <th className="px-6 py-3 text-left">Basis</th>
-                      <th className="px-6 py-3 text-right">Base pay</th>
-                      <th className="px-6 py-3 text-right">Advances</th>
-                      <th className="px-6 py-3 text-right">Paid</th>
-                      <th className="px-6 py-3 text-right">{selectedPeriodIsOpen ? 'Remaining payable' : 'Remaining (period closed)'}</th>
-                      <th className="px-6 py-3 text-right">Action</th>
+                      <th>Staff</th>
+                      <th>Basis</th>
+                      <th className="text-right">Base pay</th>
+                      <th className="text-right">Advances</th>
+                      <th className="text-right">Paid</th>
+                      <th className="text-right">{selectedPeriodIsOpen ? 'Remaining payable' : 'Remaining (period closed)'}</th>
+                      <th className="text-right">Action</th>
                     </tr>
                   </thead>
-                  <tbody role="rowgroup" className="block divide-y divide-hairline lg:table-row-group">
+                  <tbody>
                     {staff.filter(member => member.active || limits?.[member.id]
                       || compensations?.[member.id]
                       || entries.some(entry => entry.staffId === member.id && entry.periodId === selectedPeriod.id)).map(member => {
@@ -1213,62 +1254,63 @@ export const StaffPayrollView = ({
                         && ((limit && limit.advanceDeductionMinor === undefined)
                           || entries.some(entry => entry.staffId === member.id && entry.type === 'payout' && entry.advanceDeductionMinor === undefined));
                       return (
-                        <tr role="row" key={member.id} className="grid grid-cols-2 gap-2 px-4 py-3 lg:table-row lg:p-0">
-                          <td role="cell" className="col-span-2 break-words font-bold text-content-heading lg:px-6 lg:py-3">{member.name}</td>
-                          <td role="cell" className="col-span-2 text-content-hint text-xs lg:px-6 lg:py-3">
+                        <tr key={member.id}>
+                          <td className="break-words font-bold text-ink">{member.name}</td>
+                          <td className="text-xs text-muted">
                             {displayedPay?.payBasis && displayedPay.rate !== undefined
                               ? `${displayedPay.payBasis === 'monthly' ? 'Monthly' : 'Daily'} · ${currency(displayedPay.rate)}`
                               : canViewCompensation ? (selectedPeriodIsOpen ? 'No rate set' : 'Not recorded') : 'Restricted'}
                           </td>
-                          <td role="cell" className="text-content-copy lg:px-6 lg:py-3 lg:text-right"><span className="block text-xs lg:hidden">Base pay</span>{calculated.baseRecorded ? currency(calculated.base ?? 0) : canViewCompensation ? 'Not recorded' : 'Restricted'}</td>
-                          <td role="cell" className="text-content-copy lg:px-6 lg:py-3 lg:text-right"><span className="block text-xs lg:hidden">Advances</span>{currency(calculated.advance)}</td>
-                          <td role="cell" className="text-content-copy lg:px-6 lg:py-3 lg:text-right"><span className="block text-xs lg:hidden">Paid</span>{currency(paid)}</td>
-                          <td role="cell" className="font-bold text-content-title lg:px-6 lg:py-3 lg:text-right">
-                            <span className="block text-xs lg:hidden">Remaining {selectedPeriodIsOpen ? 'payable' : '(period closed)'}</span>
-                            <span>{remaining === null ? (canViewCompensation ? 'Not recorded' : 'Restricted') : currency(remaining)}</span>
+                          <td className="tabular-nums text-right text-ink">{calculated.baseRecorded ? currency(calculated.base ?? 0) : canViewCompensation ? 'Not recorded' : 'Restricted'}</td>
+                          <td className="tabular-nums text-right text-ink">{currency(calculated.advance)}</td>
+                          <td className="tabular-nums text-right text-ink">{currency(paid)}</td>
+                          <td className="tabular-nums text-right font-bold text-ink">
+                            {remaining === null ? (canViewCompensation ? 'Not recorded' : 'Restricted') : currency(remaining)}
                           </td>
-                          <td role="cell" className="col-span-2 lg:px-6 lg:py-3 lg:text-right">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (!limit) {
-                                  void openLimitReview(member);
-                                  return;
-                                }
-                                if (canCorrectClosed) {
-                                  const note = window.prompt('Reason for this closed-period correction? The period stays closed and the original reversal remains in the ledger.');
-                                  if (!note?.trim()) return;
-                                  openPayoutReview(member, selectedPeriod, closedCorrection.availableMinor, 'calculated',
-                                    `Closed-period correction: ${note.trim()}`, true);
-                                  return;
-                                }
-                                openPayoutReview(member, selectedPeriod, limit.approvedMinor - limit.paidMinor, 'calculated',
-                                  `Payroll ${selectedPeriod.startDate} to ${selectedPeriod.endDate}`);
-                              }}
-                              disabled={isWorking || !limits || !!limit?.voided
-                                || (limit ? !canReviewPayout : !selectedPeriodIsOpen)}
-                              className="vc-btn vc-btn-sm"
-                            >
-                              {limit?.voided ? 'Approval voided' : canCorrectClosed ? 'Correct closed-period payout'
-                                : limit ? 'Review payout' : 'Review payout limit'}
-                            </button>
-                            {limit?.voided && limit.voidReason && <p className="vc-note">{limit.voidReason}</p>}
-                            {limit && !limit.voided && limit.paidMinor === (limit.unassignedPaidMinor ?? 0) && !limit.deductionPosted && <button
-                              type="button" className="vc-btn vc-btn-sm" disabled={isWorking}
-                              onClick={() => {
-                                const note = window.prompt('Reason for voiding this approval? The original approval stays in history. Any older payouts assigned here become unassigned again.');
-                                if (note?.trim()) void recordPayrollCorrection({ action: 'void', staffId: member.id, periodId: selectedPeriod.id, note: note.trim() });
-                              }}>Void approval</button>}
-                            {needsHistoricalReview && <button type="button" className="vc-btn vc-btn-sm" disabled={isWorking}
-                              onClick={() => {
-                                const amount = window.prompt('Verified advance deductions already withheld in historical payroll (PHP). Enter 0 only if none were withheld.');
-                                if (amount === null) return;
-                                try {
-                                  const amountMinor = parsePhpMinor(amount);
-                                  const note = window.prompt('Record the evidence and reason for the historical amount.');
-                                  if (note?.trim()) void recordPayrollCorrection({ action: 'reconcile-advances', staffId: member.id, amountMinor, note: note.trim() });
-                                } catch (amountError) { setError((amountError as Error).message); }
-                              }}>Reconcile historical advances</button>}
+                          <td className="text-right">
+                            <div className="flex flex-wrap justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (!limit) {
+                                    void openLimitReview(member);
+                                    return;
+                                  }
+                                  if (canCorrectClosed) {
+                                    const note = window.prompt('Reason for this closed-period correction? The period stays closed and the original reversal remains in the ledger.');
+                                    if (!note?.trim()) return;
+                                    openPayoutReview(member, selectedPeriod, closedCorrection.availableMinor, 'calculated',
+                                      `Closed-period correction: ${note.trim()}`, true);
+                                    return;
+                                  }
+                                  openPayoutReview(member, selectedPeriod, limit.approvedMinor - limit.paidMinor, 'calculated',
+                                    `Payroll ${selectedPeriod.startDate} to ${selectedPeriod.endDate}`);
+                                }}
+                                disabled={isWorking || !limits || !!limit?.voided
+                                  || (limit ? !canReviewPayout : !selectedPeriodIsOpen)}
+                                className="vc-btn vc-btn-sm"
+                              >
+                                {limit?.voided ? 'Approval voided' : canCorrectClosed ? 'Correct closed-period payout'
+                                  : limit ? 'Review payout' : 'Review payout limit'}
+                              </button>
+                              {limit?.voided && limit.voidReason && <p className="vc-note w-full">{limit.voidReason}</p>}
+                              {limit && !limit.voided && limit.paidMinor === (limit.unassignedPaidMinor ?? 0) && !limit.deductionPosted && <button
+                                type="button" className="vc-btn vc-btn-sm" disabled={isWorking}
+                                onClick={() => {
+                                  const note = window.prompt('Reason for voiding this approval? The original approval stays in history. Any older payouts assigned here become unassigned again.');
+                                  if (note?.trim()) void recordPayrollCorrection({ action: 'void', staffId: member.id, periodId: selectedPeriod.id, note: note.trim() });
+                                }}>Void approval</button>}
+                              {needsHistoricalReview && <button type="button" className="vc-btn vc-btn-sm" disabled={isWorking}
+                                onClick={() => {
+                                  const amount = window.prompt('Verified advance deductions already withheld in historical payroll (PHP). Enter 0 only if none were withheld.');
+                                  if (amount === null) return;
+                                  try {
+                                    const amountMinor = parsePhpMinor(amount);
+                                    const note = window.prompt('Record the evidence and reason for the historical amount.');
+                                    if (note?.trim()) void recordPayrollCorrection({ action: 'reconcile-advances', staffId: member.id, amountMinor, note: note.trim() });
+                                  } catch (amountError) { setError((amountError as Error).message); }
+                                }}>Reconcile historical advances</button>}
+                            </div>
                           </td>
                         </tr>
                       );
@@ -1277,26 +1319,29 @@ export const StaffPayrollView = ({
                 </table>
               </div>
             ) : (
-              <p className="px-6 py-8 text-sm text-content-hint">Create a payroll period to compute base pay and remaining pay.</p>
+              <p className="vc-empty">Create a payroll period to compute base pay and remaining pay.</p>
             )}
-          </div>
+          </section>
 
           <div className="grid gap-6 xl:grid-cols-3">
-            <form onSubmit={handleAddLedgerEntry} className="bg-panel p-6 rounded-2xl border border-outline-soft shadow-sm space-y-3 h-fit">
-              <h3 className="text-lg font-bold text-content-heading flex items-center gap-2">
-                <Wallet className="w-5 h-5 text-brand-text" /> Cash in / out
-              </h3>
-              <p className="text-xs text-content-hint leading-relaxed">
+            <form onSubmit={handleAddLedgerEntry} className="vc-card vc-section h-fit">
+              <div>
+                <div className="vc-kicker">Payroll / Cash</div>
+                <h2 className="flex items-center gap-2">
+                  <Wallet className="h-5 w-5 text-brand-text" /> Cash in / out
+                </h2>
+              </div>
+              <p className="vc-note leading-relaxed">
                 Record advances, repayments, payouts, or corrections. Confirm the staff member’s payout limit above before recording a salary payout. Posted entries cannot be edited.
               </p>
 
-              <label className="text-xs font-bold text-content-secondary block">
+              <label className="vc-label">
                 Staff
                 <select
                   required
                   value={ledgerStaffId}
                   onChange={event => setLedgerStaffId(event.target.value)}
-                  className="mt-1 w-full rounded-xl border border-field-outline bg-field-subtle px-3 py-2.5 text-sm text-content-title outline-none"
+                  className="vc-input"
                 >
                   <option value="">Select staff</option>
                   {activeStaff.map(member => (
@@ -1305,13 +1350,13 @@ export const StaffPayrollView = ({
                 </select>
               </label>
 
-              <div className="grid grid-cols-2 gap-3">
-                <label className="text-xs font-bold text-content-secondary block">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="vc-label">
                   Entry type
                   <select
                     value={ledgerType}
                     onChange={event => setLedgerType(event.target.value as typeof ledgerType)}
-                    className="mt-1 w-full rounded-xl border border-field-outline bg-field-subtle px-3 py-2.5 text-sm text-content-title outline-none"
+                    className="vc-input"
                   >
                     <option value="advance">Cash advance</option>
                     <option value="repayment">Repayment</option>
@@ -1319,7 +1364,7 @@ export const StaffPayrollView = ({
                     <option value="adjustment">Adjustment</option>
                   </select>
                 </label>
-                <label className="text-xs font-bold text-content-secondary block">
+                <label className="vc-label">
                   Amount (PHP)
                   <input
                     type="number"
@@ -1328,18 +1373,18 @@ export const StaffPayrollView = ({
                     step="0.01"
                     value={ledgerAmount}
                     onChange={event => setLedgerAmount(event.target.value)}
-                    className="mt-1 w-full rounded-xl border border-field-outline bg-field-subtle px-3 py-2.5 text-sm text-content-title outline-none focus:ring-2 focus:ring-teal-500"
+                    className="vc-input"
                   />
                 </label>
               </div>
 
               {ledgerType === 'adjustment' && (
-                <label className="text-xs font-bold text-content-secondary block">
+                <label className="vc-label">
                   Direction
                   <select
                     value={ledgerDirection}
                     onChange={event => setLedgerDirection(event.target.value as 'in' | 'out')}
-                    className="mt-1 w-full rounded-xl border border-field-outline bg-field-subtle px-3 py-2.5 text-sm text-content-title outline-none"
+                    className="vc-input"
                   >
                     <option value="out">Cash out</option>
                     <option value="in">Cash in</option>
@@ -1347,41 +1392,45 @@ export const StaffPayrollView = ({
                 </label>
               )}
 
-              <label className="text-xs font-bold text-content-secondary block">
+              <label className="vc-label">
                 Note
                 <input
                   value={ledgerNote}
                   onChange={event => setLedgerNote(event.target.value)}
                   placeholder="e.g. Advance for school fees"
-                  className="mt-1 w-full rounded-xl border border-field-outline bg-field-subtle px-3 py-2.5 text-sm text-content-title outline-none focus:ring-2 focus:ring-teal-500"
+                  className="vc-input"
                 />
               </label>
 
               <button
                 type="submit"
                 disabled={isWorking || (ledgerType === 'payout' && !selectedPeriodIsOpen)}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-teal-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-teal-700 disabled:opacity-50"
+                className="vc-btn vc-btn-primary w-full"
               >
-                {isWorking && <Loader2 className="w-4 h-4 animate-spin" />}
+                {isWorking && <Loader2 className="h-4 w-4 animate-spin" />}
                 {ledgerType === 'payout' ? 'Review payout' : 'Record entry'}
               </button>
             </form>
 
-            <div className="xl:col-span-2 bg-panel rounded-2xl border border-outline-soft shadow-sm overflow-hidden">
-              <div className="px-6 py-4 border-b border-hairline flex flex-wrap items-center justify-between gap-3">
-                <h3 className="text-lg font-bold text-content-heading">Ledger history</h3>
+            <section className="vc-card vc-section xl:col-span-2">
+              <div className="vc-section-head">
+                <div>
+                  <div className="vc-kicker">Payroll / Ledger</div>
+                  <h2>Ledger history</h2>
+                  <p>Most recent 25 append-only entries.</p>
+                </div>
                 <button
                   type="button"
                   onClick={handleVerifyChain}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-outline-soft px-3 py-1.5 text-xs font-bold text-content-secondary hover:bg-panel-subtle"
+                  className="vc-btn vc-btn-sm"
                 >
-                  <ShieldCheck className="w-3.5 h-3.5" /> Verify integrity
+                  <ShieldCheck className="h-3.5 w-3.5" /> Verify integrity
                 </button>
               </div>
 
               {chain && (
-                <div className={`mx-6 mt-4 rounded-xl px-3 py-2 text-xs font-bold inline-flex items-center gap-2 ${chain.ok ? 'bg-success-wash text-success-text' : 'bg-danger-wash text-danger-text'}`}>
-                  {chain.ok ? <CheckCircle2 className="w-4 h-4" /> : <AlertTriangle className="w-4 h-4" />}
+                <div role="status" className={`vc-badge inline-flex items-center gap-2 ${chain.ok ? 'vc-badge-teal' : 'vc-badge-red'}`}>
+                  {chain.ok ? <CheckCircle2 className="h-4 w-4" /> : <AlertTriangle className="h-4 w-4" />}
                   {chain.ok
                     ? `Chain verified · ${chain.count} entries`
                     : `Chain broken at entry #${chain.brokenAt}: ${chain.reason}`}
@@ -1389,37 +1438,37 @@ export const StaffPayrollView = ({
               )}
 
               {recentEntries.length ? (
-                <div className="overflow-x-auto mt-4">
-                  <table className="w-full text-sm">
-                    <thead className="bg-panel-subtle text-[10px] uppercase tracking-wider text-content-faint">
+                <div className="vc-table-wrap">
+                  <table className="vc-table min-w-[680px]" aria-label="Payroll ledger history">
+                    <thead>
                       <tr>
-                        <th className="px-6 py-3 text-left">#</th>
-                        <th className="px-6 py-3 text-left">Staff</th>
-                        <th className="px-6 py-3 text-left">Type</th>
-                        <th className="px-6 py-3 text-right">Amount</th>
-                        <th className="px-6 py-3 text-left">Note</th>
+                        <th>#</th>
+                        <th>Staff</th>
+                        <th>Type</th>
+                        <th className="text-right">Amount</th>
+                        <th>Note</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-hairline">
+                    <tbody>
                       {recentEntries.map(entry => (
                         <tr key={entry.id}>
-                          <td className="px-6 py-3 text-xs font-mono text-content-faint">{entry.seq}</td>
-                          <td className="px-6 py-3 font-bold text-content-heading">{entry.staffName}</td>
-                          <td className="px-6 py-3 text-content-secondary capitalize">
-                            {entry.type} <span className="text-[10px] uppercase text-content-faint">({entry.direction})</span>
-                            {entry.closedPeriodCorrection && <span className="block text-[10px] text-content-faint">closed-period correction</span>}
+                          <td className="font-mono text-xs text-muted">{entry.seq}</td>
+                          <td className="break-words font-bold text-ink">{entry.staffName}</td>
+                          <td className="capitalize text-muted">
+                            {entry.type} <span className="text-[10px] uppercase">({entry.direction})</span>
+                            {entry.closedPeriodCorrection && <span className="mt-1 block text-[10px] text-muted">closed-period correction</span>}
                           </td>
-                          <td className={`px-6 py-3 text-right font-bold ${entry.direction === 'out' ? 'text-danger-icon' : 'text-success-icon'}`}>
+                          <td className={`tabular-nums text-right font-bold ${entry.direction === 'out' ? 'text-danger-icon' : 'text-success-icon'}`}>
                             {entry.direction === 'out' ? '-' : '+'}{currency(entry.amount)}
                           </td>
-                          <td className="px-6 py-3 text-xs text-content-hint">
-                            {entry.note || '-'}
+                          <td className="text-xs text-muted">
+                            {entry.note || '—'}
                             {!!entry.advanceDeductionMinor && <div>
                               {entry.advanceDeductionMinor > 0 ? 'Advance settled: ' : 'Advance restored: '}
                               {currency(Math.abs(entry.advanceDeductionMinor) / 100)}
                             </div>}
                             {entry.type === 'payout' && entry.periodId && !entries.some(row => row.reversesEntryId === entry.id) &&
-                              <button type="button" className="vc-btn vc-btn-sm" disabled={isWorking} onClick={() => {
+                              <button type="button" className="vc-btn vc-btn-sm vc-btn-danger mt-2" disabled={isWorking} onClick={() => {
                                 const note = window.prompt(`Reverse this payout only if the clinic recovered ${currency(entry.amount)} in cash (if any). Enter the reason.`);
                                 if (note?.trim()) void recordPayrollCorrection({ action: 'reverse', entryId: entry.id, note: note.trim() });
                               }}>Reverse payout</button>}
@@ -1430,14 +1479,14 @@ export const StaffPayrollView = ({
                   </table>
                 </div>
               ) : (
-                <p className="px-6 py-8 text-sm text-content-hint">No ledger entries yet.</p>
+                <p className="vc-empty">No ledger entries yet.</p>
               )}
-            </div>
+            </section>
           </div>
         </div>
       ) : (
-        <div className="rounded-2xl border border-outline-soft bg-panel px-6 py-5 text-sm text-content-hint flex items-center gap-2">
-          <BadgeCheck className="w-4 h-4 text-content-faint" />
+        <div className="vc-card flex items-center gap-2 text-sm text-muted">
+          <BadgeCheck className="h-4 w-4 text-muted" />
           {isDemo ? 'Payroll history needs a real clinic.' : 'Payroll administration is owner-only.'}
         </div>
       )}
