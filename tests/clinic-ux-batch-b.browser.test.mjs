@@ -121,6 +121,7 @@ journey('patient directory is visible before intake; a draft survives list and d
   await dossier.getByLabel('Clinical notes').fill('Unsaved notes for the first patient');
   await button(dossier, 'Edit visit details').click();
   await dossier.getByLabel('Actual visit time').fill('2026-11-18T08:00');
+  page.once('dialog', dialog => dialog.accept());
   await button(dossier, 'Cancel').click();
   assert.equal(await dossier.count(), 0);
   await page.waitForFunction(() => document.activeElement?.closest('li')?.textContent.includes('Fictional Guardian'));

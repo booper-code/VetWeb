@@ -18,6 +18,7 @@ import { getDevicePreference, watchDevicePreference } from '@/lib/offline-device
 import OfflineDeviceSettings from '@/components/OfflineDeviceSettings';
 import { AuditLogView } from '@/components/AuditLogView';
 import { patientValidationError, patientValidationIssue, inventoryValidationError, type PatientValidationField } from '@/lib/record-validation';
+import { confirmDiscardUnsavedDrafts } from '@/lib/unsaved-drafts';
 import { createMutationScope } from '@/lib/mutation-scope';
 import { useAppointments } from '@/lib/useAppointments';
 import { AppointmentsView } from '@/components/AppointmentsView';
@@ -1019,6 +1020,7 @@ export default function App() {
   const navigateTo = (tab: string) => {
     if (!schedulingUiEnabled && (tab === 'appointments' || tab === 'follow-ups')) return;
     if (tab !== activeTab) {
+      if (!confirmDiscardUnsavedDrafts()) return;
       setSearchQuery('');
       setPatientToOpen(null);
       setPatientDossierView(null);
@@ -1438,7 +1440,7 @@ export default function App() {
                   triggerToast={notifyCurrentWorkspace}
                 />}
             <div className="mt-6">
-              <OfflineDeviceSettings beforeClear={handleLogout} />
+              <OfflineDeviceSettings beforeClear={endSession} />
             </div>
           </>
         );
@@ -1474,7 +1476,9 @@ export default function App() {
           : <p>Audit events are available to members of a connected clinic.</p>;
     }
   };
-    const handleLogout = async () => {
+    // Unguarded session teardown. Forced sign-out, membership revocation and
+    // security-driven invalidation must always win over an open draft.
+    const endSession = async () => {
       if (leaving.current) return;
       leaving.current = true;
       setLoggingOut(true);
@@ -1532,6 +1536,13 @@ export default function App() {
         leaving.current = false;
         setLoggingOut(false);
       }
+    };
+
+    // A user-initiated logout reuses the in-app navigation guard so one click
+    // cannot silently discard unsaved work.
+    const handleLogout = async () => {
+      if (!confirmDiscardUnsavedDrafts()) return;
+      await endSession();
     };
 
     const handleSelectClinic = (membership: ClinicMembership) => {
