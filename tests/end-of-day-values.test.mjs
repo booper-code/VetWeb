@@ -38,8 +38,11 @@ test('patient display and report totals agree for mixed balances and explicit mi
   ];
   assert.deepEqual(patients.map(patient => patientBalanceDisplay(patient).text), [
     'Current ledger debt: PHP 123.45', 'Current ledger debt: PHP 0.00',
-    'Unverified legacy amount: PHP 75.50', 'Balance unknown',
+    'Unverified opening balance: PHP 75.50', 'Balance unknown',
   ]);
+  assert.equal(patientBalanceDisplay(patients[2]).note,
+    'Not a confirmed debt. Verify it against a clinic record before collecting.');
+  assert.equal(patientBalanceDisplay(patients[0]).note, '');
   assert.deepEqual({ ...summarizeBalances(patients.map(patientBalanceRow)) }, {
     ledgerMinor: 12345n, unverifiedMinor: 7550n, unverifiedCount: 1, unknownCount: 1,
   });

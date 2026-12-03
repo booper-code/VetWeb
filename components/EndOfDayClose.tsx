@@ -119,7 +119,7 @@ export function EndOfDayClose({ report, onOpenPatient, onReviewBilling, showAppo
         <p className="vc-note">Current clinic balances, not balances as of the selected day.</p>
         <dl className="space-y-2">
           <div className="flex flex-wrap justify-between gap-2"><dt>Current ledger debt</dt><dd className="font-semibold">{formatCloseMinor(balances.ledgerMinor)}</dd></div>
-          <div className="flex flex-wrap justify-between gap-2"><dt>Unverified legacy amount ({balances.unverifiedCount})</dt>
+          <div className="flex flex-wrap justify-between gap-2"><dt>Unverified opening balance (not a confirmed debt) ({balances.unverifiedCount})</dt>
             <dd className="font-semibold text-warning-text-deep">{formatCloseMinor(balances.unverifiedMinor)}</dd></div>
           <div className="flex flex-wrap justify-between gap-2"><dt>Patients with unknown balances</dt>
             <dd className="font-semibold text-warning-text-deep">{balances.unknownCount}</dd></div>

@@ -45,6 +45,14 @@ test('Manila time is independent of the host', async () => {
   }
 });
 
+test('the Overview business day follows Manila midnight', async () => {
+  const { manilaBusinessDay, manilaBusinessDayLabel } = await load();
+  assert.equal(manilaBusinessDay(Date.parse('2026-12-02T15:59:59Z')), '2026-12-02');
+  assert.equal(manilaBusinessDay(Date.parse('2026-12-02T16:00:00Z')), '2026-12-03');
+  assert.equal(manilaBusinessDay(new Date('2026-12-02T15:59:59Z')), '2026-12-02');
+  assert.match(manilaBusinessDayLabel('2026-12-03'), /2026/);
+});
+
 test('opening verification preserves the cutoff and requires evidence for a mismatch', async () => {
   const { calculateBillingTransition } = await load();
   const verify = { kind: 'opening', verifiedMinor: 120000, source: 'Paper ledger', cutoffMs: cutoff };

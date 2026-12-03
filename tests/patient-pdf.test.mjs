@@ -46,7 +46,7 @@ test('a partial patient PDF omits unlinked visits and keeps exact ID matches aft
     ],
   });
   assert.match(summary, /Balances for loaded patient records only/);
-  assert.match(summary, /Unverified legacy amount: PHP 75\.50/);
+  assert.match(summary, /Unverified opening balance.*PHP 75\.50/);
   assert.doesNotMatch(charts, /Unlinked note for an omitted|Linked note for omitted patient/);
   assert.match(charts, /Unlinked legacy visits were omitted/);
   assert.doesNotMatch(charts, /Consultation history includes loaded records only/);

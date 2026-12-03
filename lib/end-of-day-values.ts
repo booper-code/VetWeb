@@ -39,9 +39,11 @@ export function patientBalanceDisplay(patient: PatientBalanceRecord) {
   const row = patientBalanceRow(patient);
   const balance = balanceCategory(row.ledgerMinor, row.legacyBalance);
   const label = balance.kind === 'verified' ? 'Current ledger debt'
-    : balance.kind === 'unverified' ? 'Unverified legacy amount' : 'Balance unknown';
+    : balance.kind === 'unverified' ? 'Unverified opening balance' : 'Balance unknown';
+  const note = balance.kind === 'unverified'
+    ? 'Not a confirmed debt. Verify it against a clinic record before collecting.' : '';
   const amount = balance.kind === 'unknown' ? null : formatCloseMinor(BigInt(balance.minor));
-  return { balance, label, amount, text: amount === null ? label : `${label}: ${amount}` };
+  return { balance, label, amount, note, text: amount === null ? label : `${label}: ${amount}` };
 }
 
 const zero = BigInt(0);

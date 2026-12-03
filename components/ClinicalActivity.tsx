@@ -98,8 +98,9 @@ export const VisitRecorder = ({
     const item = inventory.find(entry => entry.itemCode === line.itemCode);
     return !item || line.quantity <= item.stock;
   });
+  const deviceTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'this device';
   const visitTimeLabel = useClinicTime ? 'Clinic time when saved' : Number.isFinite(Date.parse(occurredAt))
-    ? new Date(occurredAt).toLocaleString()
+    ? `${new Date(occurredAt).toLocaleString()} (${deviceTimeZone})`
     : 'Visit time not set';
   const chargeEffect = !quantitiesValid
     ? 'Check the line quantities before saving'
@@ -271,7 +272,9 @@ export const VisitRecorder = ({
                     }}
                     className="vc-input"
                   />
-                  {useClinicTime && <span className="text-xs text-content-hint">Leave unchanged to use clinic time when saved.</span>}
+                  {useClinicTime
+                    ? <span className="text-xs text-content-hint">Leave unchanged to use clinic time when saved.</span>
+                    : <span className="text-xs text-content-hint">Entered in this device’s timezone ({deviceTimeZone}).</span>}
                 </label>
                 <label className="vc-label">
                   Visit type

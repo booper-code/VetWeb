@@ -178,10 +178,10 @@ journey('an empty filtered patient tab leads to matches in the other loaded tab 
   const clinicSearch = page.getByRole('searchbox', { name: 'Patient name, owner name, or patient ID' });
   await filter.fill('no fictional match');
   await page.getByText(/No matching loaded active patients/i).waitFor();
-  await button(page, 'Go to clinic search').click();
+  await page.getByRole('button', { name: /Search all clinic patients for/ }).click();
   assert.equal(await focused(clinicSearch), true);
-  assert.equal(await clinicSearch.inputValue(), '');
-  assert.equal(await page.getByText(/patients checked/).count(), 0);
+  assert.equal(await clinicSearch.inputValue(), 'no fictional match');
+  await page.getByText(/No matching patients\./).waitFor();
 });
 
 journey('an unfinished admission does not survive sign-out', async ({ page, button, go }) => {

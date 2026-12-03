@@ -59,6 +59,11 @@ export const AccountSettingsView = ({
   };
 
   const handlePasswordReset = async () => {
+    // The offline demo has no Firebase account, so never initialize the SDK.
+    if (isDemo) {
+      triggerToast('Password reset is unavailable in the offline demo.');
+      return;
+    }
     if (!email) {
       triggerToast('No account email detected.');
       return;
@@ -175,6 +180,9 @@ export const AccountSettingsView = ({
             <p className="text-sm text-content-secondary leading-relaxed">
               Clinic access is tied to this login. Your role can differ between clinics.
             </p>
+            {isDemo && <p className="text-xs text-content-hint">
+              Password reset is unavailable in the offline demo.
+            </p>}
 
             <div className="space-y-2">
               <label className="text-[10px] font-bold text-content-faint uppercase tracking-wider block">
@@ -201,7 +209,7 @@ export const AccountSettingsView = ({
           <button
             type="button"
             onClick={handlePasswordReset}
-            disabled={!email || isSendingReset}
+            disabled={isDemo || !email || isSendingReset}
             className="w-full bg-panel-raised hover:bg-panel-pressed text-content-heading font-bold py-3 rounded-xl text-sm transition-all border border-outline-soft disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2"
           >
             {isSendingReset && <Loader2 className="w-4 h-4 animate-spin" />}

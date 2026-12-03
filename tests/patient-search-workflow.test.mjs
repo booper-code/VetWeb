@@ -57,6 +57,29 @@ test('clinic search continues beyond five pages and includes discharged matches'
   } finally { await app.close(); }
 });
 
+test('a local-filter action launches a clinic-wide search with the same query', async () => {
+  const reads = [];
+  const app = await setup({
+    load: async () => {
+      reads.push(true);
+      return { rows: [patient('one', 'Max One')], next: null };
+    },
+  });
+  try {
+    await app.render({ request: { query: '  Max  ', nonce: 1 } }, 'requested-search');
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    assert.equal(app.doc.querySelector('form input').value, '  Max  ');
+    assert.equal(reads.length, 1);
+    assert.match(app.doc.body.textContent, /Max One/);
+    assert.match(app.doc.body.textContent, /Search complete/);
+
+    await app.render({ online: false, request: { query: 'Max', nonce: 2 } }, 'offline-request');
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    assert.equal(reads.length, 1, 'An offline request does not read cloud pages');
+    assert.match(app.doc.body.textContent, /Offline.*loaded/s);
+  } finally { await app.close(); }
+});
+
 test('matching names and owners stay distinct, and a result opens by canonical ID', async () => {
   const selected = [];
   const app = await setup({

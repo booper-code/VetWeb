@@ -205,7 +205,7 @@ export const exportPatientsPdf = async ({
 
   doc.text(patientsLimited ? 'Balances for loaded patient records only' : 'Balances for included patient records', 40, 105);
   doc.text(`Current ledger debt: ${formatCloseMinor(balances.ledgerMinor)}`, 40, 117);
-  doc.text(`Unverified legacy amount: ${formatCloseMinor(balances.unverifiedMinor)} (${balances.unverifiedCount})`, 40, 129);
+  doc.text(`Unverified opening balance (not a confirmed debt): ${formatCloseMinor(balances.unverifiedMinor)} (${balances.unverifiedCount})`, 40, 129);
   doc.text(`Patients with unknown balances: ${balances.unknownCount}`, 40, 141);
   autoTable(doc, {
     ...tableTheme,

@@ -86,6 +86,15 @@ export const billingLocalTime = (ms: number) => new Date(ms + BILLING_OFFSET_MS)
 export const formatBillingAmount = (minor: number) =>
   `PHP ${Math.floor(minor / 100).toLocaleString('en-PH')}.${String(minor % 100).padStart(2, '0')}`;
 
+const manilaBusinessDayFormat = new Intl.DateTimeFormat('en-PH', {
+  timeZone: BILLING_TIME_ZONE, dateStyle: 'medium',
+});
+/** The clinic business day, which changes at midnight in Asia/Manila. */
+export const manilaBusinessDay = (value: number | Date = Date.now()) =>
+  billingLocalTime(value instanceof Date ? value.getTime() : value).slice(0, 10);
+export const manilaBusinessDayLabel = (day: string) =>
+  manilaBusinessDayFormat.format(new Date(parseBillingDay(day)));
+
 const minorAmount = (value: number) => {
   if (!Number.isSafeInteger(value) || value < 0) throw new Error('The resulting balance must be a valid, non-negative PHP amount.');
   return value;

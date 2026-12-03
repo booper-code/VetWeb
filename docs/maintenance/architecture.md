@@ -113,11 +113,12 @@ change. See [`invariants.md`](invariants.md#authorization-and-roles) and
 Owner-only capabilities include team and invitation management, pay profiles,
 frozen compensation snapshots, payroll periods, approvals and previews, advances,
 payouts, reversals, corrections, the clinic-wide AI switch, image upload pause,
-audit enumeration, and ownership transfer. Payroll administration is owner-only
+and ownership transfer. Payroll administration is owner-only
 in the app, Firestore rules, and the trusted `/payroll` service. Members retain
-staff roster access and perform ordinary clinical, scheduling, inventory, and
-billing writes. A member may be an editor (or legacy viewer) by another name;
-there is no separate receptionist, veterinarian, or cashier role.
+ordinary clinical, inventory, and billing operations, staff roster management,
+and read access to general audit metadata. Scheduling writes are supported
+outside the v1 production build. A member may be an editor (or legacy viewer)
+by another name; there is no separate receptionist, veterinarian, or cashier role.
 
 ## Firestore data model
 

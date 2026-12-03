@@ -7,6 +7,10 @@ import type { ClinicSessionUser } from '@/types';
 import { sendInvitationVerification } from '@/lib/invitation-verification';
 import { ThemeSelector } from '@/components/ThemeSelector';
 
+// The offline demo account is a session-only fixture, not a Firebase account.
+const DEMO_LOGIN_EMAIL = 'admin@binanvet.com';
+const DEMO_LOGIN_PASSWORD = 'admin123';
+
 export const LoginScreen = ({
   onLoginSuccess
 }: {
@@ -31,15 +35,21 @@ export const LoginScreen = ({
 
     try {
       if (isResettingPassword) {
+        const resetEmail = email.trim().toLowerCase();
+        // Guard before Firebase initialization: the demo fixture has no account.
+        if (resetEmail === DEMO_LOGIN_EMAIL) {
+          setError('Password reset is unavailable for the offline demo account. Sign in with the demo credentials.');
+          return;
+        }
         const { auth } = await initializeFirebase();
         const { sendPasswordResetEmail } = await import('firebase/auth');
-        await sendPasswordResetEmail(auth, email.trim().toLowerCase());
+        await sendPasswordResetEmail(auth, resetEmail);
         setResetSubmitted(true);
         return;
       }
 
       // Keep the offline demo available independently of Firebase Auth.
-      if (!isCreatingAccount && email === 'admin@binanvet.com' && password === 'admin123') {
+      if (!isCreatingAccount && email === DEMO_LOGIN_EMAIL && password === DEMO_LOGIN_PASSWORD) {
         onLoginSuccess({
           uid: 'demo-user',
           email,
