@@ -192,7 +192,7 @@ export const AccountSettingsView = ({
           </p>}
 
           <div className="space-y-2">
-            <label className="vc-label">
+            <div className="vc-label">
               Login Email
               <span className="block rounded-[9px] border border-line bg-canvas px-3 py-2.5 text-xs font-bold text-content-hint">
                 <span className="flex items-center gap-2">
@@ -200,15 +200,15 @@ export const AccountSettingsView = ({
                   <span className="truncate">{email || 'No email detected'}</span>
                 </span>
               </span>
-            </label>
+            </div>
 
             {displayName && (
-              <label className="vc-label">
+              <div className="vc-label">
                 Display Name
                 <span className="block truncate rounded-[9px] border border-line bg-canvas px-3 py-2.5 text-xs font-bold text-content-hint">
                   {displayName}
                 </span>
-              </label>
+              </div>
             )}
           </div>
 
