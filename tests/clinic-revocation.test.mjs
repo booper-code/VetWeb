@@ -21,7 +21,10 @@ function memoryStorage() {
 }
 
 function openPage(localStorage = memoryStorage(), sessionStorage = memoryStorage()) {
-  const sandbox = { exports: {}, window: { localStorage, sessionStorage } };
+  const sandbox = { exports: {}, window: {
+    get localStorage() { return typeof localStorage === 'function' ? localStorage() : localStorage; },
+    get sessionStorage() { return typeof sessionStorage === 'function' ? sessionStorage() : sessionStorage; },
+  } };
   vm.runInNewContext(source, sandbox);
   return sandbox.exports;
 }
@@ -54,4 +57,17 @@ test('only a server-confirmed missing membership is a revocation', () => {
   assert.equal(page.isConfirmedMembershipRevocation({ fromCache: true, exists: false }), false);
   assert.equal(page.isConfirmedMembershipRevocation({ fromCache: false, exists: true }), false);
   assert.equal(page.isConfirmedMembershipRevocation({ fromCache: true, exists: true }), false);
+});
+
+test('a throwing storage getter leaves the other store available for marker reads, writes and clears', () => {
+  const blocked = () => { throw new Error('Storage access denied'); };
+  for (const stores of [[blocked, memoryStorage()], [memoryStorage(), blocked]]) {
+    const page = openPage(...stores);
+    page.markClinicAccessRevoked('user-a', 'clinic-1');
+    const reloaded = openPage(...stores);
+    assert.equal(reloaded.isClinicAccessRevoked('user-a', 'clinic-1'), true);
+    assert.deepEqual([...reloaded.revokedClinicIds('user-a')], ['clinic-1']);
+    reloaded.clearClinicAccessRevoked('user-a', 'clinic-1');
+    assert.equal(openPage(...stores).isClinicAccessRevoked('user-a', 'clinic-1'), false);
+  }
 });

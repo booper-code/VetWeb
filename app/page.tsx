@@ -362,12 +362,12 @@ export default function App() {
     void subscribeClinicMembership(clinicId, uid, () => {
       if (!active || revoked) return;
       revoked = true;
-      markClinicAccessRevoked(uid, clinicId);
       mutationScope.invalidate();
+      try { markClinicAccessRevoked(uid, clinicId); } catch { /* Marker persistence must not interrupt teardown. */ }
       for (const key of [...pendingBilling.current.keys()]) {
         if (pendingBilling.current.get(key)?.clinicId === clinicId) pendingBilling.current.delete(key);
       }
-      try { clearClinicStockReceiptRecovery(clinicId); } catch { /* The marker still blocks reopening. */ }
+      try { clearClinicStockReceiptRecovery(clinicId); } catch { /* Continue teardown if receipt storage is unavailable. */ }
       setPatients([]);
       setInventory([]);
       setConsultations([]);

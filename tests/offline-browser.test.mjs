@@ -67,7 +67,6 @@ const inventoryFixture = `
   import {applyActionCode, signOut as firebaseSignOut} from 'firebase/auth';
   import {doc, getDocFromServer, updateDoc} from 'firebase/firestore';
   import * as firebase from './lib/firebase';
-  import {listUserClinics} from './lib/clinics';
   import {isClinicAccessRevoked} from './lib/clinic-revocation';
   import App from './app/page';
   import OfflineStatus from './components/OfflineStatus';
@@ -108,10 +107,6 @@ const inventoryFixture = `
         write = error.code;
       }
       return { read, write };
-    },
-    async listClinics() {
-      const { auth } = await firebase.initializeFirebase();
-      return listUserClinics(auth.currentUser.uid);
     },
     async isClinicRevoked(clinicId) {
       const { auth } = await firebase.initializeFirebase();
@@ -200,6 +195,9 @@ async function startFixture(contents = fixture, handleTools, inventoryLots = fal
               }
               export async function getDocFromServer(ref) {
                 const snapshot = await real.getDocFromServer(ref);
+                if (ref.path === window.expectedReinviteMembership && snapshot.exists()) {
+                  window.reinviteMembershipConfirmed = true;
+                }
                 if (window.losePaymentResponse && ref.parent.id === 'billingEntries' && snapshot.data()?.kind === 'payment') {
                   window.losePaymentResponse = false;
                   throw new Error('Payment response lost after commit');
@@ -1294,6 +1292,18 @@ test('clinic work is audited, scoped, and fresh across open Owner and Member vie
     await popup.getByRole('button', { name: 'Ask', exact: true }).click();
     return popup;
   };
+  const verifyInvitee = async (page, email) => {
+    await page.getByRole('button', { name: 'Send / resend email' }).click();
+    await page.getByRole('status').filter({ hasText: /verification email sent/i }).waitFor();
+    const codes = await fetch(`http://127.0.0.1:9099/emulator/v1/projects/${projectId}/oobCodes`);
+    assert.equal(codes.ok, true);
+    const { oobCodes } = await codes.json();
+    const code = oobCodes.filter(item => item.email === email && item.requestType === 'VERIFY_EMAIL').at(-1);
+    assert.ok(code);
+    await page.evaluate(value => window.fixture.verifyEmail(value), code.oobCode);
+    await page.getByRole('button', { name: /verified/i }).click();
+    await page.getByText(/Invited as a Member/i).waitFor();
+  };
   let viewer, other, remote;
   try {
     for (const collection of ['inventory', 'auditHeads', 'auditEvents', 'inventoryImportReceipts']) assert.deepEqual(await list(collection), []);
@@ -1441,16 +1451,7 @@ test('clinic work is audited, scoped, and fresh across open Owner and Member vie
       await page.getByPlaceholder('you@example.com').fill(inviteeEmail);
       await page.getByPlaceholder('Enter your password').fill(password);
       await page.getByRole('button', { name: 'Sign In', exact: true }).click();
-      await page.getByRole('button', { name: 'Send / resend email' }).click();
-      await page.getByRole('status').filter({ hasText: /verification email sent/i }).waitFor();
-      const codes = await fetch(`http://127.0.0.1:9099/emulator/v1/projects/${projectId}/oobCodes`);
-      assert.equal(codes.ok, true);
-      const { oobCodes } = await codes.json();
-      const code = oobCodes.filter(item => item.email === inviteeEmail && item.requestType === 'VERIFY_EMAIL').at(-1);
-      assert.ok(code);
-      await page.evaluate(value => window.fixture.verifyEmail(value), code.oobCode);
-      await page.getByRole('button', { name: /verified/i }).click();
-      await page.getByText(/Invited as a Member/i).waitFor();
+      await verifyInvitee(page, inviteeEmail);
       await page.getByRole('button', { name: 'Accept invitation' }).click();
       await page.getByRole('button', { name: 'Clinical audit' }).waitFor();
       assert.equal(await page.getByRole('button', { name: 'Team & invitations' }).count(), 0);
@@ -1594,7 +1595,7 @@ test('clinic work is audited, scoped, and fresh across open Owner and Member vie
     }]);
     await viewer.page.getByText('No scheduled follow-ups are due.').waitFor();
 
-    await t.test('Owner removal denies an authenticated Member reads and writes', async () => {
+    await t.test('Owner removal denies access until the Member accepts a new invitation', async () => {
       await commitFixtures([{
         update: { name: `${clinic}/patients/live-schedule-patient`, fields: {
           name: { stringValue: 'Fictional live follow-up' },
@@ -1612,52 +1613,48 @@ test('clinic work is audited, scoped, and fresh across open Owner and Member vie
       const privateAddress = viewer.page.getByText('Synthetic private address', { exact: true });
       await privateAddress.waitFor();
 
-      let removed = false;
-      try {
-        await remote.page.getByRole('navigation', { name: 'Administration' })
-          .getByRole('button', { name: 'Team & invitations', exact: true }).click();
-        const memberEmail = remote.page.getByText(accounts.viewer.email, { exact: true });
-        const memberRow = memberEmail.locator('xpath=../..');
-        remote.page.once('dialog', dialog => dialog.accept());
-        await memberRow.getByRole('button', { name: 'Remove', exact: true }).click();
-        await remote.page.getByRole('status').filter({ hasText: 'Member removed from the clinic.' }).waitFor();
-        await memberRow.waitFor({ state: 'detached' });
-        removed = true;
+      await remote.page.getByRole('navigation', { name: 'Administration' })
+        .getByRole('button', { name: 'Team & invitations', exact: true }).click();
+      const memberEmail = remote.page.getByText(accounts.viewer.email, { exact: true });
+      const memberRow = memberEmail.locator('xpath=../..');
+      remote.page.once('dialog', dialog => dialog.accept());
+      await memberRow.getByRole('button', { name: 'Remove', exact: true }).click();
+      await remote.page.getByRole('status').filter({ hasText: 'Member removed from the clinic.' }).waitFor();
+      await memberRow.waitFor({ state: 'detached' });
 
-        assert.equal(await viewer.page.evaluate(() => window.fixture.currentUserUid()), accounts.viewer.uid,
-          'removal must not be confused with signing the Member out');
-        assert.deepEqual(
-          await viewer.page.evaluate(id => window.fixture.probeClinicAccess(id), clinicId),
-          { read: 'permission-denied', write: 'permission-denied' }
-        );
-        await viewer.page.getByRole('heading', { name: 'Clinics you can access' }).waitFor();
-        assert.equal(await privateAddress.count(), 0,
-          'sensitive patient details should no longer remain visible after Member removal');
-        assert.equal(await viewer.page.evaluate(id => window.fixture.isClinicRevoked(id), clinicId), true,
-          'confirmed removal must leave a user- and clinic-scoped revocation marker');
-        assert.equal(await viewer.page.getByText(clinicName, { exact: true }).count(), 0,
-          'the revoked clinic must not remain selectable');
-      } finally {
-        if (removed) {
-          const restored = await fetch(`http://${host}/v1/${documents}:commit`, {
-            method: 'POST', headers: admin,
-            body: JSON.stringify({ writes: [
-              write(`${clinic}/members/${accounts.viewer.uid}`, {
-                uid: accounts.viewer.uid, email: accounts.viewer.email, role: 'viewer',
-              }),
-              write(`${documents}/users/${accounts.viewer.uid}/clinics/${clinicId}`, {
-                clinicId, clinicName, role: 'viewer',
-              }),
-            ] }),
-          });
-          assert.equal(restored.status, 200, await restored.text());
-        }
-      }
-      const restoredClinics = await viewer.page.evaluate(() => window.fixture.listClinics());
+      assert.equal(await viewer.page.evaluate(() => window.fixture.currentUserUid()), accounts.viewer.uid,
+        'removal must not be confused with signing the Member out');
+      assert.deepEqual(
+        await viewer.page.evaluate(id => window.fixture.probeClinicAccess(id), clinicId),
+        { read: 'permission-denied', write: 'permission-denied' }
+      );
+      await viewer.page.getByRole('heading', { name: 'Clinics you can access' }).waitFor();
+      assert.equal(await privateAddress.count(), 0,
+        'sensitive patient details should no longer remain visible after Member removal');
+      assert.equal(await viewer.page.getByText(clinicName, { exact: true }).count(), 0,
+        'the revoked clinic must not remain selectable');
+
+      await remote.page.getByPlaceholder('person@example.com').fill(accounts.viewer.email);
+      await remote.page.getByRole('button', { name: 'Create invite' }).click();
+      const reinviteUrl = await remote.page.getByRole('textbox', { name: 'New invitation link' }).inputValue();
+      await viewer.page.goto(reinviteUrl);
+      await viewer.page.getByPlaceholder('you@example.com').fill(accounts.viewer.email);
+      await viewer.page.getByPlaceholder('Enter your password').fill(password);
+      await viewer.page.getByRole('button', { name: 'Sign In', exact: true }).click();
+      await verifyInvitee(viewer.page, accounts.viewer.email);
+      assert.equal(await viewer.page.evaluate(id => window.fixture.isClinicRevoked(id), clinicId), true,
+        'the revocation marker must still block access before the new invitation is accepted');
+      await viewer.page.evaluate(path => { window.expectedReinviteMembership = path; },
+        `clinics/${clinicId}/members/${accounts.viewer.uid}`);
+      await viewer.page.getByRole('button', { name: 'Accept invitation' }).click();
+      await viewer.page.getByRole('button', { name: 'Clinical audit' }).waitFor();
+      assert.equal(await viewer.page.evaluate(() => window.reinviteMembershipConfirmed), true,
+        'the acceptance flow must confirm canonical membership from the server');
       assert.equal(await viewer.page.evaluate(id => window.fixture.isClinicRevoked(id), clinicId), false,
-        'a server-confirmed membership clears the revocation marker');
-      assert.ok(restoredClinics.clinics.some(clinic => clinic.clinicId === clinicId),
-        'a server-confirmed membership restores the clinic to the picker');
+        'accepting a new invitation clears the revocation marker before opening the clinic');
+      await viewer.page.getByRole('button', { name: 'Patients', exact: true }).click();
+      await patient.click();
+      await privateAddress.waitFor();
     });
 
     // Removing the owner's canonical membership must revoke the open workspace

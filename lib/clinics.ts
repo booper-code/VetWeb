@@ -323,7 +323,7 @@ export const acceptClinicInvitation = async (
   const memberRef = fs.doc(db, 'clinics', clinicId, 'members', user.uid);
   const userClinicRef = fs.doc(db, 'users', user.uid, 'clinics', clinicId);
 
-  return fs.runTransaction(db, async (transaction: Transaction) => {
+  const membership = await fs.runTransaction(db, async (transaction: Transaction) => {
     const invitationSnapshot = await transaction.get(invitationRef);
     if (!invitationSnapshot.exists()) throw new Error('This invitation link is invalid or has been removed.');
 
@@ -368,6 +368,17 @@ export const acceptClinicInvitation = async (
 
     return { clinicId, clinicName, role };
   });
+
+  // A previously removed member stays blocked until the server confirms the
+  // canonical membership. Reconcile before returning it to the clinic picker.
+  const confirmationError = 'Invitation accepted, but clinic access could not be confirmed. Reconnect and reload to check your clinics.';
+  const member = await fs.getDocFromServer(memberRef).catch((cause: unknown) => {
+    throw new Error(confirmationError, { cause });
+  });
+  const role = member.exists() && !member.metadata.hasPendingWrites ? normalizeClinicRole(member.data().role) : null;
+  if (!role) throw new Error(confirmationError);
+  clearClinicAccessRevoked(user.uid, clinicId);
+  return { ...membership, role };
 };
 
 /** Removes a non-owner member and their clinic index. */
