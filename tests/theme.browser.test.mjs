@@ -158,10 +158,10 @@ test('the static export applies the saved or system theme before hydration', { t
         for (const [tab, heading] of [
           ['Appointments', 'Appointments & reminders'],
           ['Patients', 'Patients'],
-          ['Inventory', 'Inventory & Service Control'],
+          ['Inventory', 'Inventory'],
           ['Staff & Payroll', 'Staff & Payroll'],
-          ['Clinic setup', 'Clinic Settings & Import Portal'],
-          ['My account', 'Account Settings'],
+          ['Clinic setup', 'Clinic setup'],
+          ['My account', 'My account'],
         ]) {
           await page.getByRole('button', { name: 'Toggle navigation' }).click();
           if (tab === 'Appointments') {
@@ -418,11 +418,11 @@ test('the static export applies the saved or system theme before hydration', { t
         assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
         await select.selectOption('dark');
         await page.getByRole('button', { name: /Owner clinic/ }).click();
-        await assertDarkSurface(page.getByRole('heading', { name: 'Team & Invitations', exact: true }));
+        await assertDarkSurface(page.getByRole('heading', { name: 'Team & invitations', exact: true }));
         assert.equal(await select.inputValue(), 'dark');
         const navigation = page.getByRole('complementary', { name: 'Main navigation' });
         await navigation.getByRole('button', { name: 'Clinical audit', exact: true }).click();
-        await assertDarkSurface(page.getByRole('cell', { name: 'patients/fixture-patient' }));
+        await assertDarkSurface(page.getByRole('cell', { name: /fixture-patient/ }));
         await navigation.getByRole('button', { name: 'Laboratory & AI', exact: true }).click();
         const labExample = page.getByRole('button', { name: 'Show fictional example' });
         await assertDarkSurface(labExample);
