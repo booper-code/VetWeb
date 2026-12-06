@@ -165,7 +165,7 @@ test('static-export demo appointment workflow works without Firebase/R2, includi
     await assertReadableText(page.getByRole('button', { name: 'Close dossier', exact: true }), null, 3);
     await page.emulateMedia({ media: 'print' });
     const printedCanvas = await page.locator('html').evaluate(element => getComputedStyle(element).backgroundColor);
-    assert.equal(printedCanvas, 'rgb(246, 248, 251)', 'printing a dossier should not use the dark canvas');
+    assert.equal(printedCanvas, 'rgb(247, 247, 241)', 'printing a dossier should not use the dark canvas');
     for (const id of ['dossier-history-title', 'dossier-billing-title', 'dossier-profile-title']) {
       assert.equal(await page.locator(`#${id}`).isVisible(), true, `${id} should print from the Overview view`);
     }
