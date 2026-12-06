@@ -174,7 +174,7 @@ test('static-export demo appointment workflow works without Firebase/R2, includi
     const inventory = navigation.getByRole('button', { name: 'Inventory', exact: true });
     await inventory.click();
     assert.equal(await inventoryFilter.inputValue(), '', 'opening a linked patient must not filter the inventory catalog');
-    assert.match(await page.getByText(/^\d+ Items Listed$/).innerText(), /^[1-9]\d* Items Listed$/);
+    assert.match(await page.getByText(/^\d+ items listed$/).innerText(), /^[1-9]\d* items listed$/);
     await openAppointments();
     await refineSchedule.click();
     await card.getByRole('button', { name: 'Edit appointment for Dobby', exact: true }).click();
@@ -193,7 +193,7 @@ test('static-export demo appointment workflow works without Firebase/R2, includi
     await page.getByRole('button', { name: 'Close dossier', exact: true }).click();
     await inventory.click();
     assert.equal(await inventoryFilter.inputValue(), '', 'opening linked treatment must not filter the inventory catalog');
-    assert.match(await page.getByText(/^\d+ Items Listed$/).innerText(), /^[1-9]\d* Items Listed$/);
+    assert.match(await page.getByText(/^\d+ items listed$/).innerText(), /^[1-9]\d* items listed$/);
     await openAppointments();
     await refineSchedule.click();
     await page.getByRole('combobox', { name: 'Status', exact: true }).selectOption('all');
