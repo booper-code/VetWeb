@@ -1,9 +1,10 @@
 "use client";
 
 import React, { useLayoutEffect, useRef, useState } from 'react';
-import { Sparkles, FileSpreadsheet, Database } from 'lucide-react';
+import { Sparkles, FileSpreadsheet, Database, Moon } from 'lucide-react';
 import type { InventoryItem } from '@/types';
 import { AIProviderSettings } from '@/components/AIProviderSettings';
+import { ThemeSelector } from '@/components/ThemeSelector';
 import { inventoryValidationError } from '@/lib/record-validation';
 import { ClinicalConflictError } from '@/lib/clinical-mutations';
 
@@ -405,6 +406,20 @@ export const SystemSettingsView = ({
               }}>Cancel</button>
             </div>
           </section>}
+        </section>
+
+        {/* Appearance */}
+        <section className="vc-card vc-section">
+          <div className="vc-section-head">
+            <div className="flex items-center gap-2">
+              <Moon className="h-5 w-5 text-brand-mark" aria-hidden="true" />
+              <h2>Appearance</h2>
+            </div>
+          </div>
+          <p className="vc-note">
+            Choose how the workspace looks on this device. System follows your device setting.
+          </p>
+          <ThemeSelector className="daybook-appearance-settings" />
         </section>
 
       </div>

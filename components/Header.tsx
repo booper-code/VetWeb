@@ -87,7 +87,7 @@ export const Header = ({
           onClick={onRecordVisit}
           disabled={!canEdit}
            title={canEdit ? 'Record a visit for a patient' : 'An online clinic session is required to record a visit.'}
-          className="vc-btn vc-btn-primary h-10"
+          className="vc-btn vc-btn-primary h-10 daybook-record-visit"
         >
           <Plus className="h-4 w-4" aria-hidden="true" />
           Record visit

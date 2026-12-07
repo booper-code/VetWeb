@@ -206,18 +206,27 @@ test('static-export demo appointment workflow works without Firebase/R2, includi
     await form.getByRole('button', { name: 'Review & save appointment' }).click();
     await form.waitFor({ state: 'hidden' });
     assert.match(await card.innerText(), /cancelled/);
-    const [searchBox, visitBox] = await Promise.all([search.boundingBox(), recordVisit.boundingBox()]);
-    assert.ok(Math.abs(await centerY(search) - await centerY(recordVisit)) <= 1, 'mobile search and visit controls should share a center line');
-    assert.ok(searchBox.x + searchBox.width <= visitBox.x && visitBox.x + visitBox.width <= 390, 'mobile header controls must not overlap or clip');
+    const findPatient = header.getByRole('button', { name: 'Find patient', exact: true });
+    const findBox = await findPatient.boundingBox();
+    assert.ok(findBox && findBox.x >= 0 && findBox.x + findBox.width <= 390 && findBox.height >= 44,
+      'mobile find trigger must fit the viewport with a comfortable touch target');
+    const controlsFit = await header.evaluate(element => {
+      const controls = [...element.querySelectorAll('button, select, input')].filter(node => node.getClientRects().length);
+      const bounds = controls.map(node => node.getBoundingClientRect());
+      return bounds.every(({ left, right, width }) => left >= 0 && right <= document.documentElement.clientWidth && width > 0) &&
+        bounds.every((a, i) => bounds.slice(i + 1).every(b =>
+          a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top));
+    });
+    assert.ok(controlsFit, 'mobile header controls must not overlap or clip');
+    assert.equal(await header.getByRole('combobox', { name: 'Appearance' }).count(), 0, 'Appearance moves out of the mobile header');
+    assert.equal(await header.getByRole('button', { name: 'Record visit', exact: true }).count(), 0, 'Record visit moves out of the mobile header');
     await toggleNavigation.focus();
     await page.keyboard.press('Tab');
-    assert.equal(await header.getByRole('combobox', { name: 'Appearance' }).evaluate(element => document.activeElement === element), true);
+    assert.equal(await findPatient.evaluate(element => document.activeElement === element), true);
     await page.keyboard.press('Tab');
     assert.equal(await search.evaluate(element => document.activeElement === element), true);
     await page.keyboard.press('Tab');
     assert.equal(await header.getByRole('button', { name: 'AI Assistant', exact: true }).evaluate(element => document.activeElement === element), true);
-    await page.keyboard.press('Tab');
-    assert.equal(await recordVisit.evaluate(element => document.activeElement === element), true);
     await toggleNavigation.click();
     await clinicSetup.click();
     await page.getByRole('heading', { name: 'Clinic setup', exact: true }).waitFor();

@@ -141,8 +141,16 @@ test('the static export applies the saved or system theme before hydration', { t
         await page.getByPlaceholder('Enter your password').fill('admin123');
         await page.getByRole('button', { name: 'Sign In', exact: true }).click();
         await page.getByRole('heading', { name: 'Things to review' }).waitFor();
-        assert.equal(await select.inputValue(), 'dark');
         await assertDarkSurface(page.getByRole('heading', { name: 'Things to review' }));
+        // Below md the header no longer shows Appearance; use the Clinic setup card.
+        const openClinicSetup = async () => {
+          await page.getByRole('button', { name: 'Toggle navigation' }).click();
+          await page.getByRole('complementary', { name: 'Main navigation' }).getByRole('button', { name: 'Clinic setup', exact: true }).click();
+          await page.getByRole('heading', { name: 'Clinic setup', exact: true }).waitFor();
+        };
+        await openClinicSetup();
+        const clinicAppearance = page.getByRole('main').getByRole('combobox', { name: 'Appearance' });
+        assert.equal(await clinicAppearance.inputValue(), 'dark');
         for (const width of [320, 390, 767, 768, 1280]) {
           await page.setViewportSize({ width, height: 720 });
           const controlsFit = await page.getByRole('banner').evaluate(header => {
@@ -185,11 +193,12 @@ test('the static export applies the saved or system theme before hydration', { t
           if (tab === 'Staff & Payroll') await assertDarkSurface(page.getByRole('heading', { name: 'Clinic roster' }));
           if (tab === 'My account') await assertDarkSurface(page.getByRole('heading', { name: 'Device storage' }));
         }
-        await select.selectOption('system');
+        await openClinicSetup();
+        await clinicAppearance.selectOption('system');
         await waitForTheme('light');
         await page.emulateMedia({ colorScheme: 'dark' });
         await waitForTheme('dark');
-        await select.selectOption('light');
+        await clinicAppearance.selectOption('light');
         await waitForTheme('light');
         await page.emulateMedia({ colorScheme: 'light' });
         await page.emulateMedia({ colorScheme: 'dark' });
