@@ -115,7 +115,7 @@ test('admission and new inventory drafts warn before navigation discards them', 
     await page.getByRole('heading', { name: 'Patients', exact: true }).waitFor();
   }));
 
-test('an admission draft stays guarded through patient selection until discarded', { timeout: 40000 }, () =>
+test('an admission draft stays guarded through mobile dossier patient selection until discarded', { timeout: 40000 }, () =>
   withStaticDemoBrowser(async ({ page, button, go }) => {
     await go('Patients');
     await button(page, 'Add patient').click();
@@ -156,6 +156,53 @@ test('an admission draft stays guarded through patient selection until discarded
     assert.equal(await isUnloadGuarded(), false);
     await button(page, 'Add patient').click();
     assert.equal(await page.getByPlaceholder('e.g. Buster').inputValue(), '');
+  }));
+
+test('an admission draft stays guarded through desktop patient selection until discarded', { timeout: 40000 }, () =>
+  withStaticDemoBrowser(async ({ page, button, go }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    try {
+      await go('Patients');
+      await button(page, 'Add patient').click();
+      await page.getByPlaceholder('e.g. Buster').fill('Fictional desktop picker admission');
+      // At desktop widths the header Record visit button is visible and
+      // opens the patient picker over the still-mounted admission draft.
+      await button(page, 'Record visit').click();
+      await page.getByText('Choose a patient to record a visit', { exact: true }).waitFor();
+      await page.waitForFunction(() => {
+        const event = new Event('beforeunload', { cancelable: true });
+        window.dispatchEvent(event);
+        return event.defaultPrevented;
+      });
+      await nextDialog(page, () => go('Inventory'), /admission/i, false);
+      await page.getByText('Choose a patient to record a visit', { exact: true }).waitFor();
+      assert.equal(await page.getByPlaceholder('e.g. Buster').count(), 0);
+
+      await page.getByRole('searchbox', { name: 'Patient name, owner name, or patient ID' }).fill('Dobby');
+      await button(page.getByRole('form', { name: 'Search clinic patients' }), 'Search').click();
+      await button(page, 'Choose patient Dobby (PAT-00101)').click();
+      const dossier = page.getByRole('dialog', { name: 'Patient Clinical Dossier' });
+      await dossier.getByLabel('Clinical notes').waitFor();
+      const isUnloadGuarded = () => page.evaluate(() => {
+        const event = new Event('beforeunload', { cancelable: true });
+        window.dispatchEvent(event);
+        return event.defaultPrevented;
+      });
+      assert.equal(await isUnloadGuarded(), true, 'selecting a patient must not unguard the admission');
+      await button(dossier, 'Cancel').click();
+      await button(page, 'Cancel patient selection').click();
+      await nextDialog(page, () => go('Inventory'), /admission/i, false);
+      await button(page, 'Add patient').click();
+      assert.equal(await page.getByPlaceholder('e.g. Buster').inputValue(), 'Fictional desktop picker admission');
+      await nextDialog(page, () => button(page, 'Discard admission draft').click(), /admission/i, false);
+      assert.equal(await page.getByPlaceholder('e.g. Buster').inputValue(), 'Fictional desktop picker admission');
+      await nextDialog(page, () => button(page, 'Discard admission draft').click(), /admission/i, true);
+      assert.equal(await isUnloadGuarded(), false);
+      await button(page, 'Add patient').click();
+      assert.equal(await page.getByPlaceholder('e.g. Buster').inputValue(), '');
+    } finally {
+      await page.setViewportSize({ width: 390, height: 844 });
+    }
   }));
 
 test('a successful non-medicine create clears the form before leaving', { timeout: 40000 }, () =>

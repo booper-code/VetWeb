@@ -120,8 +120,8 @@ test('mobile 390px: no document overflow and every primary control is at least 4
     await runMobileOverflowSweep(page, { touchTargets: true });
   }));
 
-test('mobile 320px: no document overflow across the core screens', () =>
+test('mobile 320px: no document overflow and every primary control is at least 44px tall', () =>
   withStaticDemoBrowser(async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 720 });
-    await runMobileOverflowSweep(page, { touchTargets: false });
+    await runMobileOverflowSweep(page, { touchTargets: true });
   }));

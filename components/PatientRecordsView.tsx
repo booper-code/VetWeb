@@ -1083,7 +1083,7 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                   <div className="min-w-0 break-words">
                     <h2 id="patient-dossier-title" className="text-xs font-bold text-content-secondary">Patient Clinical Dossier</h2>
                     <h3 className="daybook-patient-name text-content-title">{currentDossierPatient.name}</h3>
-                    <p className="text-xs text-content-hint">{[currentDossierPatient.species, currentDossierPatient.breed, currentDossierPatient.id].filter(Boolean).join(' · ')}</p>
+                    <p className="text-xs text-content-secondary">{[currentDossierPatient.species, currentDossierPatient.breed, currentDossierPatient.id].filter(Boolean).join(' · ')}</p>
                     <p className="mt-1 flex flex-wrap gap-x-2 text-sm text-content-copy">
                       <span>Guardian: <strong>{currentDossierPatient.ownerName || 'Not recorded'}</strong></span>
                       {currentDossierPatient.ownerContact

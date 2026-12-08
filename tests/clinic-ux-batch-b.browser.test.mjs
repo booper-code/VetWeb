@@ -146,7 +146,6 @@ journey('patient directory is visible before intake; a draft survives list and d
   await go('Inventory');
   assert.equal(await downloadPdf(page, button(page, 'Export PDF')), stockBefore);
 
-  await go('Patients');
   await go('Overview');
   await button(page, 'Record a visit').click();
   await search.fill('Dobby');
