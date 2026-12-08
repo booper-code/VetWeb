@@ -419,7 +419,7 @@ export const SystemSettingsView = ({
           <p className="vc-note">
             Choose how the workspace looks on this device. System follows your device setting.
           </p>
-          <ThemeSelector className="daybook-appearance-settings" />
+          <ThemeSelector />
         </section>
 
       </div>

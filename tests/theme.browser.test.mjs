@@ -161,6 +161,11 @@ test('the static export applies the saved or system theme before hydration', { t
                 a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top));
           });
           assert.ok(controlsFit, `header controls should fit without overlapping at ${width}px`);
+          if (width < 768) {
+            const appearanceBox = await clinicAppearance.boundingBox();
+            assert.ok(appearanceBox && appearanceBox.height >= 44,
+              `Clinic setup Appearance combobox should be at least 44px tall at ${width}px (got ${appearanceBox?.height})`);
+          }
         }
         await page.setViewportSize({ width: 320, height: 720 });
         for (const [tab, heading] of [

@@ -218,6 +218,29 @@ test('static-export demo appointment workflow works without Firebase/R2, includi
           a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top));
     });
     assert.ok(controlsFit, 'mobile header controls must not overlap or clip');
+    const assistant = header.getByRole('button', { name: 'AI Assistant', exact: true });
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      const [findRect, searchRect, assistantRect] = await Promise.all([
+        findPatient.boundingBox(),
+        search.boundingBox(),
+        assistant.boundingBox(),
+      ]);
+      assert.ok(findRect && searchRect && assistantRect, `mobile header controls should be measurable at ${width}px`);
+      assert.ok(findRect.y + findRect.height <= searchRect.y,
+        `mobile header visual order at ${width}px: Find patient should sit above the appointment filter`);
+      assert.ok(searchRect.y + searchRect.height <= assistantRect.y,
+        `mobile header visual order at ${width}px: the appointment filter should sit above AI Assistant, matching Tab order`);
+      const controlsFitAtWidth = await header.evaluate(element => {
+        const controls = [...element.querySelectorAll('button, select, input')].filter(node => node.getClientRects().length);
+        const bounds = controls.map(node => node.getBoundingClientRect());
+        return bounds.every(({ left, right, width: controlWidth }) => left >= 0 && right <= document.documentElement.clientWidth && controlWidth > 0) &&
+          bounds.every((a, i) => bounds.slice(i + 1).every(b =>
+            a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top));
+      });
+      assert.ok(controlsFitAtWidth, `mobile header controls must not overlap or clip at ${width}px`);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
     assert.equal(await header.getByRole('combobox', { name: 'Appearance' }).count(), 0, 'Appearance moves out of the mobile header');
     assert.equal(await header.getByRole('button', { name: 'Record visit', exact: true }).count(), 0, 'Record visit moves out of the mobile header');
     await toggleNavigation.focus();
