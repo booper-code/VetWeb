@@ -929,7 +929,7 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
             setPatientDirectoryFilter(filter);
             if (paging && filter === 'Discharged' && !paging.discharged.loaded) paging.load(filter);
           }}
-          className={`px-4 py-2 rounded-xl text-xs font-bold border transition-all ${
+          className={`daybook-directory-tab px-4 py-2 rounded-xl text-xs font-bold border transition-all ${
             patientDirectoryFilter === filter
               ? 'border-accent bg-accent text-white shadow-sm'
               : 'bg-panel text-content-secondary border-outline-soft hover:border-outline'
@@ -1081,7 +1081,7 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                       : <PawPrint className="h-6 w-6 text-brand-text" aria-hidden="true" />}
                   </div>
                   <div className="min-w-0 break-words">
-                    <h2 id="patient-dossier-title" className="text-xs font-bold text-content-hint">Patient Clinical Dossier</h2>
+                    <h2 id="patient-dossier-title" className="text-xs font-bold text-content-secondary">Patient Clinical Dossier</h2>
                     <h3 className="daybook-patient-name text-content-title">{currentDossierPatient.name}</h3>
                     <p className="text-xs text-content-hint">{[currentDossierPatient.species, currentDossierPatient.breed, currentDossierPatient.id].filter(Boolean).join(' · ')}</p>
                     <p className="mt-1 flex flex-wrap gap-x-2 text-sm text-content-copy">

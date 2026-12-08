@@ -120,21 +120,24 @@ test('an admission draft stays guarded through patient selection until discarded
     await go('Patients');
     await button(page, 'Add patient').click();
     await page.getByPlaceholder('e.g. Buster').fill('Fictional picker admission');
-    await button(page, 'Record visit').click();
-    await page.getByText('Choose a patient to record a visit', { exact: true }).waitFor();
+    // On mobile the header Record visit button is hidden, so return to the
+    // directory (the draft is retained) and use Dobby's dossier, whose
+    // Record visit button is the mobile entry path to the visit editor.
+    await button(page, 'Back to patient directory').click();
     await page.waitForFunction(() => {
       const event = new Event('beforeunload', { cancelable: true });
       window.dispatchEvent(event);
       return event.defaultPrevented;
     });
     await nextDialog(page, () => go('Inventory'), /admission/i, false);
-    await page.getByText('Choose a patient to record a visit', { exact: true }).waitFor();
+    await button(page, 'Add patient').waitFor();
     assert.equal(await page.getByPlaceholder('e.g. Buster').count(), 0);
 
-    await page.getByRole('searchbox', { name: 'Patient name, owner name, or patient ID' }).fill('Dobby');
-    await button(page.getByRole('form', { name: 'Search clinic patients' }), 'Search').click();
-    await button(page, 'Choose patient Dobby (PAT-00101)').click();
+    const row = page.getByRole('row').filter({ hasText: 'Dobby' });
+    await row.click();
     const dossier = page.getByRole('dialog', { name: 'Patient Clinical Dossier' });
+    await dossier.getByRole('heading', { name: 'Patient Clinical Dossier' }).waitFor();
+    await button(dossier, 'Record visit for this patient').click();
     await dossier.getByLabel('Clinical notes').waitFor();
     const isUnloadGuarded = () => page.evaluate(() => {
       const event = new Event('beforeunload', { cancelable: true });
@@ -143,7 +146,7 @@ test('an admission draft stays guarded through patient selection until discarded
     });
     assert.equal(await isUnloadGuarded(), true, 'selecting a patient must not unguard the admission');
     await button(dossier, 'Cancel').click();
-    await button(page, 'Cancel patient selection').click();
+    await button(dossier, 'Close dossier').click();
     await nextDialog(page, () => go('Inventory'), /admission/i, false);
     await button(page, 'Add patient').click();
     assert.equal(await page.getByPlaceholder('e.g. Buster').inputValue(), 'Fictional picker admission');

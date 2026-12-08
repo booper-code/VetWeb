@@ -827,10 +827,9 @@ body:has(#patient-dossier[open]) #workspace-toast {
   .daybook-rail button, .daybook-toolbar button, .daybook-dialog nav button,
   .vc-btn, .vc-input, .daybook-chart-link, .vc-appearance, .vc-appearance select,
   .vc-lead-action button { min-height: 44px; }
-  /* Patient directory Active/Discharged tabs (PatientRecordsView.tsx:932):
-     utility-class combo is their only stable hook; the daybook mobile test
-     asserts their height if the classes ever change. */
-  button.px-4.py-2.rounded-xl { min-height: 44px; }
+  /* Patient directory Active/Discharged tabs (PatientRecordsView.tsx:932)
+     carry the semantic daybook-directory-tab hook. */
+  .daybook-directory-tab { min-height: 44px; }
   /* Dossier guardian phone link is a flex item, so it can take a full
      44px touch target without disturbing inline text flow. */
   #patient-dossier p:has(> a[href^="tel:"]) { align-items: center; }

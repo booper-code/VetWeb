@@ -101,7 +101,10 @@ journey('patient directory is visible before intake; a draft survives list and d
   await dossier.getByText('Discharged', { exact: true }).first().waitFor();
   await button(page, 'Close dossier').click();
   const patientsBefore = await downloadPdf(page, button(page, 'Export PDF'));
-  await button(page, 'Record visit').click();
+  // The header Record visit button is hidden on mobile; the Overview
+  // Record a visit button opens the same patient picker.
+  await go('Overview');
+  await button(page, 'Record a visit').click();
   const search = page.getByRole('searchbox', { name: 'Patient name, owner name, or patient ID' });
   assert.equal(await focused(search), true);
   await search.fill('Dobby');
@@ -144,7 +147,8 @@ journey('patient directory is visible before intake; a draft survives list and d
   assert.equal(await downloadPdf(page, button(page, 'Export PDF')), stockBefore);
 
   await go('Patients');
-  await button(page, 'Record visit').click();
+  await go('Overview');
+  await button(page, 'Record a visit').click();
   await search.fill('Dobby');
   await button(clinicSearch, 'Search').click();
   await button(page, 'Choose patient Dobby (PAT-00101)').click();
