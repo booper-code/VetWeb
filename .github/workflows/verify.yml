@@ -16,7 +16,7 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -30,17 +30,23 @@ jobs:
           distribution: temurin
           java-version: "21"
       - run: npm ci
+      - run: npx --no-install tsc --noEmit
       - run: npm run lint -- --max-warnings=1
       - run: npm run test:rules
+      - run: npm run test:inventory-lots
       - run: npm run test:images
       - run: npm run test:backup
       - run: npm run test:production
       - run: npm run test:offline
       - run: npm run test:records
+      - run: npm run test:safeguards
+      - run: npm run test:consultations
+      - run: npm run test:inventory-expiry
       - run: npm run test:workflows
       - run: node --test tests/login-recovery.test.mjs
       - run: node --test tests/payroll-values.test.mjs
       - run: node --test tests/assistant-investigation.test.mjs
+      - run: node --test tests/password-reset-demo.test.mjs tests/backup-values.test.mjs tests/billing-values.test.mjs tests/end-of-day-values.test.mjs tests/patient-search-workflow.test.mjs tests/patient-dossier-overview.test.mjs tests/clinic-query.test.mjs tests/patient-pdf.test.mjs
       - run: npm run test:assistant:phase2b
       - run: npm run test:assistant:phase3
       - run: npm run test:assistant:phase3:firestore
@@ -55,3 +61,12 @@ jobs:
           NEXT_PUBLIC_IMAGE_WORKER_URL: https://vetcloudpro-images.jmferrari16.workers.dev
       - run: npm run test:appointments:browser
       - run: npm run test:theme
+      - run: npm run test:safeguards:browser
+      - run: npm run test:billing:browser
+      - run: node --test tests/offline-banner.browser.test.mjs tests/patient-search.browser.test.mjs tests/daybook.browser.test.mjs tests/clinic-ux-batch-b.browser.test.mjs
+      - run: npm run build:production
+        env:
+          VETCLOUD_PRODUCTION_NODE_ORIGIN: https://trusted-service.example.invalid
+          VETCLOUD_PRODUCTION_IMAGE_ORIGIN: https://images.example.invalid
+      - run: node --test tests/production-static.browser.test.mjs
+      - run: npm run build:inventory-lots
