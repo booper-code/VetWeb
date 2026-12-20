@@ -2,6 +2,30 @@
 
 The [acceptance record](acceptance.md) owns the decision and required sign-offs.
 
+## Re-pinned v1 candidate evidence (2026-12-20)
+
+Recorded 2026-12-20 on Windows using local fixtures, Firestore/Auth emulators,
+and Chromium. Application commit `2f9869ce1cb498430f73ec7a2106d276247dfa29`,
+tree `f81fb4a58ef8bd478f2f64f9a2f5c1ca906ffab1` (building on the Dec 3
+`cdc727a` baseline with Hybrid Clinic Daybook UI, approved UX Audit Batches A–C,
+and the expanded `.github/workflows/verify.yml`).
+
+| Checks | Recorded result |
+| --- | --- |
+| `npx --no-install tsc --noEmit` | Passed cleanly. |
+| `npm run lint -- --max-warnings=1` | Passed cleanly. |
+| Added unit/value/PDF suites: `npm run test:safeguards`, `npm run test:consultations`, `npm run test:inventory-expiry`, and `node --test` on `password-reset-demo`, `backup-values`, `billing-values`, `end-of-day-values`, `patient-search-workflow`, `patient-dossier-overview`, `clinic-query`, and `patient-pdf` | All passed. |
+| Build artifacts: `npm run build:staging`, `npm run build:production`, `npm run build:inventory-lots` | All passed; `build:production` completed cleanly with no `theme.css` resolution error. |
+| Added Playwright browser suites: `npm run test:safeguards:browser`, `npm run test:billing:browser`, `offline-banner`, `patient-search`, `daybook`, `clinic-ux-batch-b`, and `production-static` | All 35 added browser tests passed. |
+| Sequential Firestore/Auth emulator suites: `npm run test:rules`, `npm run test:inventory-lots`, `npm run test:assistant:phase3:firestore`, `npm run test:offline:browser` | All 4 passed sequentially. |
+
+**Outstanding / pending:** Exact-SHA remote CI on Linux (`ubuntu-latest`,
+Java 21, `timeout-minutes: 30`) is **Pending** for
+`2f9869ce1cb498430f73ec7a2106d276247dfa29`. The exact end-to-end
+Chromium/emulator delayed-membership-response race remains **Outstanding**.
+Formal source acceptance and production authorization remain **Pending**
+(**CONDITIONAL GO for development freeze**).
+
 ## Session 46 candidate evidence
 
 Recorded 2026-12-03 on Windows using local fixtures, Firestore/Auth emulators,
@@ -70,7 +94,9 @@ and emulator action links and are not required to reproduce the checks.
 
 Check out the full application SHA for the session being reproduced and confirm
 `git rev-parse HEAD` matches. The following commands are the Session 39 baseline;
-see the Session 46 table for the checks recorded on the corrected candidate.
+see the Session 46 table for the checks recorded on `cdc727a`, and
+[`.github/workflows/verify.yml`](../../.github/workflows/verify.yml) for the
+expanded command list on `2f9869ce1cb498430f73ec7a2106d276247dfa29`.
 Use [development prerequisites](development.md#prerequisites), `npm ci`, and
 `npx playwright install chromium` (or the documented Linux CI variant). Use no
 live Firebase config, credentials, or real clinic data. Run commands in order;

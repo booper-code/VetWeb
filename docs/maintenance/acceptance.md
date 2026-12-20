@@ -1,9 +1,11 @@
 # Final v1 integration acceptance record
 
-> **CONDITIONAL GO for development freeze (2026-12-03).** Session 46 recorded
-> local verification for the candidate below with one outstanding exact
-> Chromium/emulator race check. **Formal source acceptance and production
-> authorization are pending. Production cutover and real clinic data remain blocked.**
+> **CONDITIONAL GO for development freeze (re-pinned 2026-12-20).** Local Windows
+> verification passed on the re-pinned candidate below (Dec 3 `cdc727a` baseline +
+> Hybrid Clinic Daybook UI + approved UX Audit Batches A–C + expanded CI workflow)
+> with one outstanding exact Chromium/emulator race check. **Formal source acceptance
+> and production authorization are pending. Production cutover and real clinic data
+> remain blocked.**
 
 ## Purpose and boundary
 
@@ -34,11 +36,11 @@ location; record only the minimum result summary needed for durable review.
 | Field | Record |
 | --- | --- |
 | Acceptance state | **Pending** — conditional development freeze only |
-| Candidate lineage | Session 39 `staging-acceptance` integration, followed by the maintenance handoff and Session 46 membership revocation correction |
-| Full application candidate SHA | `cdc727ad686074e371fa6ae011bd8d91e3e61148` |
-| Application candidate Git tree | `c6154dc88f552b390f5e608f5bb464d7ca45aadd` |
-| Integration / conditional freeze date | 2026-12-03 (Session 39) |
-| Candidate verification update | 2026-12-03 (Session 46) |
+| Candidate lineage | Session 39 `staging-acceptance` integration and Session 46 (`cdc727a`) baseline, followed by Hybrid Clinic Daybook UI (`23e0143..1cdef89`), approved UX Audit Batches A–C and Daybook verification fixes (`4f3feda..de36096`), and CI workflow expansion |
+| Full application candidate SHA | `2f9869ce1cb498430f73ec7a2106d276247dfa29` |
+| Application candidate Git tree | `f81fb4a58ef8bd478f2f64f9a2f5c1ca906ffab1` |
+| Integration / conditional freeze date | 2026-12-03 (Session 39); re-pinned 2026-12-20 |
+| Candidate verification update | 2026-12-20 |
 | Acceptance owner / formal decision reference | Release owner; written decision and evidence references pending |
 | Scope and limitations | Local fictional verification and focused independent review; see [verification evidence](verification-v1.md) and [limitations](#limitations) |
 | Approved production exceptions | None recorded here; Option C remains a recommendation pending written approval |
@@ -55,6 +57,10 @@ The six included branch tips below are ancestors of the application SHA.
 | Staff-facing assessment corrections | `9b62592ca1918d8bbbb1e170ca2aab71fbdb6d9f` |
 | Membership revocation and corrections | `72257ad8a9e104b45b39a6035c53731bc823bf15` |
 | Maintenance handoff preparation | `22203348ee8a82caa9688a75c29961013aec48d1` |
+| Prior Session 46 freeze baseline | `cdc727ad686074e371fa6ae011bd8d91e3e61148` |
+| Hybrid Clinic Daybook UI and styling integration | `1cdef894facd361cdf2032785bd5c9ae66b3c066` |
+| Approved UX Audit Batches A–C, contrast/mobile fixes, and Daybook test alignment | `de36096b8f51920838e0ee3ac1aa7ca7c92b2eb0` |
+| CI workflow expansion (Verify application) | `2f9869ce1cb498430f73ec7a2106d276247dfa29` |
 
 ## Independent review and integration corrections
 
@@ -114,12 +120,12 @@ date, and a durable evidence reference. Use `Pending` until evidence exists.
 
 | Evidence item | Required result | Outcome, environment, date, evidence reference |
 | --- | --- | --- |
-| Remote CI for the application candidate | Green on the **same full SHA** recorded above | **Pending** — attach workflow run URL and verify its head SHA |
-| Treatment boundary evidence | Direct client catalog-backed visit creation is rejected when the lot flag is absent, false, and true; the trusted path works in lot mode | **Passed locally**, 2026-12-03, Firestore rules and trusted service emulators; see [evidence and commands](verification-v1.md) |
+| Remote CI for the application candidate | Green on the **same full SHA** recorded above | **Pending** — attach workflow run URL and verify its head SHA matches `2f9869ce1cb498430f73ec7a2106d276247dfa29` |
+| Treatment boundary evidence | Direct client catalog-backed visit creation is rejected when the lot flag is absent, false, and true; the trusted path works in lot mode | **Passed locally**, 2026-12-03 and re-verified 2026-12-20 on `2f9869ce1cb498430f73ec7a2106d276247dfa29` via `test:rules` and `test:inventory-lots` (Firestore rules and trusted service emulators); see [evidence and commands](verification-v1.md) |
 | Treatment owner/reviewer sign-off | Explicit acceptance of the treatment boundary and its evidence | **Pending** |
 | Payroll owner review | Explicit review acceptance, separate from deployment approval | **Pending** |
 | Clinic accounting-policy approval | Written approval for closed-period corrections; record separately from payroll review | **Pending** |
-| Other agreed local checks | Record each agreed check and any skipped check with a reason | 2026-12-03, Session 46: workflows 104/104, offline browser 17/17 on the serial run, and local CI-equivalent checks passed as documented in [Session 46 evidence](verification-v1.md#session-46-candidate-evidence). |
+| Other agreed local checks | Record each agreed check and any skipped check with a reason | 2026-12-20 on `2f9869ce1cb498430f73ec7a2106d276247dfa29`: local Windows `tsc --noEmit`, `lint --max-warnings=1`, added unit/value/PDF suites, `build:staging`/`build:production`/`build:inventory-lots` (clean, no `theme.css` error), 35 added Playwright browser tests, and 4 sequential emulator suites passed; see [re-pinned candidate evidence](verification-v1.md#re-pinned-v1-candidate-evidence-2026-12-20). Prior 2026-12-03 Session 46 results remain preserved there. |
 | Exact Chromium/emulator delayed-membership-response race | Verify the original end-to-end scenario | **Outstanding** — the requested scenario was not executed. Controlled race and independent cross-tab storage ordering checks passed. |
 
 ## Final decision
@@ -130,7 +136,7 @@ date, and a durable evidence reference. Use `Pending` until evidence exists.
   clinic accounting-policy approval for closed-period corrections. Record the
   approver, date, scope and durable evidence reference for each.
 - **Next action:** obtain repository-owner authorization to publish a ref
-  pointing exactly at `cdc727ad686074e371fa6ae011bd8d91e3e61148`, then dispatch
+  pointing exactly at `2f9869ce1cb498430f73ec7a2106d276247dfa29`, then dispatch
   [Verify application](../../.github/workflows/verify.yml) on that ref. Record
   the successful run URL and matching head SHA. CI on the documentation commit
   or on a generated PR merge SHA does not close this gate.
