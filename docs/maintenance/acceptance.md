@@ -1,8 +1,9 @@
 # Final v1 integration acceptance record
 
-> **CONDITIONAL GO for development freeze (re-pinned 2026-12-20).** Local Windows
-> verification passed on the re-pinned candidate below (Dec 3 `cdc727a` baseline +
-> Hybrid Clinic Daybook UI + approved UX Audit Batches A–C + expanded CI workflow)
+> **CONDITIONAL GO for development freeze (re-pinned 2026-12-20).** Exact-SHA
+> remote CI (`Verify application`) and local Windows verification passed on the
+> re-pinned candidate below (Dec 3 `cdc727a` baseline + Hybrid Clinic Daybook UI +
+> approved UX Audit Batches A–C + expanded CI workflow + end-of-day test alignment)
 > with one outstanding exact Chromium/emulator race check. **Formal source acceptance
 > and production authorization are pending. Production cutover and real clinic data
 > remain blocked.**
@@ -36,9 +37,9 @@ location; record only the minimum result summary needed for durable review.
 | Field | Record |
 | --- | --- |
 | Acceptance state | **Pending** — conditional development freeze only |
-| Candidate lineage | Session 39 `staging-acceptance` integration and Session 46 (`cdc727a`) baseline, followed by Hybrid Clinic Daybook UI (`23e0143..1cdef89`), approved UX Audit Batches A–C and Daybook verification fixes (`4f3feda..de36096`), and CI workflow expansion |
-| Full application candidate SHA | `2f9869ce1cb498430f73ec7a2106d276247dfa29` |
-| Application candidate Git tree | `f81fb4a58ef8bd478f2f64f9a2f5c1ca906ffab1` |
+| Candidate lineage | Session 39 `staging-acceptance` integration and Session 46 (`cdc727a`) baseline, followed by Hybrid Clinic Daybook UI (`23e0143..1cdef89`), approved UX Audit Batches A–C and Daybook verification fixes (`4f3feda..de36096`), CI workflow expansion (`2f9869c`), and end-of-day test alignment (`70ad3b1`) |
+| Full application candidate SHA | `70ad3b12426577116592d3cd559bf5047bd6e7a7` |
+| Application candidate Git tree | `5ffc90e4fb3bd16f82e8d79621ab1e8fa6c979e5` |
 | Integration / conditional freeze date | 2026-12-03 (Session 39); re-pinned 2026-12-20 |
 | Candidate verification update | 2026-12-20 |
 | Acceptance owner / formal decision reference | Release owner; written decision and evidence references pending |
@@ -61,6 +62,7 @@ The six included branch tips below are ancestors of the application SHA.
 | Hybrid Clinic Daybook UI and styling integration | `1cdef894facd361cdf2032785bd5c9ae66b3c066` |
 | Approved UX Audit Batches A–C, contrast/mobile fixes, and Daybook test alignment | `de36096b8f51920838e0ee3ac1aa7ca7c92b2eb0` |
 | CI workflow expansion (Verify application) | `2f9869ce1cb498430f73ec7a2106d276247dfa29` |
+| End-of-day duplicate-row assertion aligned with Daybook collections total | `70ad3b12426577116592d3cd559bf5047bd6e7a7` |
 
 ## Independent review and integration corrections
 
@@ -120,26 +122,28 @@ date, and a durable evidence reference. Use `Pending` until evidence exists.
 
 | Evidence item | Required result | Outcome, environment, date, evidence reference |
 | --- | --- | --- |
-| Remote CI for the application candidate | Green on the **same full SHA** recorded above | **Pending** — attach workflow run URL and verify its head SHA matches `2f9869ce1cb498430f73ec7a2106d276247dfa29` |
-| Treatment boundary evidence | Direct client catalog-backed visit creation is rejected when the lot flag is absent, false, and true; the trusted path works in lot mode | **Passed locally**, 2026-12-03 and re-verified 2026-12-20 on `2f9869ce1cb498430f73ec7a2106d276247dfa29` via `test:rules` and `test:inventory-lots` (Firestore rules and trusted service emulators); see [evidence and commands](verification-v1.md) |
+| Remote CI for the application candidate | Green on the **same full SHA** recorded above | **Passed**, 2026-12-20, GitHub Actions `ubuntu-latest` (Node 24.22.2, Java 21), 7m13s — [Verify application run 50570990204](https://github.com/booper-code/VetWeb/actions/runs/50570990204), `headSha` `70ad3b12426577116592d3cd559bf5047bd6e7a7` |
+| Treatment boundary evidence | Direct client catalog-backed visit creation is rejected when the lot flag is absent, false, and true; the trusted path works in lot mode | **Passed locally**, 2026-12-03 and re-verified 2026-12-20 locally and in CI on `70ad3b12426577116592d3cd559bf5047bd6e7a7` via `test:rules` and `test:inventory-lots` (Firestore rules and trusted service emulators); see [evidence and commands](verification-v1.md) |
 | Treatment owner/reviewer sign-off | Explicit acceptance of the treatment boundary and its evidence | **Pending** |
 | Payroll owner review | Explicit review acceptance, separate from deployment approval | **Pending** |
 | Clinic accounting-policy approval | Written approval for closed-period corrections; record separately from payroll review | **Pending** |
-| Other agreed local checks | Record each agreed check and any skipped check with a reason | 2026-12-20 on `2f9869ce1cb498430f73ec7a2106d276247dfa29`: local Windows `tsc --noEmit`, `lint --max-warnings=1`, added unit/value/PDF suites, `build:staging`/`build:production`/`build:inventory-lots` (clean, no `theme.css` error), 35 added Playwright browser tests, and 4 sequential emulator suites passed; see [re-pinned candidate evidence](verification-v1.md#re-pinned-v1-candidate-evidence-2026-12-20). Prior 2026-12-03 Session 46 results remain preserved there. |
+| Other agreed local checks | Record each agreed check and any skipped check with a reason | 2026-12-20 on `70ad3b12426577116592d3cd559bf5047bd6e7a7`: local `billing-reconciliation`/`billing-workflow`/`end-of-day-workflow` 23/23 passed; prior local Windows `tsc --noEmit`, `lint --max-warnings=1`, added unit/value/PDF suites, `build:staging`/`build:production`/`build:inventory-lots` (clean, no `theme.css` error), 35 added Playwright browser tests, and 4 sequential emulator suites passed on `2f9869c`, and all CI checks passed on `70ad3b1`; see [re-pinned candidate evidence](verification-v1.md#re-pinned-v1-candidate-evidence-2026-12-20). |
 | Exact Chromium/emulator delayed-membership-response race | Verify the original end-to-end scenario | **Outstanding** — the requested scenario was not executed. Controlled race and independent cross-tab storage ordering checks passed. |
 
 ## Final decision
 
 - **Source acceptance decision and date:** **Pending** release-owner decision.
 - **Unresolved conditions:** exact Chromium/emulator race verification,
-  exact-SHA remote CI, treatment sign-off, payroll sign-off, and separate written
-  clinic accounting-policy approval for closed-period corrections. Record the
-  approver, date, scope and durable evidence reference for each.
-- **Next action:** obtain repository-owner authorization to publish a ref
-  pointing exactly at `2f9869ce1cb498430f73ec7a2106d276247dfa29`, then dispatch
-  [Verify application](../../.github/workflows/verify.yml) on that ref. Record
-  the successful run URL and matching head SHA. CI on the documentation commit
-  or on a generated PR merge SHA does not close this gate.
+  treatment sign-off, payroll sign-off, and separate written clinic
+  accounting-policy approval for closed-period corrections. Exact-SHA remote CI
+  passed in [run 50570990204](https://github.com/booper-code/VetWeb/actions/runs/50570990204)
+  for `70ad3b12426577116592d3cd559bf5047bd6e7a7`. Record the approver, date,
+  scope and durable evidence reference for each remaining sign-off.
+- **Next action:** resolve the outstanding exact Chromium/emulator
+  delayed-membership-response race check and collect treatment sign-off, payroll
+  sign-off, and separate written clinic accounting-policy approval before
+  recording the formal release-owner decision for
+  `70ad3b12426577116592d3cd559bf5047bd6e7a7`.
 
 An incomplete row, missing attachment, failed check, or unapproved exception
 keeps source acceptance pending. A local pass is not a live pass, and a CI result

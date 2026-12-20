@@ -5,13 +5,17 @@ The [acceptance record](acceptance.md) owns the decision and required sign-offs.
 ## Re-pinned v1 candidate evidence (2026-12-20)
 
 Recorded 2026-12-20 on Windows using local fixtures, Firestore/Auth emulators,
-and Chromium. Application commit `2f9869ce1cb498430f73ec7a2106d276247dfa29`,
-tree `f81fb4a58ef8bd478f2f64f9a2f5c1ca906ffab1` (building on the Dec 3
+and Chromium, and verified on GitHub Actions `ubuntu-latest` (Node 24.22.2,
+Java 21). Application commit `70ad3b12426577116592d3cd559bf5047bd6e7a7`,
+tree `5ffc90e4fb3bd16f82e8d79621ab1e8fa6c979e5` (building on the Dec 3
 `cdc727a` baseline with Hybrid Clinic Daybook UI, approved UX Audit Batches A–C,
-and the expanded `.github/workflows/verify.yml`).
+the expanded `.github/workflows/verify.yml` from `2f9869c`, and the
+`tests/end-of-day-workflow.test.mjs` summary-row alignment in `70ad3b1`).
 
 | Checks | Recorded result |
 | --- | --- |
+| Remote CI: `Verify application` (`ci/v1-candidate-70ad3b1`) | **Passed** in 7m13s on `ubuntu-latest` (Node 24.22.2, Java 21), matching `headSha` `70ad3b12426577116592d3cd559bf5047bd6e7a7` — [run 50570990204](https://github.com/booper-code/VetWeb/actions/runs/50570990204). |
+| `node --test tests/billing-reconciliation.test.mjs tests/billing-workflow.test.mjs tests/end-of-day-workflow.test.mjs` | 23/23 passed locally after aligning the duplicate-row assertion with Daybook's `Total recorded collections` summary row. (Prior CI run [50570175740](https://github.com/booper-code/VetWeb/actions/runs/50570175740) on `2f9869c` failed solely on that assertion.) |
 | `npx --no-install tsc --noEmit` | Passed cleanly. |
 | `npm run lint -- --max-warnings=1` | Passed cleanly. |
 | Added unit/value/PDF suites: `npm run test:safeguards`, `npm run test:consultations`, `npm run test:inventory-expiry`, and `node --test` on `password-reset-demo`, `backup-values`, `billing-values`, `end-of-day-values`, `patient-search-workflow`, `patient-dossier-overview`, `clinic-query`, and `patient-pdf` | All passed. |
@@ -19,9 +23,8 @@ and the expanded `.github/workflows/verify.yml`).
 | Added Playwright browser suites: `npm run test:safeguards:browser`, `npm run test:billing:browser`, `offline-banner`, `patient-search`, `daybook`, `clinic-ux-batch-b`, and `production-static` | All 35 added browser tests passed. |
 | Sequential Firestore/Auth emulator suites: `npm run test:rules`, `npm run test:inventory-lots`, `npm run test:assistant:phase3:firestore`, `npm run test:offline:browser` | All 4 passed sequentially. |
 
-**Outstanding / pending:** Exact-SHA remote CI on Linux (`ubuntu-latest`,
-Java 21, `timeout-minutes: 30`) is **Pending** for
-`2f9869ce1cb498430f73ec7a2106d276247dfa29`. The exact end-to-end
+**Outstanding / pending:** Exact-SHA remote CI on Linux is **Passed** for
+`70ad3b12426577116592d3cd559bf5047bd6e7a7`. The exact end-to-end
 Chromium/emulator delayed-membership-response race remains **Outstanding**.
 Formal source acceptance and production authorization remain **Pending**
 (**CONDITIONAL GO for development freeze**).
@@ -96,7 +99,7 @@ Check out the full application SHA for the session being reproduced and confirm
 `git rev-parse HEAD` matches. The following commands are the Session 39 baseline;
 see the Session 46 table for the checks recorded on `cdc727a`, and
 [`.github/workflows/verify.yml`](../../.github/workflows/verify.yml) for the
-expanded command list on `2f9869ce1cb498430f73ec7a2106d276247dfa29`.
+expanded command list on `70ad3b12426577116592d3cd559bf5047bd6e7a7`.
 Use [development prerequisites](development.md#prerequisites), `npm ci`, and
 `npx playwright install chromium` (or the documented Linux CI variant). Use no
 live Firebase config, credentials, or real clinic data. Run commands in order;

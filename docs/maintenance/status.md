@@ -1,9 +1,11 @@
 # Implementation and release status
 
 **CONDITIONAL GO for development freeze** on re-pinned v1 application candidate
-`2f9869ce1cb498430f73ec7a2106d276247dfa29` (re-pinned from the Dec 3 `cdc727a`
-baseline with Hybrid Clinic Daybook UI, approved UX Audit Batches A–C, and
-expanded CI workflow). Local Windows checks passed within the
+`70ad3b12426577116592d3cd559bf5047bd6e7a7` (re-pinned from the Dec 3 `cdc727a`
+baseline with Hybrid Clinic Daybook UI, approved UX Audit Batches A–C, expanded
+CI workflow, and end-of-day test alignment). Exact-SHA remote CI
+([run 50570990204](https://github.com/booper-code/VetWeb/actions/runs/50570990204))
+and local Windows checks passed within the
 [recorded scope](verification-v1.md#re-pinned-v1-candidate-evidence-2026-12-20);
 the exact end-to-end Chromium/emulator membership race remains outstanding.
 Formal source acceptance and production authorization are **pending**.
@@ -45,7 +47,7 @@ interchangeable. A passing local build does not close a live gate.
 | Backup and export | **Partially verified** | Clinic JSON v2, referenced-image tools, full-bucket R2 tool and offline verifier, hosted fictional restore. No in-app restore. Production recovery sign-off is open. |
 | AI and assistant | **Implemented locally; live clinical AI deferred** | Provider-agnostic settings, connection test, deterministic assistant/briefing, demo-only lab analysis. No hosted model call or execution path. Production build locks AI off. |
 | Reports | **Partial** | Saved clinical visits are reported by actual Manila visit day, including walk-ins. Drafts and legacy records without an actual visit timestamp are excluded. The new composite index requires production `READY` evidence. |
-| CI | **Exact-SHA remote run pending** | Expanded `Verify application` workflow on `2f9869ce1cb498430f73ec7a2106d276247dfa29` runs credential-free checks, unit/PDF/browser suites, production static verification, and builds (`timeout-minutes: 30`). Local passes and earlier CI do not close the gate for this candidate. |
+| CI | **Passed for exact candidate SHA** | [Verify application run 50570990204](https://github.com/booper-code/VetWeb/actions/runs/50570990204) passed in 7m13s on `ubuntu-latest` (Node 24.22.2, Java 21) for `70ad3b12426577116592d3cd559bf5047bd6e7a7` (2026-12-20). |
 | Final v1 source acceptance | **Pending** | The [acceptance record](acceptance.md) contains local evidence. The exact Chromium/emulator race, exact-SHA remote CI, treatment and payroll sign-offs, and written clinic accounting-policy approval remain open. |
 | Production deployment | **Not production-ready** | Pilot hostname not serving; Cloud Run origin placeholder; rules/Worker behind source; legacy staging shares the production backend; recovery sign-off open. |
 
