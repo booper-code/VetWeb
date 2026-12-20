@@ -4,10 +4,10 @@
 `70ad3b12426577116592d3cd559bf5047bd6e7a7` (re-pinned from the Dec 3 `cdc727a`
 baseline with Hybrid Clinic Daybook UI, approved UX Audit Batches A–C, expanded
 CI workflow, and end-of-day test alignment). Exact-SHA remote CI
-([run 50570990204](https://github.com/booper-code/VetWeb/actions/runs/50570990204))
-and local Windows checks passed within the
-[recorded scope](verification-v1.md#re-pinned-v1-candidate-evidence-2026-12-20);
-the exact end-to-end Chromium/emulator membership race remains outstanding.
+([run 50570990204](https://github.com/booper-code/VetWeb/actions/runs/50570990204)),
+local Windows checks, and the exact end-to-end Chromium/emulator
+delayed-membership-response race check passed within the
+[recorded scope](verification-v1.md#re-pinned-v1-candidate-evidence-2026-12-20).
 Formal source acceptance and production authorization are **pending**.
 Production cutover is **blocked**.
 See the [acceptance record](acceptance.md) for the decision and evidence.
@@ -48,7 +48,7 @@ interchangeable. A passing local build does not close a live gate.
 | AI and assistant | **Implemented locally; live clinical AI deferred** | Provider-agnostic settings, connection test, deterministic assistant/briefing, demo-only lab analysis. No hosted model call or execution path. Production build locks AI off. |
 | Reports | **Partial** | Saved clinical visits are reported by actual Manila visit day, including walk-ins. Drafts and legacy records without an actual visit timestamp are excluded. The new composite index requires production `READY` evidence. |
 | CI | **Passed for exact candidate SHA** | [Verify application run 50570990204](https://github.com/booper-code/VetWeb/actions/runs/50570990204) passed in 7m13s on `ubuntu-latest` (Node 24.22.2, Java 21) for `70ad3b12426577116592d3cd559bf5047bd6e7a7` (2026-12-20). |
-| Final v1 source acceptance | **Pending** | The [acceptance record](acceptance.md) contains local evidence. The exact Chromium/emulator race, exact-SHA remote CI, treatment and payroll sign-offs, and written clinic accounting-policy approval remain open. |
+| Final v1 source acceptance | **Pending** | The [acceptance record](acceptance.md) contains local verification, exact-SHA remote CI, and the passed Chromium/emulator delayed-membership-response race check. Treatment and payroll sign-offs and written clinic accounting-policy approval remain open. |
 | Production deployment | **Not production-ready** | Pilot hostname not serving; Cloud Run origin placeholder; rules/Worker behind source; legacy staging shares the production backend; recovery sign-off open. |
 
 ## Verified implementation highlights
@@ -111,13 +111,13 @@ Blocking until closed and signed off. See
 
 ## Continuation plan
 
-1. **Formal source acceptance.** First obtain repository-owner authorization
-   to publish a ref at the [exact application SHA](acceptance.md#source-acceptance)
-   and dispatch `Verify application` on it. Attach the green run and matching
-   head SHA to the acceptance record; collect treatment and payroll sign-offs
-   and the separate written clinic accounting-policy approval. Resolve the
-   outstanding Chromium/emulator race verification and record the release
-   owner's decision when those conditions are met.
+1. **Formal source acceptance.** Exact-SHA remote CI (`Verify application`
+   [run 50570990204](https://github.com/booper-code/VetWeb/actions/runs/50570990204))
+   and the exact end-to-end Chromium/emulator delayed-membership-response race
+   check passed for `70ad3b12426577116592d3cd559bf5047bd6e7a7`. Collect
+   treatment and payroll sign-offs and the separate written clinic
+   accounting-policy approval, then record the release owner's decision when
+   those conditions are met.
 2. **Production preparation.** Review the [release gates](production.md#release-gates),
    obtain the recovery owner's independently recorded sign-off, prepare matching
    artifacts and an isolated fictional rehearsal, and record the security,

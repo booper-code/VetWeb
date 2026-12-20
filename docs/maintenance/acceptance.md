@@ -1,12 +1,12 @@
 # Final v1 integration acceptance record
 
 > **CONDITIONAL GO for development freeze (re-pinned 2026-12-20).** Exact-SHA
-> remote CI (`Verify application`) and local Windows verification passed on the
-> re-pinned candidate below (Dec 3 `cdc727a` baseline + Hybrid Clinic Daybook UI +
-> approved UX Audit Batches A–C + expanded CI workflow + end-of-day test alignment)
-> with one outstanding exact Chromium/emulator race check. **Formal source acceptance
-> and production authorization are pending. Production cutover and real clinic data
-> remain blocked.**
+> remote CI (`Verify application`), local Windows verification, and the exact
+> end-to-end Chromium/emulator delayed-membership-response race check passed on
+> the re-pinned candidate below (Dec 3 `cdc727a` baseline + Hybrid Clinic Daybook
+> UI + approved UX Audit Batches A–C + expanded CI workflow + end-of-day test
+> alignment). **Formal source acceptance and production authorization are pending.
+> Production cutover and real clinic data remain blocked.**
 
 ## Purpose and boundary
 
@@ -106,10 +106,13 @@ The six included branch tips below are ancestors of the application SHA.
   remote CI, exact-candidate hosted rehearsal and live cutover were not verified
   by Session 39. See [production gates](production.md#release-gates).
 - Session 46 passed the controlled race regression and independent cross-tab
-  storage ordering checks. The exact end-to-end delayed-membership-response
-  race in Chromium with emulators was not executed and remains outstanding.
-  No new implementation defect was identified by the checks that ran. See
-  [Session 46 evidence](verification-v1.md#session-46-candidate-evidence).
+  storage ordering checks. On 2026-12-20, the exact end-to-end
+  delayed-membership-response race in Chromium with Auth and Firestore emulators
+  passed against unmodified `70ad3b12426577116592d3cd559bf5047bd6e7a7` (two tabs
+  in a shared browser context, trusted-device mode, delayed real server-confirmed
+  membership response, cross-tab revocation, offline delivery, blocked offline
+  retry, and reinstatement recovery). No new implementation defect was identified.
+  See [re-pinned candidate evidence](verification-v1.md#re-pinned-v1-candidate-evidence-2026-12-20).
 
 Do not mark the source snapshot **Accepted** until CI is green on the exact full
 SHA, the treatment boundary acceptance is recorded, and both payroll review and
@@ -128,22 +131,21 @@ date, and a durable evidence reference. Use `Pending` until evidence exists.
 | Payroll owner review | Explicit review acceptance, separate from deployment approval | **Pending** |
 | Clinic accounting-policy approval | Written approval for closed-period corrections; record separately from payroll review | **Pending** |
 | Other agreed local checks | Record each agreed check and any skipped check with a reason | 2026-12-20 on `70ad3b12426577116592d3cd559bf5047bd6e7a7`: local `billing-reconciliation`/`billing-workflow`/`end-of-day-workflow` 23/23 passed; prior local Windows `tsc --noEmit`, `lint --max-warnings=1`, added unit/value/PDF suites, `build:staging`/`build:production`/`build:inventory-lots` (clean, no `theme.css` error), 35 added Playwright browser tests, and 4 sequential emulator suites passed on `2f9869c`, and all CI checks passed on `70ad3b1`; see [re-pinned candidate evidence](verification-v1.md#re-pinned-v1-candidate-evidence-2026-12-20). |
-| Exact Chromium/emulator delayed-membership-response race | Verify the original end-to-end scenario | **Outstanding** — the requested scenario was not executed. Controlled race and independent cross-tab storage ordering checks passed. |
+| Exact Chromium/emulator delayed-membership-response race | Verify the original end-to-end scenario | **Passed locally**, 2026-12-20, Windows, Chromium + Firestore/Auth emulators (`demo-vetcloud-rules`) on unmodified `70ad3b12426577116592d3cd559bf5047bd6e7a7` (standalone scratch harness, 1/1 passed in 10.6s, zero page errors). Verified delayed server-confirmed positive response could not override newer cross-tab revocation, offline retry stayed closed, and fresh online confirmation after reinstatement restored entry. |
 
 ## Final decision
 
 - **Source acceptance decision and date:** **Pending** release-owner decision.
-- **Unresolved conditions:** exact Chromium/emulator race verification,
-  treatment sign-off, payroll sign-off, and separate written clinic
-  accounting-policy approval for closed-period corrections. Exact-SHA remote CI
-  passed in [run 50570990204](https://github.com/booper-code/VetWeb/actions/runs/50570990204)
-  for `70ad3b12426577116592d3cd559bf5047bd6e7a7`. Record the approver, date,
-  scope and durable evidence reference for each remaining sign-off.
-- **Next action:** resolve the outstanding exact Chromium/emulator
-  delayed-membership-response race check and collect treatment sign-off, payroll
-  sign-off, and separate written clinic accounting-policy approval before
-  recording the formal release-owner decision for
-  `70ad3b12426577116592d3cd559bf5047bd6e7a7`.
+- **Unresolved conditions:** treatment sign-off, payroll sign-off, and separate
+  written clinic accounting-policy approval for closed-period corrections.
+  Exact-SHA remote CI passed in
+  [run 50570990204](https://github.com/booper-code/VetWeb/actions/runs/50570990204)
+  and the exact Chromium/emulator delayed-membership-response race passed locally
+  on 2026-12-20 for `70ad3b12426577116592d3cd559bf5047bd6e7a7`. Record the
+  approver, date, scope and durable evidence reference for each remaining sign-off.
+- **Next action:** collect treatment sign-off, payroll sign-off, and separate
+  written clinic accounting-policy approval before recording the formal
+  release-owner decision for `70ad3b12426577116592d3cd559bf5047bd6e7a7`.
 
 An incomplete row, missing attachment, failed check, or unapproved exception
 keeps source acceptance pending. A local pass is not a live pass, and a CI result

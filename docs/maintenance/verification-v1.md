@@ -22,12 +22,14 @@ the expanded `.github/workflows/verify.yml` from `2f9869c`, and the
 | Build artifacts: `npm run build:staging`, `npm run build:production`, `npm run build:inventory-lots` | All passed; `build:production` completed cleanly with no `theme.css` resolution error. |
 | Added Playwright browser suites: `npm run test:safeguards:browser`, `npm run test:billing:browser`, `offline-banner`, `patient-search`, `daybook`, `clinic-ux-batch-b`, and `production-static` | All 35 added browser tests passed. |
 | Sequential Firestore/Auth emulator suites: `npm run test:rules`, `npm run test:inventory-lots`, `npm run test:assistant:phase3:firestore`, `npm run test:offline:browser` | All 4 passed sequentially. |
+| Exact end-to-end Chromium/emulator delayed-membership-response race (standalone scratch harness) | **Passed locally** (1/1, 10.6s, zero page errors) on unmodified `70ad3b12426577116592d3cd559bf5047bd6e7a7` using `firebase-tools@15.36.0` Auth/Firestore emulators (`demo-vetcloud-rules`) and Chromium. Confirmed a delayed server-confirmed positive response (`exists: true`, `fromCache: false`, `role: 'member'`) could not override newer cross-tab revocation, the revocation marker was retained, trusted offline retry remained closed, and fresh online confirmation after reinstatement cleared the marker and restored entry. |
 
-**Outstanding / pending:** Exact-SHA remote CI on Linux is **Passed** for
-`70ad3b12426577116592d3cd559bf5047bd6e7a7`. The exact end-to-end
-Chromium/emulator delayed-membership-response race remains **Outstanding**.
-Formal source acceptance and production authorization remain **Pending**
-(**CONDITIONAL GO for development freeze**).
+**Outstanding / pending:** Exact-SHA remote CI on Linux and the exact end-to-end
+Chromium/emulator delayed-membership-response race check are **Passed** for
+`70ad3b12426577116592d3cd559bf5047bd6e7a7`. Formal source acceptance (treatment
+sign-off, payroll sign-off, written clinic accounting-policy approval) and
+production authorization remain **Pending** (**CONDITIONAL GO for development
+freeze**).
 
 ## Session 46 candidate evidence
 
