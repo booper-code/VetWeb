@@ -56,7 +56,8 @@ test('partial or failed sections never look complete; refresh replaces rows', as
     assert.match(app.doc.body.textContent, /Incomplete coverage/);
     assert.match(app.doc.querySelector('[role="alert"]').textContent, /could not load/i);
     await app.click('Load more collections and settlements');
-    assert.equal((app.doc.body.textContent.match(/PHP 500\.00/g) ?? []).length, 1, 'duplicate rows must not add money');
+    assert.doesNotMatch(app.doc.body.textContent, /PHP 1,000\.00/, 'duplicate rows must not add money');
+    assert.equal((app.doc.body.textContent.match(/PHP 500\.00/g) ?? []).length, 2, 'Cash row and Total recorded collections should each show PHP 500.00 once');
     refresh = true;
     await app.click('Refresh report');
     assert.doesNotMatch(app.doc.body.textContent, /PHP 500\.00/);
