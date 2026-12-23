@@ -93,9 +93,7 @@ test('the Daybook rolls over at Manila midnight and the phone finder focuses cli
     assert.match(await journalDate.innerText(), /Dec 2, 2026/i);
     await page.clock.fastForward(2000);
     assert.match(await journalDate.innerText(), /Dec 3, 2026/i);
-    await button(page, 'Find patient').click();
-    const search = page.getByRole('searchbox', { name: 'Patient name, owner name, or patient ID' });
-    assert.equal(await search.evaluate(node => document.activeElement === node), true);
+    await button(page, 'Patient directory').click();
     const chart = button(page, 'Dobby');
     assert.match(await chart.getAttribute('aria-describedby'), /PAT-00101/);
     await chart.click();
@@ -113,6 +111,47 @@ test('the Daybook rolls over at Manila midnight and the phone finder focuses cli
     assert.equal(await page.locator('#workspace-navigation').evaluate(node => getComputedStyle(node).display), 'none');
     assert.equal(await page.locator('[data-eod-controls]').first().evaluate(node => getComputedStyle(node).display), 'none');
     await page.emulateMedia({ media: 'screen' });
+  }));
+
+test('desktop 1280x800: Stock watch and Things to review sit side-by-side at equal width above the fold without Visit register or Consultation history', () =>
+  withStaticDemoBrowser(async ({ page, go }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    try {
+      await go('Overview');
+      const stockSection = page.locator('section[aria-label="Stock watch"]');
+      const reviewSection = page.locator('section[aria-label="Things to review"]');
+      const stockWatch = page.getByRole('heading', { name: 'Stock watch', exact: true });
+      const thingsToReview = page.getByRole('heading', { name: 'Things to review', exact: true });
+      await stockWatch.waitFor();
+      await thingsToReview.waitFor();
+      const [stockBox, reviewBox, stockSectionBox, reviewSectionBox] = await Promise.all([
+        stockWatch.boundingBox(),
+        thingsToReview.boundingBox(),
+        stockSection.boundingBox(),
+        reviewSection.boundingBox(),
+      ]);
+      assert.ok(stockBox && stockBox.y + stockBox.height < 800,
+        `Stock watch heading should be above the 800px fold (got y=${stockBox?.y})`);
+      assert.ok(reviewBox && reviewBox.y + reviewBox.height < 800,
+        `Things to review heading should be above the 800px fold (got y=${reviewBox?.y})`);
+      assert.ok(stockSectionBox && reviewSectionBox && Math.abs(stockSectionBox.y - reviewSectionBox.y) <= 2,
+        `Stock watch and Things to review should align on the same row (got y=${stockSectionBox?.y} vs ${reviewSectionBox?.y})`);
+      assert.ok(stockSectionBox && reviewSectionBox && Math.abs(stockSectionBox.width - reviewSectionBox.width) <= 2,
+        `Stock watch and Things to review should have equal width (got ${stockSectionBox?.width}px vs ${reviewSectionBox?.width}px)`);
+      assert.equal(await page.getByRole('heading', { name: 'Visit register', exact: true }).count(), 0);
+      assert.equal(await page.getByText('Consultation history', { exact: true }).count(), 0);
+      assert.equal(await page.getByRole('button', { name: 'Find a patient', exact: true }).count(), 0);
+      assert.equal(await page.getByRole('button', { name: 'Record a visit', exact: true }).count(), 0);
+      assert.equal(await page.getByText('Need to enter several visits?', { exact: true }).count(), 0);
+      const header = page.getByRole('banner');
+      assert.equal(await header.getByRole('button', { name: 'Find patient', exact: true }).count(), 0);
+      assert.equal(await header.getByRole('button', { name: 'Record visit', exact: true }).count(), 0);
+      assert.equal(await header.getByRole('combobox', { name: 'Appearance' }).count(), 0);
+      const sidebar = page.getByRole('complementary', { name: 'Main navigation' });
+      assert.equal(await sidebar.getByText('Demo', { exact: true }).count(), 1);
+    } finally {
+      await page.setViewportSize({ width: 390, height: 844 });
+    }
   }));
 
 test('mobile 390px: no document overflow and every primary control is at least 44px tall', () =>

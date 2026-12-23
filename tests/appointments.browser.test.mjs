@@ -83,7 +83,6 @@ test('static-export demo appointment workflow works without Firebase/R2, includi
     const header = page.getByRole('banner');
     const search = header.getByRole('searchbox', { name: 'Filter loaded appointments' });
     const inventoryFilter = header.getByRole('searchbox', { name: 'Filter loaded items' });
-    const recordVisit = header.getByRole('button', { name: 'Record visit', exact: true });
     const toggleNavigation = header.getByRole('button', { name: 'Toggle navigation' });
     const clinicSetup = page.getByRole('button', { name: 'Clinic setup', exact: true });
     const centerY = locator => locator.evaluate(element => {
@@ -115,7 +114,7 @@ test('static-export demo appointment workflow works without Firebase/R2, includi
       await assertReadableText(page.getByRole('heading', { name: 'Appointments & reminders', exact: true }));
       await assertReadableText(page.getByRole('button', { name: 'New appointment', exact: true }));
     }
-    assert.ok(Math.abs(await centerY(search) - await centerY(recordVisit)) <= 1, 'desktop header controls should share a center line');
+    assert.ok(Math.abs(await centerY(search) - await centerY(header.getByRole('button', { name: 'AI Assistant', exact: true }))) <= 1, 'desktop header controls should share a center line');
     await assertReadableText(header.getByText('Filter loaded appointments', { exact: true }));
     await page.getByRole('heading', { name: 'Appointments & reminders', exact: true }).waitFor();
     assert.match(await page.locator('main').innerText(), /Asia\/Manila/);
@@ -206,10 +205,7 @@ test('static-export demo appointment workflow works without Firebase/R2, includi
     await form.getByRole('button', { name: 'Review & save appointment' }).click();
     await form.waitFor({ state: 'hidden' });
     assert.match(await card.innerText(), /cancelled/);
-    const findPatient = header.getByRole('button', { name: 'Find patient', exact: true });
-    const findBox = await findPatient.boundingBox();
-    assert.ok(findBox && findBox.x >= 0 && findBox.x + findBox.width <= 390 && findBox.height >= 44,
-      'mobile find trigger must fit the viewport with a comfortable touch target');
+    assert.equal(await header.getByRole('button', { name: 'Find patient', exact: true }).count(), 0, 'Find patient moves out of the header');
     const controlsFit = await header.evaluate(element => {
       const controls = [...element.querySelectorAll('button, select, input')].filter(node => node.getClientRects().length);
       const bounds = controls.map(node => node.getBoundingClientRect());
@@ -221,14 +217,14 @@ test('static-export demo appointment workflow works without Firebase/R2, includi
     const assistant = header.getByRole('button', { name: 'AI Assistant', exact: true });
     for (const width of [320, 390]) {
       await page.setViewportSize({ width, height: 844 });
-      const [findRect, searchRect, assistantRect] = await Promise.all([
-        findPatient.boundingBox(),
+      const [toggleRect, searchRect, assistantRect] = await Promise.all([
+        toggleNavigation.boundingBox(),
         search.boundingBox(),
         assistant.boundingBox(),
       ]);
-      assert.ok(findRect && searchRect && assistantRect, `mobile header controls should be measurable at ${width}px`);
-      assert.ok(findRect.y + findRect.height <= searchRect.y,
-        `mobile header visual order at ${width}px: Find patient should sit above the appointment filter`);
+      assert.ok(toggleRect && searchRect && assistantRect, `mobile header controls should be measurable at ${width}px`);
+      assert.ok(toggleRect.y + toggleRect.height <= searchRect.y,
+        `mobile header visual order at ${width}px: Toggle navigation should sit above the appointment filter`);
       assert.ok(searchRect.y + searchRect.height <= assistantRect.y,
         `mobile header visual order at ${width}px: the appointment filter should sit above AI Assistant, matching Tab order`);
       const controlsFitAtWidth = await header.evaluate(element => {
@@ -241,11 +237,9 @@ test('static-export demo appointment workflow works without Firebase/R2, includi
       assert.ok(controlsFitAtWidth, `mobile header controls must not overlap or clip at ${width}px`);
     }
     await page.setViewportSize({ width: 390, height: 844 });
-    assert.equal(await header.getByRole('combobox', { name: 'Appearance' }).count(), 0, 'Appearance moves out of the mobile header');
-    assert.equal(await header.getByRole('button', { name: 'Record visit', exact: true }).count(), 0, 'Record visit moves out of the mobile header');
+    assert.equal(await header.getByRole('combobox', { name: 'Appearance' }).count(), 0, 'Appearance moves out of the header');
+    assert.equal(await header.getByRole('button', { name: 'Record visit', exact: true }).count(), 0, 'Record visit moves out of the header');
     await toggleNavigation.focus();
-    await page.keyboard.press('Tab');
-    assert.equal(await findPatient.evaluate(element => document.activeElement === element), true);
     await page.keyboard.press('Tab');
     assert.equal(await search.evaluate(element => document.activeElement === element), true);
     await page.keyboard.press('Tab');

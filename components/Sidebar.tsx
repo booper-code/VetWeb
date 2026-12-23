@@ -6,6 +6,7 @@ import {
   LogOut, Package, PawPrint, Settings, TestTube, UserCog, Users
 } from 'lucide-react';
 import type { ClinicRole } from '@/types';
+import { normalizeClinicRole } from '@/lib/clinic-role';
 
 type NavItem = {
   id: string;
@@ -45,6 +46,8 @@ export const Sidebar = ({
   const currentEmail = currentUser?.match(/\((.*?)\)/)?.[1] || '';
   const displayName = currentUser?.split(' (')[0] || 'Clinic Account';
   const initial = (displayName.trim()[0] || 'V').toUpperCase();
+  const normalizedRole = normalizeClinicRole(currentClinicRole);
+  const roleBadge = normalizedRole === 'owner' ? 'Owner' : normalizedRole === 'member' ? 'Member' : 'Demo';
 
   // Appointment booking and follow-up scheduling are excluded from the v1
   // production UI. Their views and data remain available in non-production
@@ -166,9 +169,16 @@ export const Sidebar = ({
           >
             {initial}
           </span>
-          <div className="min-w-0">
-            <strong className="block truncate text-[12.5px] font-semibold text-white">{displayName}</strong>
-            <span className="text-xs capitalize text-white/80 md:hidden">{currentClinicRole ?? 'Demo'}</span>
+          <div className="min-w-0 flex-1">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <strong className="truncate text-[12.5px] font-semibold text-white" title={displayName}>{displayName}</strong>
+              <span
+                className="shrink-0 rounded border border-white/25 bg-white/10 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.5px] text-[#d6edeb]"
+                title="Roles and permissions are managed by the clinic owner"
+              >
+                {roleBadge}
+              </span>
+            </div>
             <p className="truncate text-[11px] text-[#aec2c3]">{currentEmail || (isDemo ? 'Fictional demo account' : 'Active session')}</p>
           </div>
         </div>

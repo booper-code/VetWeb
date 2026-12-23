@@ -153,14 +153,17 @@ test('the static export applies the saved or system theme before hydration', { t
         assert.equal(await clinicAppearance.inputValue(), 'dark');
         for (const width of [320, 390, 767, 768, 1280]) {
           await page.setViewportSize({ width, height: 720 });
-          const controlsFit = await page.getByRole('banner').evaluate(header => {
-            const controls = [...header.querySelectorAll('button, select, input')].filter(node => node.getClientRects().length);
-            const bounds = controls.map(node => node.getBoundingClientRect());
-            return bounds.every(({ left, right, width }) => left >= 0 && right <= document.documentElement.clientWidth && width > 0) &&
-              bounds.every((a, i) => bounds.slice(i + 1).every(b =>
-                a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top));
-          });
-          assert.ok(controlsFit, `header controls should fit without overlapping at ${width}px`);
+          const banner = page.getByRole('banner');
+          if (width < 768 || await banner.count() > 0) {
+            const controlsFit = await banner.evaluate(header => {
+              const controls = [...header.querySelectorAll('button, select, input')].filter(node => node.getClientRects().length);
+              const bounds = controls.map(node => node.getBoundingClientRect());
+              return bounds.every(({ left, right, width }) => left >= 0 && right <= document.documentElement.clientWidth && width > 0) &&
+                bounds.every((a, i) => bounds.slice(i + 1).every(b =>
+                  a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top));
+            });
+            assert.ok(controlsFit, `header controls should fit without overlapping at ${width}px`);
+          }
           if (width < 768) {
             const appearanceBox = await clinicAppearance.boundingBox();
             assert.ok(appearanceBox && appearanceBox.height >= 44,
@@ -433,8 +436,9 @@ test('the static export applies the saved or system theme before hydration', { t
         await select.selectOption('dark');
         await page.getByRole('button', { name: /Owner clinic/ }).click();
         await assertDarkSurface(page.getByRole('heading', { name: 'Team & invitations', exact: true }));
-        assert.equal(await select.inputValue(), 'dark');
+        assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
         const navigation = page.getByRole('complementary', { name: 'Main navigation' });
+        assert.equal(await navigation.getByText('Owner', { exact: true }).count(), 1);
         await navigation.getByRole('button', { name: 'Clinical audit', exact: true }).click();
         await assertDarkSurface(page.getByRole('cell', { name: /fixture-patient/ }));
         await navigation.getByRole('button', { name: 'Laboratory & AI', exact: true }).click();

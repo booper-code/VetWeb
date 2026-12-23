@@ -7,9 +7,9 @@ import { initializeFirebase, dbRef, firestore, restoreFirebaseSession } from '@/
 import { nextPatientId } from '@/lib/patients';
 import { useClinicPages } from '@/lib/useClinicPages';
 import { PageControls } from '@/components/PageControls';
-import { ConsultationHistory } from '@/components/ConsultationHistory';
 import { mutateClinicalRecord } from '@/lib/clinical-mutations';
 import { acknowledgeBillingPayment, checkBillingReconciliation, commitBilling, loadBillingHistory, loadBillingRecords, loadPaymentReceipt, loadUnconfirmedPayment, type BillingCommit, type BillingOperation, type BillingRecords } from '@/lib/billing';
+import { BILLING_DAY_MS, billingDayStartMs } from '@/lib/billing-values';
 import { reconcileBillingLedger } from '@/lib/billing-reconciliation';
 import { createDemoBilling } from '@/lib/demo-billing';
 import { createDemoEndOfDayLoader, loadEndOfDayPage, type ClosePageLoader } from '@/lib/end-of-day';
@@ -54,7 +54,7 @@ import { loadDailyBriefing } from '@/lib/daily-briefing-client';
 import type { DailyBriefingOutcome } from '@/lib/daily-briefing';
 import { assistantResourceId, type AssistantToolCall } from '@/lib/assistant-tools';
 import { assistantToolEndpoint, requestAssistantTool, type AssistantLookup } from '@/lib/assistant-tool-client';
-import { DashboardHome } from '@/components/DashboardHome';
+import { DashboardHome, type DaybookPatientReviewItem } from '@/components/DashboardHome';
 import { WorkspaceEndOfDayClose } from '@/components/EndOfDayClose';
 import { AIClerkDemo } from '@/components/AIClerkDemo';
 import { PatientRecordsView } from '@/components/PatientRecordsView';
@@ -172,6 +172,15 @@ export default function App() {
   const [clinicAI, setClinicAI] = useState<{ clinicId: string; enabled: boolean } | null>(null);
   const [lotWorkspace, setLotWorkspace] = useState<string | null>(null);
   const [dashboardLots, setDashboardLots] = useState<{ key: string; lots: Record<string, InventoryLot[]> } | null>(null);
+  const [demoAddedPatients, setDemoAddedPatients] = useState<{ patientId: string; addedAtMs: number }[]>([]);
+  const [daybookReviewVersion, setDaybookReviewVersion] = useState(0);
+  const [daybookReview, setDaybookReview] = useState<{
+    scope: string;
+    items: DaybookPatientReviewItem[];
+    busy: boolean;
+    error: string;
+    partial: boolean;
+  }>({ scope: '', items: [], busy: false, error: '', partial: false });
   const [demoAIEnabled, setDemoAIEnabled] = useState(false);
   const demoBilling = useRef<ReturnType<typeof createDemoBilling> | null>(null);
   const pendingBilling = useRef(new Map<string, BillingOperation>());
@@ -471,6 +480,157 @@ export default function App() {
     // check is intentionally read at fetch time, not as an effect trigger.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab, lotsEnabled, currentClinicId, sessionUser?.uid, expiryCandidateKey, workspaceGeneration]);
+
+  useEffect(() => {
+    const clinicId = currentClinicId;
+    const uid = sessionUser?.uid;
+    if (activeTab !== 'dashboard' || !clinicId || !uid || !canReadClinic) return;
+    if (clinicId !== 'demo-clinic' && !online) return;
+    const scope = workspaceKey;
+    let cancelled = false;
+    const load = async () => {
+      if (clinicId === 'demo-clinic') {
+        await Promise.resolve();
+        if (cancelled) return;
+        const dayStartMs = billingDayStartMs(Date.now());
+        const dayEndMs = dayStartMs + BILLING_DAY_MS;
+        const byPatient = new Map<string, DaybookPatientReviewItem>();
+        const ensure = (patientId: string, fallbackName = ''): DaybookPatientReviewItem => {
+          const existing = byPatient.get(patientId);
+          if (existing) {
+            if (!existing.patientName && fallbackName) existing.patientName = fallbackName;
+            return existing;
+          }
+          const loaded = patients.find(row => row.id === patientId);
+          const item: DaybookPatientReviewItem = {
+            patientId,
+            patientName: loaded?.name || fallbackName || patientId,
+            ownerName: loaded?.ownerName || '',
+            addedToday: false,
+            paymentTotalMinor: 0,
+            paymentCount: 0,
+            chargeTotalMinor: 0,
+            chargeCount: 0,
+            latestAtMs: 0,
+          };
+          byPatient.set(patientId, item);
+          return item;
+        };
+        for (const added of demoAddedPatients) {
+          if (added.addedAtMs < dayStartMs || added.addedAtMs >= dayEndMs) continue;
+          const item = ensure(added.patientId);
+          item.addedToday = true;
+          item.latestAtMs = Math.max(item.latestAtMs, added.addedAtMs);
+        }
+        const entries = demoBilling.current?.allEntries() ?? [];
+        const reversedIds = new Set(entries.filter(entry => entry.kind === 'reversal').map(entry => entry.originalEntryId));
+        for (const entry of entries) {
+          if (reversedIds.has(entry.id)) continue;
+          if ((entry.kind === 'payment' || entry.kind === 'unitemized-settlement') && entry.businessDayMs === dayStartMs) {
+            const item = ensure(entry.patientId, entry.kind === 'payment' ? entry.patientName : '');
+            item.paymentTotalMinor += entry.amountMinor;
+            item.paymentCount += 1;
+            item.latestAtMs = Math.max(item.latestAtMs, entry.recordedAtMs);
+          } else if (entry.kind === 'charge' && entry.recordedAtMs >= dayStartMs && entry.recordedAtMs < dayEndMs) {
+            const item = ensure(entry.patientId);
+            item.chargeTotalMinor += entry.amountMinor;
+            item.chargeCount += 1;
+            item.latestAtMs = Math.max(item.latestAtMs, entry.recordedAtMs);
+          }
+        }
+        const items = [...byPatient.values()].sort((a, b) => b.latestAtMs - a.latestAtMs);
+        setDaybookReview({ scope, items, busy: false, error: '', partial: false });
+        return;
+      }
+      setDaybookReview(prev => prev.scope === scope
+        ? { ...prev, busy: true, error: '' }
+        : { scope, items: [], busy: true, error: '', partial: false });
+      try {
+        const { db, firestore: fs, auth } = await initializeFirebase();
+        if (cancelled || !clinicScanIsCurrent() || auth?.currentUser?.uid !== uid) return;
+        if (!db || !fs?.collection || !fs?.query || !fs?.getDocs || !fs?.Timestamp) return;
+        const dayStartMs = billingDayStartMs(Date.now());
+        const dayEndMs = dayStartMs + BILLING_DAY_MS;
+        const start = fs.Timestamp.fromMillis(dayStartMs);
+        const end = fs.Timestamp.fromMillis(dayEndMs);
+        const auditRef = fs.collection(db, 'clinics', clinicId, 'auditEvents');
+        const billingRef = fs.collection(db, 'clinics', clinicId, 'billingEntries');
+        const PAGE_LIMIT = 50;
+        const [auditSnap, paymentSnap, chargeSnap, reversalSnap] = await Promise.all([
+          fs.getDocs(fs.query(auditRef, fs.where('time', '>=', start), fs.where('time', '<', end), fs.orderBy('time', 'desc'), fs.limit(PAGE_LIMIT))),
+          fs.getDocs(fs.query(billingRef, fs.where('kind', 'in', ['payment', 'unitemized-settlement']), fs.where('businessDayMs', '==', dayStartMs), fs.orderBy('businessDayMs'), fs.limit(PAGE_LIMIT))),
+          fs.getDocs(fs.query(billingRef, fs.where('kind', '==', 'charge'), fs.where('recordedAt', '>=', start), fs.where('recordedAt', '<', end), fs.orderBy('recordedAt'), fs.limit(PAGE_LIMIT))),
+          fs.getDocs(fs.query(billingRef, fs.where('kind', '==', 'reversal'), fs.where('recordedAt', '>=', start), fs.where('recordedAt', '<', end), fs.orderBy('recordedAt'), fs.limit(PAGE_LIMIT))),
+        ]);
+        if (cancelled || !clinicScanIsCurrent() || auth?.currentUser?.uid !== uid) return;
+        const byPatient = new Map<string, DaybookPatientReviewItem>();
+        const ensure = (patientId: string, fallbackName = ''): DaybookPatientReviewItem => {
+          const existing = byPatient.get(patientId);
+          if (existing) {
+            if (!existing.patientName && fallbackName) existing.patientName = fallbackName;
+            return existing;
+          }
+          const item: DaybookPatientReviewItem = {
+            patientId,
+            patientName: fallbackName,
+            addedToday: false,
+            paymentTotalMinor: 0,
+            paymentCount: 0,
+            chargeTotalMinor: 0,
+            chargeCount: 0,
+            latestAtMs: 0,
+          };
+          byPatient.set(patientId, item);
+          return item;
+        };
+        for (const doc of auditSnap.docs) {
+          const data = doc.data();
+          if (data.entityType !== 'patients' || data.action !== 'create' || typeof data.entityId !== 'string' || !data.entityId) continue;
+          const timeMs = data.time?.toMillis?.() ?? dayStartMs;
+          const item = ensure(data.entityId);
+          item.addedToday = true;
+          item.latestAtMs = Math.max(item.latestAtMs, timeMs);
+        }
+        const reversedIds = new Set<string>();
+        for (const doc of reversalSnap.docs) {
+          const originalId = doc.data().originalEntryId;
+          if (typeof originalId === 'string' && originalId) reversedIds.add(originalId);
+        }
+        for (const doc of paymentSnap.docs) {
+          if (reversedIds.has(doc.id)) continue;
+          const data = doc.data();
+          if (typeof data.patientId !== 'string' || !data.patientId || !Number.isSafeInteger(data.amountMinor) || data.amountMinor <= 0) continue;
+          const timeMs = data.recordedAt?.toMillis?.() ?? data.occurredAtMs ?? dayStartMs;
+          const item = ensure(data.patientId, typeof data.patientName === 'string' ? data.patientName : '');
+          item.paymentTotalMinor += data.amountMinor;
+          item.paymentCount += 1;
+          item.latestAtMs = Math.max(item.latestAtMs, timeMs);
+        }
+        for (const doc of chargeSnap.docs) {
+          if (reversedIds.has(doc.id)) continue;
+          const data = doc.data();
+          if (typeof data.patientId !== 'string' || !data.patientId || !Number.isSafeInteger(data.amountMinor) || data.amountMinor <= 0) continue;
+          const timeMs = data.recordedAt?.toMillis?.() ?? dayStartMs;
+          const item = ensure(data.patientId);
+          item.chargeTotalMinor += data.amountMinor;
+          item.chargeCount += 1;
+          item.latestAtMs = Math.max(item.latestAtMs, timeMs);
+        }
+        const items = [...byPatient.values()].sort((a, b) => b.latestAtMs - a.latestAtMs);
+        const partial = auditSnap.size === PAGE_LIMIT || paymentSnap.size === PAGE_LIMIT || chargeSnap.size === PAGE_LIMIT;
+        setDaybookReview({ scope, items, busy: false, error: '', partial });
+      } catch {
+        if (!cancelled && clinicScanIsCurrent()) {
+          setDaybookReview(prev => prev.scope === scope
+            ? { ...prev, busy: false, error: 'Could not load today’s patient activity. Check your connection.' }
+            : { scope, items: [], busy: false, error: 'Could not load today’s patient activity. Check your connection.', partial: false });
+        }
+      }
+    };
+    void load();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, currentClinicId, sessionUser?.uid, canReadClinic, online, workspaceGeneration, workspaceKey, daybookReviewVersion, demoAddedPatients, patients]);
   const loadFollowUps = useCallback(async (after: FollowUpCursor, endMs: number) => {
     if (!currentClinicId || !followUpUid || !followUpIsCurrent()) throw new Error('Choose a clinic workspace.');
     return currentClinicId === 'demo-clinic' ? loadDemoFollowUpPage(demoAppointments(), endMs, after)
@@ -489,6 +649,8 @@ export default function App() {
     setCurrentClinicId(null); setCurrentClinicName(''); setCurrentClinicRole(null);
     demoBilling.current = null;
     pendingBilling.current.clear();
+    setDemoAddedPatients([]);
+    setDaybookReview({ scope: '', items: [], busy: false, error: '', partial: false });
     setPatients([]); setInventory([]); setConsultations([]);
     setPatientToOpen(null); setSearchQuery('');
     setDeviceNotice('Device storage was disabled. Cached-data cleanup requires all other tabs to close. Restart this app after clearing completes.');
@@ -539,6 +701,7 @@ export default function App() {
     // Firestore if the rules ever allow it.
     if (currentClinicId === 'demo-clinic') {
       setPatients(prev => [newPat, ...prev]);
+      setDemoAddedPatients(prev => [{ patientId: newPat.id, addedAtMs: Date.now() }, ...prev]);
       triggerToast(`Successfully admitted ${newPat.name} to the clinic queue.`);
       return newPat;
     }
@@ -584,6 +747,7 @@ export default function App() {
       if (!mutationScope.isCurrent(captured)) return false;
       const savedPatient = { ...newPat, revision: saved.revision };
       setPatients(prev => prev.some(row => row.id === newPat.id) ? prev : [savedPatient, ...prev]);
+      setDaybookReviewVersion(v => v + 1);
       triggerToast(`Successfully admitted ${newPat.name} to the clinic queue.`);
       return savedPatient;
     } catch (e) {
@@ -833,6 +997,7 @@ export default function App() {
     }));
   };
   const applyBillingResult = (patientId: string, result: BillingCommit) => {
+    setDaybookReviewVersion(v => v + 1);
     if (result.records) {
       applyBillingRecords(patientId, result.records);
       return;
@@ -1093,10 +1258,6 @@ export default function App() {
     setShortcut({ scope: workspaceKey, action });
   };
 
-  const handleRecordVisit = (event: React.MouseEvent<HTMLButtonElement>) => {
-    if (canChangeRecords) openShortcut('patients', { kind: 'record-visit', origin: event.currentTarget });
-  };
-
   const assistantSchedule = useMemo<AssistantSchedule>(() => ({
     window: appointments.window,
     availability: (currentClinicId !== 'demo-clinic' && !online) || appointments.fromCache ? 'offline' :
@@ -1302,9 +1463,10 @@ export default function App() {
            onContact={handleFollowUpContact} onOpenPatient={openAppointmentPatient} onBack={() => navigateTo('dashboard')}
         /> : null;
       case 'dashboard':
-      default:
+      default: {
+        const liveReview = daybookReview.scope === workspaceKey ? daybookReview : null;
         return (
-          <><DashboardHome
+          <DashboardHome
             patients={patients}
             inventory={inventory.filter(item => !item.inventoryRetired)}
             consultations={consultations}
@@ -1322,8 +1484,13 @@ export default function App() {
             canOpenStockAlerts={canReadClinic}
             lotTracking={lotsEnabled}
             expiryLots={lotsEnabled && dashboardLots?.key === expiryCandidateKey ? dashboardLots.lots : undefined}
+            patientReviewItems={liveReview?.items ?? []}
+            patientReviewBusy={isDemoWorkspace ? false : (liveReview?.busy ?? false)}
+            patientReviewError={isDemoWorkspace ? '' : (!online && !liveReview?.items.length
+              ? 'Offline · today’s patient activity requires a connection.'
+              : (liveReview?.error ?? ''))}
+            patientReviewPartial={isDemoWorkspace ? false : (liveReview?.partial ?? false)}
             onNavigate={navigateTo}
-            onRecordVisit={handleRecordVisit}
             onOpenPatient={openAppointmentPatient}
             onOpenAppointments={() => navigateTo('appointments')}
             onBookAppointment={() => openShortcut('appointments', { kind: 'booking' })}
@@ -1336,11 +1503,8 @@ export default function App() {
             appointmentsFromCache={appointments.fromCache}
             appointmentsRange={`${appointments.window.from} through ${appointments.window.through}`}
           />
-          <ConsultationHistory rows={consultations}
-            status={currentClinicId === 'demo-clinic' ? undefined : clinicPages.state.consultations}
-            onLoad={() => void clinicPages.load('consultations')}
-            canEdit={canChangeRecords} onToggleStatus={toggleConsultationStatus} /></>
         );
+      }
       case 'appointments':
         return currentClinicId ? <AppointmentsView
           key={JSON.stringify([currentClinicId, sessionUser?.uid, workspaceGeneration])}
@@ -1561,6 +1725,8 @@ export default function App() {
       setSearchQuery('');
       setInviteClinicId('');
       setInviteId('');
+      setDemoAddedPatients([]);
+      setDaybookReview({ scope: '', items: [], busy: false, error: '', partial: false });
 
       // Keep the seeded demo workspace so logging back in during a presentation
       // doesn't show an empty dashboard. Real clinics refetch on login anyway.
@@ -1631,6 +1797,8 @@ export default function App() {
       setPatients([]);
       setInventory([]);
       setConsultations([]);
+      setDemoAddedPatients([]);
+      setDaybookReview({ scope: '', items: [], busy: false, error: '', partial: false });
       setInviteClinicId('');
       setInviteId('');
       window.history.replaceState({}, '', window.location.pathname);
@@ -1652,6 +1820,8 @@ export default function App() {
       setPatients([]);
       setInventory([]);
       setConsultations([]);
+      setDemoAddedPatients([]);
+      setDaybookReview({ scope: '', items: [], busy: false, error: '', partial: false });
     };
 
     const handleRenameClinic = async (name: string) => {
@@ -1754,15 +1924,9 @@ export default function App() {
           toggleSidebar={() => sidebarOpen ? closeMobileNavigation() : setSidebarOpen(true)}
           sidebarOpen={sidebarOpen}
           clinicName={currentClinicName}
-          onFindPatient={activeTab === 'patients' ? undefined : () => {
-            if (navigateTo('patients')) navigationFocus.current = 'find-patient';
-          }}
           filterLabel={listReplaced || (activeShortcut?.kind === 'record-visit' && canChangeRecords) ? undefined : filterLabels[activeTab]}
           searchQuery={searchQuery}
           setSearchQuery={setSearchQuery}
-          currentClinicRole={currentClinicRole}
-          onRecordVisit={handleRecordVisit}
-          canEdit={canChangeRecords}
           assistantAction={assistantAllowed ? <WorkspaceAssistant
             key={assistantScopeKey} schedule={assistantSchedule} canEdit={assistantCanEdit}
             onNavigate={navigateTo} onReview={reviewAssistantReschedule}
@@ -1774,7 +1938,7 @@ export default function App() {
           /> : undefined}
         />
 
-        <main ref={mainPane} tabIndex={-1} className="flex-1 overflow-y-auto px-4 py-6 sm:px-7 sm:py-7">
+        <main ref={mainPane} tabIndex={-1} className="flex-1 overflow-y-auto px-4 py-5 sm:px-7 sm:py-5">
           <div className="mx-auto w-full max-w-[1450px]">
             {renderContent()}
           </div>

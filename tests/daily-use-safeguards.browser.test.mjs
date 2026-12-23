@@ -165,23 +165,23 @@ test('an admission draft stays guarded through desktop patient selection until d
       await go('Patients');
       await button(page, 'Add patient').click();
       await page.getByPlaceholder('e.g. Buster').fill('Fictional desktop picker admission');
-      // At desktop widths the header Record visit button is visible and
-      // opens the patient picker over the still-mounted admission draft.
-      await button(page, 'Record visit').click();
-      await page.getByText('Choose a patient to record a visit', { exact: true }).waitFor();
+      // Return to the directory (retaining the admission draft) and open a
+      // patient dossier to record a visit on desktop.
+      await button(page, 'Back to patient directory').click();
       await page.waitForFunction(() => {
         const event = new Event('beforeunload', { cancelable: true });
         window.dispatchEvent(event);
         return event.defaultPrevented;
       });
       await nextDialog(page, () => go('Inventory'), /admission/i, false);
-      await page.getByText('Choose a patient to record a visit', { exact: true }).waitFor();
+      await button(page, 'Add patient').waitFor();
       assert.equal(await page.getByPlaceholder('e.g. Buster').count(), 0);
 
-      await page.getByRole('searchbox', { name: 'Patient name, owner name, or patient ID' }).fill('Dobby');
-      await button(page.getByRole('form', { name: 'Search clinic patients' }), 'Search').click();
-      await button(page, 'Choose patient Dobby (PAT-00101)').click();
+      const row = page.getByRole('row').filter({ hasText: 'Dobby' });
+      await row.click();
       const dossier = page.getByRole('dialog', { name: 'Patient Clinical Dossier' });
+      await dossier.getByRole('heading', { name: 'Patient Clinical Dossier' }).waitFor();
+      await button(dossier, 'Record visit for this patient').click();
       await dossier.getByLabel('Clinical notes').waitFor();
       const isUnloadGuarded = () => page.evaluate(() => {
         const event = new Event('beforeunload', { cancelable: true });
@@ -190,7 +190,7 @@ test('an admission draft stays guarded through desktop patient selection until d
       });
       assert.equal(await isUnloadGuarded(), true, 'selecting a patient must not unguard the admission');
       await button(dossier, 'Cancel').click();
-      await button(page, 'Cancel patient selection').click();
+      await button(dossier, 'Close dossier').click();
       await nextDialog(page, () => go('Inventory'), /admission/i, false);
       await button(page, 'Add patient').click();
       assert.equal(await page.getByPlaceholder('e.g. Buster').inputValue(), 'Fictional desktop picker admission');
@@ -200,6 +200,7 @@ test('an admission draft stays guarded through desktop patient selection until d
       assert.equal(await isUnloadGuarded(), false);
       await button(page, 'Add patient').click();
       assert.equal(await page.getByPlaceholder('e.g. Buster').inputValue(), '');
+      await button(page, 'Back to patient directory').click();
     } finally {
       await page.setViewportSize({ width: 390, height: 844 });
     }

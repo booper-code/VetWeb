@@ -30,7 +30,7 @@ const source = `
         onLogout={() => setClinic(null)} onSwitchClinic={() => setClinic(null)} />
       <div className="min-w-0 flex-1">
          <Header toggleSidebar={() => setOpen(!open)} sidebarOpen={open} searchQuery={search} setSearchQuery={setSearch}
-           currentClinicRole={clinic.role} onRecordVisit={() => {}} canEdit />
+           clinicName={clinic.clinicName} />
         <main className="p-4">
           {clinic.role === 'owner' && tab === 'team' && <ClinicTeamView clinicId={clinic.clinicId} clinicName={clinic.clinicName}
              role={clinic.role} user={user} triggerToast={() => {}} />}

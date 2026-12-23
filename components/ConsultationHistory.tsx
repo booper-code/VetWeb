@@ -39,7 +39,7 @@ export function ConsultationHistory({ rows, status, onLoad, canEdit, onToggleSta
     </ul>
   );
   return (
-    <details className="vc-card mt-4">
+    <details className="vc-card mt-3.5">
       <summary className="cursor-pointer text-sm font-bold">Consultation history</summary>
       <div className="mt-3 space-y-3">
         {status?.loaded && !chronological && <p className="vc-note">

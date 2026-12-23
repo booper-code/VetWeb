@@ -1,17 +1,27 @@
 "use client";
 
-import { PawPrint, Plus } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { DaybookIllustration } from './DaybookIllustration';
 import type { PageStatus } from '@/lib/useClinicPages';
 import type { Appointment, Consultation, InventoryItem, PatientRecord } from '@/types';
-import { BILLING_DAY_MS, billingDayStartMs, billingLocalTime, manilaBusinessDay, manilaBusinessDayLabel } from '@/lib/billing-values';
+import { BILLING_DAY_MS, billingDayStartMs, formatBillingAmount, manilaBusinessDay, manilaBusinessDayLabel } from '@/lib/billing-values';
 import { compareConsultationHistory } from '@/lib/consultation-values';
 import { formatCloseMinor, patientBalanceDisplay, patientBalanceRow, summarizeBalances } from '@/lib/end-of-day-values';
 import { buildInventoryExpiryNotices, type ExpiryNoticeStatus } from '@/lib/inventory-expiry-notices';
 import type { InventoryLot } from '@/lib/inventory-lots';
 
 type WorkspaceView = 'quick' | 'advanced';
+
+export type DaybookPatientReviewItem = {
+  patientId: string;
+  patientName: string;
+  ownerName?: string;
+  addedToday?: boolean;
+  paymentTotalMinor: number;
+  paymentCount: number;
+  chargeTotalMinor: number;
+  chargeCount: number;
+  latestAtMs: number;
+};
 
 const formatMoney = (amount: number) => `PHP ${amount.toFixed(2)}`;
 
@@ -42,8 +52,11 @@ export const DashboardHome = ({
   lotTracking = false,
   expiryLots,
   expiryToday,
+  patientReviewItems = [],
+  patientReviewBusy = false,
+  patientReviewError = '',
+  patientReviewPartial = false,
   onNavigate,
-  onRecordVisit,
   onOpenPatient,
   onOpenStockAlerts,
   onViewStock
@@ -69,8 +82,11 @@ export const DashboardHome = ({
   expiryLots?: Record<string, InventoryLot[]>;
   /** Manila calendar day for deterministic review; defaults to today in Asia/Manila. */
   expiryToday?: string;
+  patientReviewItems?: DaybookPatientReviewItem[];
+  patientReviewBusy?: boolean;
+  patientReviewError?: string;
+  patientReviewPartial?: boolean;
   onNavigate?: (tab: string) => void;
-  onRecordVisit?: React.MouseEventHandler<HTMLButtonElement>;
   onOpenPatient?: (id: string, stillOpen: () => boolean) => void | Promise<void>;
   onOpenAppointments?: () => void;
   onBookAppointment?: () => void;
@@ -236,24 +252,18 @@ export const DashboardHome = ({
     const visitCoverage = pageCoverage(visitPage, offline);
     const stockCoverage = pageCoverage(stockPage, offline);
     return (
-      <div className="flex flex-col gap-[17px]">
+      <div className="flex flex-col gap-3.5">
         {partialData && (
-          <p role="note" className="rounded-[12px] border border-warning-stroke bg-warning-wash p-3 text-[12.5px] text-warning-text-deep">
-            Loaded-page summary only, not clinic-wide totals. Patient history, inventory and
-            consultations load in bounded pages and may be cached.
+          <p role="note" className="rounded-[9px] border border-warning-stroke/70 bg-warning-wash px-3 py-1.5 text-[11.5px] leading-snug text-warning-text-deep">
+            Loaded-page summary only, not clinic-wide totals. Patient history, inventory and consultations load in bounded pages and may be cached.
           </p>
         )}
 
         <div className="daybook-hero">
-          <DaybookIllustration />
           <div className="daybook-hero-copy">
             <div className="vc-kicker">Practice journal / {businessDayLabel} · Manila</div>
             <h1>Clinic daybook</h1>
             <p>The day’s clinical work, collections and stock exceptions.</p>
-            <div className="mt-4 flex flex-wrap gap-2">
-              <button type="button" className="vc-btn vc-btn-primary" onClick={go('patients')}><PawPrint size={16} /> Find a patient</button>
-              <button type="button" className="vc-btn" disabled={!canEdit} onClick={onRecordVisit}><Plus size={16} /> Record a visit</button>
-            </div>
           </div>
         </div>
 
@@ -276,56 +286,81 @@ export const DashboardHome = ({
           </div>
         </div>
         <div className="daybook-columns">
-          <section aria-label="Visit register" className="vc-card vc-section">
-            <div className="vc-section-head"><div><h2>Visit register</h2><p>Completed visits with a known occurrence time · Asia/Manila</p></div></div>
-            {visits.length ? <ul className="vc-clean-list">{visits.slice(0, 8).map(({ visit, time }) => (
-              <li key={visit.id} className="vc-clean-row">
-                <div className="vc-clean-item">
-                  {visit.patientId ? <button className="daybook-chart-link" aria-describedby={`register-${visit.id}`}
-                    onClick={() => { if (visit.patientId) void openPatient(visit.patientId); }}>{visit.patient}</button> : <strong>{visit.patient}</strong>}
-                  <p id={`register-${visit.id}`}>{visit.client} · {visit.patientId || 'Unlinked visit'} · {visit.type}</p>
-                </div>
-                <time className="font-mono text-sm" dateTime={visit.occurredAt}>{billingLocalTime(time).slice(11)}</time>
-              </li>))}</ul> : <p className="vc-empty">No matching visits in the loaded records.</p>}
-            {visits.length > 8 && <p className="vc-note">Latest 8 of {visits.length} matching loaded visits. See consultation history below.</p>}
-          </section>
-          <section className="vc-card vc-section">
+          <section aria-label="Stock watch" className="vc-card vc-section">
             <div className="vc-section-head"><div><h2>Stock watch</h2><p>Expiry and on-hand thresholds · loaded items</p></div>
               {canOpenStockAlerts && <button className="vc-btn vc-btn-sm" onClick={onOpenStockAlerts ?? go('inventory')}>Stock alerts</button>}</div>
             {attentionList(4, true)}
             <button className="vc-btn justify-self-start" onClick={go('inventory')}>Check stock</button>
           </section>
-        </div>
 
-        <section className="vc-card vc-section">
-          <div className="vc-section-head">
-            <div>
-              <h2>Things to review</h2>
-              <p>Loaded patient balances · separate from collections</p>
+          <section aria-label="Things to review" className="vc-card vc-section">
+            <div className="vc-section-head">
+              <div>
+                <h2>Things to review</h2>
+                <p>Patients added or billing-modified today · Asia/Manila</p>
+              </div>
+              <button type="button" onClick={go('patients')} className="vc-btn vc-btn-sm">Patient directory</button>
             </div>
-            <button type="button" onClick={go('patients')} className="vc-btn vc-btn-sm">Patient directory</button>
-          </div>
-          {canOpenFollowUps && <button className="vc-btn justify-self-start" onClick={go('follow-ups')}>Follow-up queue</button>}
-          {patientsWithBalance.slice(0, 4).map(({ patient, display }) => <div className="vc-clean-row" key={patient.id}>
-            <div className="vc-clean-item"><strong>{patient.name} · {patient.ownerName}</strong><p>{display.text}</p></div>
-            <button className="vc-btn vc-btn-sm" onClick={() => openPatient(patient.id)}>Open patient</button>
-          </div>)}
-          {patients.length > 0 && <dl className="space-y-1 border-t border-line pt-3 text-[13px]">
-            <div className="flex flex-wrap justify-between gap-x-2"><dt>Current ledger debt</dt><dd>{formatCloseMinor(balanceTotals.ledgerMinor)}</dd></div>
-            <div className="flex flex-wrap justify-between gap-x-2"><dt>Unverified opening balance (not a confirmed debt) ({balanceTotals.unverifiedCount})</dt><dd>{formatCloseMinor(balanceTotals.unverifiedMinor)}</dd></div>
-            <div className="flex flex-wrap justify-between gap-x-2"><dt>Patients with unknown balances</dt><dd>{balanceTotals.unknownCount}</dd></div>
-          </dl>}
-        </section>
-
-        <div className="vc-bottom-strip">
-          <span className="vc-led" aria-hidden="true" />
-          <div>
-            <strong>Need to enter several visits?</strong>
-            <p>Open a patient, record the work, and review it before saving. Dates are always entered explicitly.</p>
-          </div>
-          <button type="button" onClick={onRecordVisit} disabled={!canEdit} className="vc-btn vc-btn-sm">
-            Start recording
-          </button>
+            {canOpenFollowUps && <button className="vc-btn justify-self-start" onClick={go('follow-ups')}>Follow-up queue</button>}
+            {patientReviewError && <p role="alert" className="vc-note">{patientReviewError}</p>}
+            {patientReviewBusy && !patientReviewItems.length ? (
+              <p className="vc-empty">Loading today’s patient activity…</p>
+            ) : patientReviewItems.length ? (
+              <div className="vc-clean-list">
+                {patientReviewItems.slice(0, 6).map(item => {
+                  const loaded = patients.find(row => row.id === item.patientId);
+                  const displayName = loaded?.name || item.patientName || item.patientId;
+                  const ownerName = loaded?.ownerName || item.ownerName || '';
+                  const balanceInfo = loaded ? patientBalanceDisplay(loaded) : null;
+                  const details: string[] = [];
+                  if (item.addedToday) details.push('Added today');
+                  if (item.paymentTotalMinor > 0) {
+                    details.push(
+                      item.paymentCount > 1
+                        ? `${item.paymentCount} payments · ${formatBillingAmount(item.paymentTotalMinor)}`
+                        : `Paid ${formatBillingAmount(item.paymentTotalMinor)}`
+                    );
+                  }
+                  if (item.chargeTotalMinor > 0) {
+                    details.push(
+                      item.chargeCount > 1
+                        ? `${item.chargeCount} charges · ${formatBillingAmount(item.chargeTotalMinor)}`
+                        : `Charged ${formatBillingAmount(item.chargeTotalMinor)}`
+                    );
+                  }
+                  if (balanceInfo && balanceInfo.balance.kind !== 'unknown') {
+                    details.push(
+                      balanceInfo.balance.minor === 0 && item.paymentTotalMinor > 0
+                        ? 'Balance settled'
+                        : balanceInfo.text
+                    );
+                  }
+                  return (
+                    <div className="vc-clean-row" key={item.patientId}>
+                      <div className="vc-clean-item">
+                        <strong>
+                          {displayName}
+                          {ownerName ? <span className="vc-muted"> · {ownerName}</span> : null}
+                        </strong>
+                        <p>{details.join(' · ')}</p>
+                      </div>
+                      <div className="vc-clean-actions">
+                        {item.paymentTotalMinor > 0 && <span className="vc-badge vc-badge-teal">Payment</span>}
+                        {item.addedToday && <span className="vc-badge vc-badge-blue">New</span>}
+                        {!item.paymentTotalMinor && item.chargeTotalMinor > 0 && <span className="vc-badge vc-badge-amber">Charge</span>}
+                        <button type="button" className="vc-btn vc-btn-sm" onClick={() => openPatient(item.patientId)}>Open patient</button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="vc-empty">No patients added or billing-modified today in loaded records.</p>
+            )}
+            {patientReviewPartial && (
+              <p className="vc-note">Showing bounded page of today’s activity. Open Patient directory or End-of-day report for full records.</p>
+            )}
+          </section>
         </div>
 
         {recentLegacyConsultations.length > 0 && (
@@ -352,7 +387,7 @@ export const DashboardHome = ({
           </details>
         )}
 
-        <p suppressHydrationWarning className="vc-note">
+        <p suppressHydrationWarning className="vc-note text-[11.5px] leading-snug">
           Business day and clinic reporting use Asia/Manila. Visit entry uses the clinic clock by default; manually
           entered visit times and visit review use this device’s timezone ({deviceTimeZone}). Loaded records only.
           Balances are not payments received. No messages are sent automatically.

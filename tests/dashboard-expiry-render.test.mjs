@@ -37,11 +37,19 @@ const item = (itemCode, itemName, stock, expiryDate) => ({
   buyingPrice: 0, sellingPrice: 1, expiryDate,
 });
 
-test('Daybook register uses completed occurrence times across Manila midnight, never audit or legacy dates', async () => {
+test('Daybook counts completed occurrence times across Manila midnight and renders today patient review items', async () => {
   const visit = { id: 'linked', patientId: 'P-1', patient: 'Sample', client: 'Guardian', type: 'Review',
     status: 'Completed', date: '2026-12-03', recordedAt: '2026-12-03T08:00:00Z' };
   const html = await renderDashboard({ patients: [], inventory: [], partialData: true, canOpenClose: true,
-    expiryToday: '2026-12-03', consultations: [
+    expiryToday: '2026-12-03',
+    patientReviewItems: [
+      {
+        patientId: 'P-1', patientName: 'Sample', ownerName: 'Guardian',
+        addedToday: true, paymentTotalMinor: 125000, paymentCount: 1,
+        chargeTotalMinor: 0, chargeCount: 0, latestAtMs: Date.parse('2026-12-03T04:00:00Z'),
+      },
+    ],
+    consultations: [
       { ...visit, occurredAt: '2026-12-02T16:00:00Z' },
       { ...visit, id: 'unlinked', patientId: undefined, patient: 'Unlinked sample', occurredAt: '2026-12-02T17:00:00Z' },
       { ...visit, id: 'yesterday', patient: 'Previous day', occurredAt: '2026-12-02T15:59:59Z' },
@@ -50,10 +58,12 @@ test('Daybook register uses completed occurrence times across Manila midnight, n
       { ...visit, id: 'no-offset', patient: 'Ambiguous clock', occurredAt: '2026-12-03T10:00:00' },
       { ...visit, id: 'draft', patient: 'Draft sample', status: 'Draft', occurredAt: '2026-12-02T16:45:00Z' },
     ] });
-  const register = html.match(/<section[^>]*aria-label="Visit register"[\s\S]*?<\/section>/)?.[0] ?? '';
-  assert.match(register, /Unlinked sample/);
-  assert.match(register, /P-1/);
-  assert.doesNotMatch(register, /Previous day|Unknown occurrence|Draft sample|Ambiguous/);
+  assert.match(html, /Visits today<\/p><p class="vc-metric">2</);
+  assert.doesNotMatch(html, /aria-label="Visit register"/);
+  const review = html.match(/<section[^>]*aria-label="Things to review"[\s\S]*?<\/section>/)?.[0] ?? '';
+  assert.match(review, /Sample/);
+  assert.match(review, /Added today/);
+  assert.match(review, /Paid PHP 1,250\.00/);
   assert.match(html, /Loaded-page summary/);
   assert.match(html, /View report/);
 });
