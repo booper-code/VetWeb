@@ -34,6 +34,11 @@ export type LabResult = {
   /** Legacy data URL, external URL, or R2 object key. See `lib/imageStore.ts`. */
   imageUrl?: string;
   metrics?: Record<string, string>;
+  /** Verified non-diagnostic readout summary for this specific printout. */
+  aiSummary?: string;
+  aiSource?: 'deepseek' | 'other-byok' | 'demo';
+  aiReviewed?: boolean;
+  aiFlaggedCount?: number;
 };
 
 export type PatientBillableItem = {

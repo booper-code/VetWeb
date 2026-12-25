@@ -83,7 +83,7 @@ export const AI_PROVIDERS: AIProvider[] = [
     label: 'DeepSeek',
     wire: 'openai',
     baseUrl: 'https://api.deepseek.com/v1',
-    model: 'deepseek-chat',
+    model: 'deepseek-flash',
     keyHint: 'platform.deepseek.com/api_keys',
     keyRequired: true
   },
