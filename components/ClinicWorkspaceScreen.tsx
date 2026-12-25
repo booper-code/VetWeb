@@ -163,13 +163,13 @@ export const ClinicWorkspaceScreen = ({
   return (
     <div className="flex min-h-screen items-center justify-center bg-canvas p-4">
       <div className="w-full max-w-3xl overflow-hidden rounded-[18px] border border-line bg-panel shadow-[0_24px_70px_#0b26381f]">
-        <div className="flex items-center justify-between gap-4 bg-nav px-7 py-6 text-white">
+        <div className="flex flex-wrap items-center justify-between gap-4 bg-nav px-7 py-6 text-white">
           <div className="min-w-0">
-            <p className="text-xs uppercase tracking-[0.2em] font-bold text-teal-300">VetCloudPro</p>
+            <p className="daybook-wordmark text-xs uppercase tracking-[0.2em] font-bold">VetCloudPro</p>
             <h1 className="text-2xl font-black mt-1">Your clinic workspace</h1>
-            <p className="mt-1 wrap-anywhere text-sm text-slate-300">Signed in as {user.email}</p>
+            <p className="daybook-rail-muted mt-1 wrap-anywhere text-sm">Signed in as {user.email}</p>
           </div>
-          <div className="flex shrink-0 flex-col items-end gap-2 sm:flex-row sm:items-center">
+          <div className="flex max-w-full flex-wrap items-center justify-end gap-2">
             <ThemeSelector />
             <button
               type="button"
@@ -226,7 +226,7 @@ export const ClinicWorkspaceScreen = ({
                         type="button"
                         onClick={handleAcceptInvitation}
                         disabled={isWorking || invitation.status !== 'pending'}
-                        className="mt-4 inline-flex items-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-teal-800 disabled:opacity-50"
+                        className="mt-4 inline-flex items-center gap-2 rounded-xl bg-accent px-4 py-2.5 text-sm font-bold text-white hover:bg-accent-strong disabled:opacity-50"
                       >
                         {isWorking ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
                         Accept invitation
@@ -249,7 +249,7 @@ export const ClinicWorkspaceScreen = ({
                         key={membership.clinicId}
                         disabled={isWorking}
                         onClick={() => handleSelectClinic(membership)}
-                        className="text-left rounded-2xl border border-outline-soft p-4 hover:border-teal-400 hover:bg-brand-wash transition-colors disabled:opacity-50"
+                        className="text-left rounded-2xl border border-outline-soft p-4 hover:border-brand-stroke-strong hover:bg-brand-wash transition-colors disabled:opacity-50"
                       >
                         <span className="block font-black text-content-title">{membership.clinicName}</span>
                         <span className="mt-1 block text-xs uppercase tracking-wider font-bold text-content-hint capitalize">
@@ -277,7 +277,7 @@ export const ClinicWorkspaceScreen = ({
                     value={clinicName}
                     onChange={event => setClinicName(event.target.value)}
                     placeholder="Clinic name"
-                    className="flex-1 rounded-xl border border-field-outline bg-field-subtle px-4 py-3 text-sm font-medium text-content-title outline-none focus:ring-2 focus:ring-teal-500"
+                    className="flex-1 rounded-xl border border-field-outline bg-field-subtle px-4 py-3 text-sm font-medium text-content-title outline-none focus:ring-2 focus:ring-accent"
                   />
                   <button
                     type="submit"

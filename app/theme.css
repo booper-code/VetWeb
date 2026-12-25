@@ -1,51 +1,345 @@
-/* Legacy light values are fallbacks on the roles below. In dark mode, related
-   surfaces, content, and intent colors share this palette. */
-/* The existing print/export flow keeps the light palette regardless of choice. */
+/* ============================================================================
+   VetCloudPro Multi-Palette Token System
+   ----------------------------------------------------------------------------
+   Palettes:
+     - obsidian  (default): Obsidian Ink — matte carbon rail & crisp alabaster
+     - botanical          : Botanical Refined — deep pine rail & warm paper
+     - indigo             : Deep Indigo & Brass — twilight indigo rail & brass
+
+   Adding a new palette later requires only adding a Light block + Dark block
+   below and registering its ID in lib/theme.ts. No component edits needed.
+
+   The existing print/export flow keeps the light palette regardless of choice
+   (all dark overrides are scoped to @media screen).
+   ============================================================================ */
+
+/* ----------------------------------------------------------------------------
+   1. OBSIDIAN INK (Default — Light)
+   ---------------------------------------------------------------------------- */
+:root,
+:root[data-palette="obsidian"] {
+  color-scheme: light;
+  --theme-canvas: #f4f5f6;
+  --theme-ink: #14171c;
+  --theme-heading: #0c0e12;
+  --daybook-paper: #ffffff;
+  --daybook-wash: #e8ecf0;
+  --daybook-leaf: #e5e9f0;
+  --daybook-display: Georgia, "Times New Roman", serif;
+
+  --color-muted: #555e6b;
+  --color-line: #ccd2da;
+  --color-nav: #0f1115;
+  --color-nav-hover: #1c2028;
+  --color-accent: #181d24;
+  --color-accent-strong: #29313d;
+  --color-soft: #eaedf2;
+  --color-mint: #dce2e8;
+
+  --rail-border: #232730;
+  --rail-muted: #9ea7b5;
+  --rail-active-bg: #e5e9f0;
+  --rail-active-text: #0f1115;
+  --rail-wordmark: #a5b4c7;
+  --rail-avatar-bg: #232833;
+  --rail-avatar-text: #e2e8f0;
+  --rail-pill-text: #dbe2ec;
+
+  --night-outline: #d5dbe3;
+  --night-hairline: #e4e8ee;
+  --night-panel: var(--daybook-paper);
+  --night-subtle: #edeff2;
+  --night-raised: #e6eaef;
+  --night-pressed: #d8dfe7;
+  --night-field: #ffffff;
+  --night-field-line: #bcc4d0;
+  --night-copy: #242a33;
+  --night-secondary: #4a5360;
+  --night-hint: #5d6673;
+
+  --night-brand: #181d24;
+  --night-brand-bg: #eaedf2;
+  --night-brand-tint: #dce2ea;
+  --night-brand-line: #bcc4d0;
+
+  /* Standardized high-contrast clinical status tokens (Light) */
+  --night-success: #12583d;
+  --night-success-bg: #e1f4ea;
+  --night-success-line: #a7d9bf;
+  --night-warning: #7c4d08;
+  --night-warning-bg: #fef3d6;
+  --night-warning-tint: #fde8b4;
+  --night-warning-line: #e2be68;
+  --night-danger: #8f1f2a;
+  --night-danger-bg: #fdebec;
+  --night-danger-tint: #fbd6d9;
+  --night-danger-line: #eab0b6;
+  --night-info: #1c4d85;
+  --night-info-bg: #e5f0fd;
+  --night-info-line: #b3cef2;
+  --night-feature: #56308d;
+  --night-feature-bg: #f1eafd;
+  --night-feature-line: #ccb8f0;
+
+  --night-focus: #334155;
+  --night-shadow: #0f172a0d;
+}
+
+/* ----------------------------------------------------------------------------
+   2. BOTANICAL REFINED (Light)
+   ---------------------------------------------------------------------------- */
+:root[data-palette="botanical"] {
+  --theme-canvas: #f8f7f2;
+  --theme-ink: #1a2621;
+  --theme-heading: #12362a;
+  --daybook-paper: #ffffff;
+  --daybook-wash: #e8f0e4;
+  --daybook-leaf: #cfe89e;
+
+  --color-muted: #4f6359;
+  --color-line: #d0dbd0;
+  --color-nav: #14352b;
+  --color-nav-hover: #1f4b3d;
+  --color-accent: #1b6149;
+  --color-accent-strong: #144d39;
+  --color-soft: #e3f2eb;
+  --color-mint: #d4e8d8;
+
+  --rail-border: #244f41;
+  --rail-muted: #a6c3b6;
+  --rail-active-bg: #cfe89e;
+  --rail-active-text: #113024;
+  --rail-wordmark: #cfe89e;
+  --rail-avatar-bg: #1e4d3e;
+  --rail-avatar-text: #d6f5c4;
+  --rail-pill-text: #d6ede3;
+
+  --night-outline: #d7e1d7;
+  --night-hairline: #e5ebe2;
+  --night-subtle: #f3f5ef;
+  --night-raised: #eaf1e8;
+  --night-pressed: #dce7d9;
+  --night-field: #ffffff;
+  --night-field-line: #b4c7b8;
+  --night-copy: #213029;
+  --night-secondary: #485c52;
+  --night-hint: #5a6e64;
+
+  --night-brand: #144d39;
+  --night-brand-bg: #e3f2eb;
+  --night-brand-tint: #cfe9dc;
+  --night-brand-line: #a2cfb9;
+  --night-focus: #0f8b6d;
+}
+
+/* ----------------------------------------------------------------------------
+   3. DEEP INDIGO & BRASS (Light)
+   ---------------------------------------------------------------------------- */
+:root[data-palette="indigo"] {
+  --theme-canvas: #f4f5f8;
+  --theme-ink: #171a29;
+  --theme-heading: #10142b;
+  --daybook-paper: #ffffff;
+  --daybook-wash: #e6e9f4;
+  --daybook-leaf: #e5c07b;
+
+  --color-muted: #545b76;
+  --color-line: #cbd0e2;
+  --color-nav: #111426;
+  --color-nav-hover: #1c213d;
+  --color-accent: #273675;
+  --color-accent-strong: #1d295c;
+  --color-soft: #eaedf9;
+  --color-mint: #d7dced;
+
+  --rail-border: #252a47;
+  --rail-muted: #a1a8c9;
+  --rail-active-bg: #e5c07b;
+  --rail-active-text: #1a1408;
+  --rail-wordmark: #e5c07b;
+  --rail-avatar-bg: #23294d;
+  --rail-avatar-text: #f3d79e;
+  --rail-pill-text: #dce1f5;
+
+  --night-outline: #d5daea;
+  --night-hairline: #e2e5ef;
+  --night-subtle: #edeff5;
+  --night-raised: #e6e9f3;
+  --night-pressed: #d7dced;
+  --night-field: #ffffff;
+  --night-field-line: #b4bcd6;
+  --night-copy: #21263c;
+  --night-secondary: #4a506b;
+  --night-hint: #5d6480;
+
+  --night-brand: #1f2d66;
+  --night-brand-bg: #eaedf9;
+  --night-brand-tint: #d8dff6;
+  --night-brand-line: #b6c0e8;
+  --night-focus: #4355a8;
+}
+
+/* ----------------------------------------------------------------------------
+   DARK MODES (Screen only — print stays light)
+   ---------------------------------------------------------------------------- */
 @media screen {
-  :root[data-theme="dark"] {
-    --color-muted: #b3c5b6;
-    --color-line: #425548;
-    --color-nav: #112d24;
-    --color-nav-hover: #254635;
-    --color-accent: #35684b;
-    --color-accent-strong: #417454;
-    --color-soft: #183438;
-    --color-mint: #21443d;
-    --theme-heading: var(--theme-ink);
-    --night-outline: #435647;
-    --night-hairline: #374a3f;
+  /* 1. OBSIDIAN INK (Default — Dark) */
+  :root[data-theme="dark"],
+  :root[data-palette="obsidian"][data-theme="dark"] {
+    color-scheme: dark;
+    --theme-canvas: #0a0c0f;
+    --theme-ink: #eceff4;
+    --theme-heading: #f8fafc;
+    --daybook-paper: #12151a;
+    --daybook-wash: #1a1f27;
+    --daybook-leaf: #e2e8f0;
+
+    --color-muted: #a6b0bf;
+    --color-line: #2e3440;
+    --color-nav: #060709;
+    --color-nav-hover: #151920;
+    --color-accent: #38465a;
+    --color-accent-strong: #475870;
+    --color-soft: #1b222c;
+    --color-mint: #232b38;
+
+    --rail-border: #1e222a;
+    --rail-muted: #98a2b3;
+    --rail-active-bg: #e2e8f0;
+    --rail-active-text: #0a0c0f;
+    --rail-wordmark: #94a3b8;
+    --rail-avatar-bg: #1c222c;
+    --rail-avatar-text: #e2e8f0;
+    --rail-pill-text: #d7e1ef;
+
+    --night-outline: #2d3440;
+    --night-hairline: #222730;
     --night-panel: var(--daybook-paper);
-    --night-subtle: #26362b;
-    --night-raised: #304235;
-    --night-pressed: #3a4f40;
-    --night-field: #1b2a21;
-    --night-field-line: #728d79;
-    --night-copy: #d8e4d9;
-    --night-secondary: #bdcebf;
-    --night-hint: #adbfaf;
-    --night-brand: #cce595;
-    --night-brand-bg: #2b3d2f;
-    --night-brand-tint: #374d3b;
-    --night-brand-line: #57765f;
-    --night-success: #86e9b9;
-    --night-success-bg: #1e3b34;
-    --night-success-line: #397360;
-    --night-warning: #fcd386;
-    --night-warning-bg: #3a3229;
-    --night-warning-tint: #493c2d;
-    --night-warning-line: #82663d;
-    --night-danger: #ffb4b8;
-    --night-danger-bg: #412d39;
-    --night-danger-tint: #503443;
-    --night-danger-line: #8a5266;
-    --night-info: #a9d0ff;
-    --night-info-bg: #223950;
-    --night-info-line: #496c91;
-    --night-feature: #ddc4ff;
-    --night-feature-bg: #3b3150;
-    --night-feature-line: #74608f;
-    --night-focus: #5eead4;
-    --night-shadow: #02061745;
+    --night-subtle: #181c22;
+    --night-raised: #1e232b;
+    --night-pressed: #272e39;
+    --night-field: #0e1014;
+    --night-field-line: #535c6e;
+    --night-copy: #dfe4ec;
+    --night-secondary: #b4bcc9;
+    --night-hint: #9aa3b2;
+
+    --night-brand: #d7e1ef;
+    --night-brand-bg: #1b222c;
+    --night-brand-tint: #252f3d;
+    --night-brand-line: #3d4a5e;
+
+    /* Standardized high-contrast clinical status tokens (Dark) */
+    --night-success: #7be8bc;
+    --night-success-bg: #112e24;
+    --night-success-line: #26604d;
+    --night-warning: #fcd481;
+    --night-warning-bg: #322816;
+    --night-warning-tint: #42331b;
+    --night-warning-line: #785b2c;
+    --night-danger: #ffb4bd;
+    --night-danger-bg: #381c24;
+    --night-danger-tint: #4a232e;
+    --night-danger-line: #823f50;
+    --night-info: #9ecbff;
+    --night-info-bg: #162a42;
+    --night-info-line: #355b85;
+    --night-feature: #d7bfff;
+    --night-feature-bg: #2a2140;
+    --night-feature-line: #604c88;
+
+    --night-focus: #94a3b8;
+    --night-shadow: #00000066;
+  }
+
+  /* 2. BOTANICAL REFINED (Dark) */
+  :root[data-palette="botanical"][data-theme="dark"] {
+    --theme-canvas: #101915;
+    --theme-ink: #ebf2ec;
+    --theme-heading: #f5faf6;
+    --daybook-paper: #17231d;
+    --daybook-wash: #203329;
+    --daybook-leaf: #c9e696;
+
+    --color-muted: #a6baa9;
+    --color-line: #334a3e;
+    --color-nav: #0c1f19;
+    --color-nav-hover: #18362b;
+    --color-accent: #2c8766;
+    --color-accent-strong: #359d78;
+    --color-soft: #1c382c;
+    --color-mint: #244738;
+
+    --rail-border: #1e3a30;
+    --rail-muted: #9ebba9;
+    --rail-active-bg: #c9e696;
+    --rail-active-text: #0f291e;
+    --rail-wordmark: #c9e696;
+    --rail-avatar-bg: #193b2e;
+    --rail-avatar-text: #c9e696;
+    --rail-pill-text: #d6ede3;
+
+    --night-outline: #31473b;
+    --night-hairline: #273930;
+    --night-subtle: #1d2b24;
+    --night-raised: #22342b;
+    --night-pressed: #2b4236;
+    --night-field: #121c17;
+    --night-field-line: #587867;
+    --night-copy: #dce8de;
+    --night-secondary: #b4c7ba;
+    --night-hint: #9cb3a4;
+
+    --night-brand: #9fe7c7;
+    --night-brand-bg: #1c382c;
+    --night-brand-tint: #244738;
+    --night-brand-line: #3a6b56;
+    --night-focus: #6ee7b7;
+  }
+
+  /* 3. DEEP INDIGO & BRASS (Dark) */
+  :root[data-palette="indigo"][data-theme="dark"] {
+    --theme-canvas: #0b0d18;
+    --theme-ink: #edeff9;
+    --theme-heading: #f7f8ff;
+    --daybook-paper: #141729;
+    --daybook-wash: #1d223c;
+    --daybook-leaf: #e5c07b;
+
+    --color-muted: #a4abcc;
+    --color-line: #31385c;
+    --color-nav: #070912;
+    --color-nav-hover: #141830;
+    --color-accent: #4559b5;
+    --color-accent-strong: #566bc9;
+    --color-soft: #1c2345;
+    --color-mint: #252e59;
+
+    --rail-border: #1e233d;
+    --rail-muted: #9ba3c9;
+    --rail-active-bg: #e5c07b;
+    --rail-active-text: #171106;
+    --rail-wordmark: #e5c07b;
+    --rail-avatar-bg: #1f2547;
+    --rail-avatar-text: #f3d79e;
+    --rail-pill-text: #dce1f5;
+
+    --night-outline: #2f3659;
+    --night-hairline: #242945;
+    --night-subtle: #1a1e34;
+    --night-raised: #1f2440;
+    --night-pressed: #293054;
+    --night-field: #0f1221;
+    --night-field-line: #586296;
+    --night-copy: #dfe3f5;
+    --night-secondary: #b0b6d4;
+    --night-hint: #969ec2;
+
+    --night-brand: #b7c4ff;
+    --night-brand-bg: #1c2345;
+    --night-brand-tint: #252e59;
+    --night-brand-line: #43518f;
+    --night-focus: #93a8ff;
   }
 }
 
@@ -56,6 +350,17 @@
 /* Tailwind v4 inlines the role reference so the active document's values win.
    No stock palette entries, deliberate inverse text, or media are remapped. */
 @theme inline {
+  --color-canvas: var(--theme-canvas);
+  --color-ink: var(--theme-ink);
+  --color-muted: var(--color-muted);
+  --color-line: var(--color-line);
+  --color-nav: var(--color-nav);
+  --color-nav-hover: var(--color-nav-hover);
+  --color-accent: var(--color-accent);
+  --color-accent-strong: var(--color-accent-strong);
+  --color-soft: var(--color-soft);
+  --color-mint: var(--color-mint);
+
   --color-panel: var(--daybook-paper);
   --color-panel-subtle: var(--night-subtle, var(--color-slate-50));
   --color-panel-raised: var(--night-raised, var(--color-slate-100));

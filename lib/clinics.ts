@@ -8,6 +8,7 @@ import type {
 import type { Auth } from 'firebase/auth';
 import type { DocumentData, Firestore, Transaction } from 'firebase/firestore';
 import { initializeFirebase } from '@/lib/firebase';
+import { isValidClinicLogoDataUrl } from '@/lib/clinic-logo';
 import { normalizeClinicRole } from '@/lib/clinic-role';
 import { refreshInvitationVerification } from '@/lib/invitation-verification';
 import { captureClinicRevocation, isClinicAccessRevoked, isConfirmedMembershipRevocation, markClinicAccessRevoked, revokedClinicIds } from '@/lib/clinic-revocation';
@@ -176,13 +177,18 @@ export const renameClinic = async (clinicId: string, name: string): Promise<stri
   return clinicName;
 };
 
-/** Updates the clinic letterhead contact details shown on prescriptions and statements. */
+/** Updates the clinic letterhead contact details and optional logo shown on printed documents. */
 export const setClinicLetterhead = async (clinicId: string, letterhead: ClinicLetterhead): Promise<ClinicLetterhead> => {
   requireConnection();
+  const logoDataUrl = letterhead.logoDataUrl?.trim() ?? '';
+  if (logoDataUrl && !isValidClinicLogoDataUrl(logoDataUrl)) {
+    throw new Error('Clinic logo must be a valid PNG, WebP, or JPEG image within the size limit.');
+  }
   const next: ClinicLetterhead = {
     address: letterhead.address.trim(),
     phone: letterhead.phone.trim(),
     email: letterhead.email.trim(),
+    logoDataUrl,
   };
   if (next.address.length > 200) throw new Error('Clinic address is limited to 200 characters.');
   if (next.phone.length > 120) throw new Error('Clinic contact number is limited to 120 characters.');
@@ -193,7 +199,7 @@ export const setClinicLetterhead = async (clinicId: string, letterhead: ClinicLe
   return next;
 };
 
-/** Listen for clinic letterhead updates (address, phone, email). */
+/** Listen for clinic letterhead updates (address, phone, email, logoDataUrl). */
 export const subscribeClinicLetterhead = async (
   clinicId: string,
   onChange: (letterhead: ClinicLetterhead) => void,
@@ -208,6 +214,7 @@ export const subscribeClinicLetterhead = async (
         address: typeof data.address === 'string' ? data.address : '',
         phone: typeof data.phone === 'string' ? data.phone : '',
         email: typeof data.email === 'string' ? data.email : '',
+        logoDataUrl: isValidClinicLogoDataUrl(data.logoDataUrl) ? data.logoDataUrl : '',
       });
     },
     onError

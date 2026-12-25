@@ -117,14 +117,16 @@ async function mountApp({ readPatient = async () => ({ exists: () => false }),
       renameClinic: () => pending.promise,
     },
     '@/lib/user-profile': {
+      loadUserAccountProfile: async () => ({}),
+      saveUserAccountProfile: async (_uid, patch, cur) => ({ ...cur, ...patch }),
       loadUserSignature: async () => null,
-      saveUserSignature: async (_uid, dataUrl) => dataUrl,
-      deleteUserSignature: async () => {},
+      saveUserSignature: async (_uid, dataUrl, cur) => ({ ...cur, signatureDataUrl: dataUrl }),
+      deleteUserSignature: async (_uid, cur) => ({ ...cur, signatureDataUrl: null }),
     },
     ...Object.fromEntries(['PageControls', 'ConsultationHistory', 'OfflineDeviceSettings', 'AuditLogView', 'ImageStorageControls',
       'LoginScreen', 'Sidebar', 'Header', 'DashboardHome', 'PatientRecordsView', 'InventoryControlView',
       'AILaboratoryView', 'SystemSettingsView', 'AccountSettingsView', 'StaffPayrollView',
-      'ClinicWorkspaceScreen', 'ClinicTeamView', 'AppointmentsView', 'AppointmentReminders'].map(name => [
+      'ClinicWorkspaceScreen', 'ClinicTeamView', 'AppointmentsView', 'AppointmentReminders', 'QuickSearchPalette'].map(name => [
       `@/components/${name}`, { __esModule: true, default: stub(name), [name]: components[name] },
     ])),
   }, {

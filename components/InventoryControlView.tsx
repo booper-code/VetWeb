@@ -1,9 +1,10 @@
 "use client";
 
 import React, { useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
-import { Package, AlertCircle, TrendingUp, PlusCircle, X, Trash2, Download, Loader2 } from 'lucide-react';
-import type { InventoryItem } from '@/types';
+import { Package, AlertCircle, TrendingUp, PlusCircle, X, Trash2, Download, Loader2, Printer, FileSpreadsheet } from 'lucide-react';
+import type { ClinicLetterhead, InventoryItem } from '@/types';
 import { exportInventoryPdf } from '@/lib/pdf';
+import { buildRestockRows, downloadRestockCsv, printRestockList } from '@/lib/restock-export';
 import { isStockedCategory } from '@/lib/stock-alert-values';
 import { InventoryBatchPreview, type LiveInventoryLots } from '@/components/InventoryBatchPreview';
 import { OfflineBannerMessage } from '@/components/OfflineStatus';
@@ -60,6 +61,7 @@ function ItemMetric({ label, value, caption, tone }: {
 export const InventoryControlView = ({ 
   inventory, 
   clinicName,
+  clinicLetterhead,
   onAddInventoryItem,
   onUpdateInventoryItem,
   onDeleteInventoryItem,
@@ -76,6 +78,7 @@ export const InventoryControlView = ({
 }: { 
   inventory: InventoryItem[]; 
   clinicName: string;
+  clinicLetterhead?: ClinicLetterhead;
   onAddInventoryItem: (item: InventoryItem) => Promise<void>;
   onUpdateInventoryItem: (item: InventoryItem) => Promise<void>;
   onDeleteInventoryItem: (itemCode: string, reviewedRevision: number) => Promise<void>;
@@ -113,6 +116,25 @@ export const InventoryControlView = ({
     } finally {
       setIsExporting(false);
     }
+  };
+
+  const handleExportRestockCsv = () => {
+    const rows = buildRestockRows(inventory);
+    if (rows.length === 0) {
+      triggerToast('All stocked items are above threshold and not expiring within 60 days.');
+      return;
+    }
+    downloadRestockCsv(rows, clinicName);
+    triggerToast(`Restock list CSV downloaded (${rows.length} flagged ${rows.length === 1 ? 'item' : 'items'}).`);
+  };
+
+  const handlePrintRestock = () => {
+    const rows = buildRestockRows(inventory);
+    if (rows.length === 0) {
+      triggerToast('All stocked items are above threshold and not expiring within 60 days.');
+      return;
+    }
+    printRestockList(rows, clinicName, clinicLetterhead);
   };
   
   // Clean, dark-mode protected input form values
@@ -682,6 +704,14 @@ const filteredInventory = inventory.filter(item => {
         <div className="flex flex-wrap gap-2">
           {!adding && <button ref={addAction} type="button" disabled={!canEdit} className="vc-btn vc-btn-primary"
             onClick={() => setAdding(true)}>Add item or service</button>}
+          <button type="button" onClick={handleExportRestockCsv} disabled={inventory.length === 0} className="vc-btn" title="Export low-stock and expiring items as CSV">
+            <FileSpreadsheet className="w-4 h-4" aria-hidden="true" />
+            Restock CSV
+          </button>
+          <button type="button" onClick={handlePrintRestock} disabled={inventory.length === 0} className="vc-btn" title="Print grouped low-stock and expiry restock sheet">
+            <Printer className="w-4 h-4" aria-hidden="true" />
+            Print Restock
+          </button>
           <button type="button" onClick={handleExportPdf} disabled={isExporting || inventory.length === 0} className="vc-btn">
             {isExporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
             Export PDF

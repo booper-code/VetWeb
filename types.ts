@@ -47,6 +47,14 @@ export type PatientBillableItem = {
   date: string;
 };
 
+export type ClinicalAlertCategory = 'allergy' | 'temperament' | 'medical';
+
+export type ClinicalAlert = {
+  id: string;
+  category: ClinicalAlertCategory;
+  text: string;
+};
+
 export type PatientRecord = {
   revision?: number;
   dischargedAt?: string;
@@ -55,6 +63,12 @@ export type PatientRecord = {
   species: string;
   breed: string;
   gender: 'Male' | 'Female' | 'Unknown';
+  /** ISO calendar date (YYYY-MM-DD), optional. */
+  birthDate?: string;
+  /** True when birthDate was estimated from an approximate age. */
+  birthDateEstimated?: boolean;
+  /** Prominent clinical safety alerts (allergies, temperament, chronic conditions). */
+  clinicalAlerts?: ClinicalAlert[];
   ownerName: string;
   ownerContact: string;
   ownerEmail?: string;
@@ -202,6 +216,17 @@ export type ClinicLetterhead = {
   address: string;
   phone: string;
   email: string;
+  /** Optional bounded raster data URL (PNG/WebP/JPEG) for clinic logo on printed docs. */
+  logoDataUrl?: string;
+};
+
+export type UserAccountProfile = {
+  displayName?: string;
+  prcLicense?: string;
+  ptrNumber?: string;
+  tinNumber?: string;
+  s2Number?: string;
+  signatureDataUrl?: string | null;
 };
 
 export type ClinicMember = {

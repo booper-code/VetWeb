@@ -17,7 +17,7 @@ import type { PageStatus } from '@/lib/useClinicPages';
 const methods: Record<PaymentMethod, string> = { cash: 'Cash', 'e-wallet': 'E-wallet', 'bank-transfer': 'Bank transfer', card: 'Card', other: 'Other' };
 const control = 'vc-input w-full';
 const button = 'rounded-lg border border-field-outline bg-panel-subtle px-3 py-2 text-sm font-semibold text-content-title disabled:opacity-50';
-const primary = 'rounded-lg bg-teal-700 px-3 py-2 text-sm font-bold text-white hover:bg-teal-800 disabled:opacity-50';
+const primary = 'rounded-lg bg-accent px-3 py-2 text-sm font-bold text-white hover:bg-accent-strong disabled:opacity-50';
 const labels = { opening: 'Verify opening balance', 'opening-correction': 'Correct opening balance', payment: 'Record payment',
   'unitemized-settlement': 'Mark paid in full', charge: 'Add charges', reversal: 'Reverse entry', 'stock-return': 'Return stock' };
 const settlementWarning = 'Installment dates and methods won’t be recorded. This won’t be counted in daily collections.';

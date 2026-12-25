@@ -134,21 +134,21 @@ export const LoginScreen = ({
 
   return (
     <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-canvas p-4">
-      <div className="pointer-events-none absolute inset-x-0 top-0 h-[320px] bg-[radial-gradient(circle_at_top_left,_rgba(12,130,118,0.10),_transparent_60%)]" />
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-[320px] bg-[radial-gradient(circle_at_top_left,_color-mix(in_srgb,var(--color-accent)_10%,transparent),_transparent_60%)]" />
 
       <div className="relative z-10 grid w-full max-w-6xl grid-cols-1 overflow-hidden rounded-[18px] border border-line bg-panel shadow-[0_24px_70px_#0b26381f] lg:grid-cols-2">
         {/* Left branding panel */}
         <div className="relative hidden flex-col justify-between overflow-hidden bg-nav p-10 text-white lg:flex">
-          <div className="absolute inset-0 bg-gradient-to-br from-teal-500/20 via-transparent to-emerald-500/10" />
+          <div className="absolute inset-0 bg-gradient-to-br from-white/[0.06] via-transparent to-black/20" />
 
           <div className="relative z-10">
             <div className="flex items-center gap-3 mb-10">
-              <div className="w-12 h-12 rounded-2xl bg-teal-500/15 border border-teal-400/30 flex items-center justify-center">
-                <PawPrint className="w-7 h-7 text-teal-300" />
+              <div className="daybook-mark w-12 h-12 rounded-2xl flex items-center justify-center">
+                <PawPrint className="w-7 h-7" />
               </div>
               <div>
                 <h1 className="text-xl font-black tracking-wide">
-                  VetCloud<span className="text-teal-300">Pro</span>
+                  VetCloud<span className="daybook-wordmark">Pro</span>
                 </h1>
               </div>
             </div>
@@ -157,27 +157,27 @@ export const LoginScreen = ({
               Welcome back to your secure clinical workspace.
             </h2>
 
-            <p className="text-slate-300 text-sm leading-relaxed max-w-md">
+            <p className="daybook-rail-muted text-sm leading-relaxed max-w-md">
               Manage patient dossiers, laboratory records, inventory control, and service billing from one unified dashboard.
             </p>
           </div>
 
           <div className="relative z-10 grid grid-cols-3 gap-3">
             <div className="bg-white/5 border border-white/10 rounded-2xl p-4">
-              <p className="text-2xl font-black text-teal-300">24/7</p>
-              <p className="text-[10px] text-content-faint uppercase font-bold mt-1">
+              <p className="daybook-wordmark text-2xl font-black">24/7</p>
+              <p className="daybook-rail-muted text-[10px] uppercase font-bold mt-1">
                 Clinic Ready
               </p>
             </div>
             <div className="bg-white/5 border border-white/10 rounded-2xl p-4">
-              <p className="text-2xl font-black text-teal-300">LAB</p>
-              <p className="text-[10px] text-content-faint uppercase font-bold mt-1">
+              <p className="daybook-wordmark text-2xl font-black">LAB</p>
+              <p className="daybook-rail-muted text-[10px] uppercase font-bold mt-1">
                 Diagnostics
               </p>
             </div>
             <div className="bg-white/5 border border-white/10 rounded-2xl p-4">
-              <p className="text-2xl font-black text-teal-300">POS</p>
-              <p className="text-[10px] text-content-faint uppercase font-bold mt-1">
+              <p className="daybook-wordmark text-2xl font-black">POS</p>
+              <p className="daybook-rail-muted text-[10px] uppercase font-bold mt-1">
                 Billing
               </p>
             </div>
@@ -199,9 +199,9 @@ export const LoginScreen = ({
             </div>
 
             <div className="mb-8">
-              <div className="mb-5 flex items-start justify-between gap-3">
-                <div className="w-14 h-14 rounded-2xl bg-slate-900 flex items-center justify-center shadow-lg">
-                  <ShieldCheck className="w-7 h-7 text-teal-300" />
+              <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
+                <div className="w-14 h-14 rounded-2xl bg-nav flex items-center justify-center shadow-lg">
+                  <ShieldCheck className="daybook-wordmark w-7 h-7" />
                 </div>
                 <ThemeSelector />
               </div>
@@ -240,7 +240,7 @@ export const LoginScreen = ({
                     type="text"
                     required
                     maxLength={100}
-                    className="w-full px-4 py-3.5 bg-field-subtle border border-field-outline rounded-2xl text-sm font-bold text-content-title focus:ring-2 focus:ring-teal-500 focus:border-teal-500 outline-none transition-all"
+                    className="w-full px-4 py-3.5 bg-field-subtle border border-field-outline rounded-2xl text-sm font-bold text-content-title focus:ring-2 focus:ring-accent focus:border-accent outline-none transition-all"
                     placeholder="Your full name"
                     value={displayName}
                     onChange={event => setDisplayName(event.target.value)}
@@ -261,7 +261,7 @@ export const LoginScreen = ({
                     autoComplete="email"
                     disabled={isLoading}
                     required
-                    className="w-full pl-12 pr-4 py-3.5 bg-field-subtle border border-field-outline rounded-2xl text-sm font-bold text-content-title focus:ring-2 focus:ring-teal-500 focus:border-teal-500 outline-none transition-all"
+                    className="w-full pl-12 pr-4 py-3.5 bg-field-subtle border border-field-outline rounded-2xl text-sm font-bold text-content-title focus:ring-2 focus:ring-accent focus:border-accent outline-none transition-all"
                     placeholder="you@example.com"
                     value={email}
                     onChange={(e) => { setEmail(e.target.value); setResetSubmitted(false); }}
@@ -282,7 +282,7 @@ export const LoginScreen = ({
                     type="password"
                     autoComplete={isCreatingAccount ? 'new-password' : 'current-password'}
                     required
-                    className="w-full pl-12 pr-4 py-3.5 bg-field-subtle border border-field-outline rounded-2xl text-sm font-bold text-content-title focus:ring-2 focus:ring-teal-500 focus:border-teal-500 outline-none transition-all"
+                    className="w-full pl-12 pr-4 py-3.5 bg-field-subtle border border-field-outline rounded-2xl text-sm font-bold text-content-title focus:ring-2 focus:ring-accent focus:border-accent outline-none transition-all"
                     placeholder="Enter your password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
@@ -293,17 +293,17 @@ export const LoginScreen = ({
               <button
                 type="submit"
                 disabled={isLoading}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-accent py-3.5 text-sm font-black text-white shadow-lg shadow-teal-900/15 transition-all hover:bg-accent-strong disabled:opacity-70"
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-accent py-3.5 text-sm font-black text-white shadow-lg transition-all hover:bg-accent-strong disabled:opacity-70"
               >
                 {isLoading ? (
                   <>
-                    <Loader2 className="w-5 h-5 animate-spin text-teal-300" />
+                    <Loader2 className="w-5 h-5 animate-spin opacity-80" />
                     {isResettingPassword ? 'Requesting link…' : isCreatingAccount ? 'Creating account…' : 'Authenticating…'}
                   </>
                 ) : (
                   <>
                     {isResettingPassword ? 'Send reset link' : isCreatingAccount ? 'Create Account' : 'Sign In'}
-                    <ChevronRight className="w-5 h-5 text-teal-300" />
+                    <ChevronRight className="w-5 h-5 opacity-80" />
                   </>
                 )}
               </button>

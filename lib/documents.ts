@@ -3,6 +3,8 @@ import type { BillingEntry } from '@/lib/billing';
 import { billingLocalTime, formatBillingAmount } from '@/lib/billing-values';
 import { patientBalanceDisplay } from '@/lib/end-of-day-values';
 import { isValidSignatureDataUrl } from '@/lib/signature';
+import { isValidClinicLogoDataUrl } from '@/lib/clinic-logo';
+import { formatPetAge } from '@/lib/patient-helpers';
 
 export type PrescriptionItem = {
   id: string;
@@ -28,6 +30,26 @@ export type PrescriptionDocumentData = {
   ptrNumber: string;
   tinNumber: string;
   s2Number: string;
+  signatureDataUrl?: string;
+};
+
+export type DischargeSummaryData = {
+  clinicName: string;
+  letterhead: ClinicLetterhead;
+  date: string;
+  ownerName: string;
+  petName: string;
+  speciesBreed: string;
+  petAge: string;
+  gender: string;
+  bodyWeight: string;
+  visitSummary: string;
+  medications: PrescriptionItem[];
+  homeCareInstructions: string;
+  warningSigns: string;
+  followUpDate: string;
+  vetName: string;
+  prcLicense: string;
   signatureDataUrl?: string;
 };
 
@@ -95,7 +117,7 @@ export function buildPrescriptionDraft({
     ownerName: patient.ownerName || '',
     petName: patient.name || '',
     speciesBreed,
-    petAge: '',
+    petAge: formatPetAge(patient.birthDate, patient.birthDateEstimated),
     gender: patient.gender || '',
     bodyWeight: patient.weight ? `${patient.weight} kgs` : '',
     items: items.length > 0 ? items : [{ id: 'rx-1', name: '', quantity: '1', sig: '' }],
@@ -105,6 +127,49 @@ export function buildPrescriptionDraft({
     ptrNumber: vet?.ptrNumber ?? '',
     tinNumber: vet?.tinNumber ?? '',
     s2Number: vet?.s2Number ?? '',
+  };
+}
+
+export function buildDischargeDraft({
+  clinicName,
+  letterhead,
+  patient,
+  visit,
+  vet,
+}: {
+  clinicName: string;
+  letterhead: ClinicLetterhead;
+  patient: PatientRecord;
+  visit?: Consultation;
+  vet?: { name: string; prcLicense?: string };
+}): DischargeSummaryData {
+  const treatments = visit?.treatments ?? [];
+  const medLines = treatments.filter(line => line.category === 'Medicine' || line.category === 'Supplies');
+  const medications: PrescriptionItem[] = medLines.map((line, index) => ({
+    id: line.id || `dc-${index + 1}`,
+    name: line.itemName,
+    quantity: String(line.quantity || 1),
+    sig: [line.dose, line.notes].filter(Boolean).join(' — '),
+  }));
+
+  const speciesBreed = [patient.species, patient.breed].filter(Boolean).join(' - ');
+  return {
+    clinicName: clinicName || 'Veterinary Clinic',
+    letterhead,
+    date: formatRxDate(visit?.occurredAt || visit?.date),
+    ownerName: patient.ownerName || '',
+    petName: patient.name || '',
+    speciesBreed,
+    petAge: formatPetAge(patient.birthDate, patient.birthDateEstimated),
+    gender: patient.gender || '',
+    bodyWeight: patient.weight ? `${patient.weight} kgs` : '',
+    visitSummary: visit?.notes?.trim() || patient.reason || '',
+    medications,
+    homeCareInstructions: 'Give all prescribed medications on schedule. Provide fresh water and a calm resting area.',
+    warningSigns: 'Contact the clinic promptly if you notice repeated vomiting, refusal to eat for more than 24 hours, labored breathing, lethargy, or worsening symptoms.',
+    followUpDate: '',
+    vetName: vet?.name || patient.attendingVetName || visit?.staffName || '',
+    prcLicense: vet?.prcLicense ?? '',
   };
 }
 
@@ -148,6 +213,13 @@ const CLINIC_EMBLEM_SVG = `
   <path d="M24 44C24 40.5 27.5 38 32 38C36.5 38 40 40.5 40 44C40 46.8 37.8 48.5 35 48.5C33.5 48.5 32.6 47.8 32 47.8C31.4 47.8 30.5 48.5 29 48.5C26.2 48.5 24 46.8 24 44Z" fill="#1f9d8f"/>
 </svg>`;
 
+const clinicEmblemHtml = (letterhead: ClinicLetterhead) => {
+  if (isValidClinicLogoDataUrl(letterhead.logoDataUrl)) {
+    return `<img src="${letterhead.logoDataUrl}" alt="" style="max-width:86px;max-height:60px;object-fit:contain;display:block;" />`;
+  }
+  return CLINIC_EMBLEM_SVG;
+};
+
 type JsPdfInstance = InstanceType<typeof import('jspdf').jsPDF>;
 
 function drawClinicEmblemPdf(doc: JsPdfInstance, x: number, y: number) {
@@ -179,7 +251,29 @@ function drawClinicLetterheadPdf(
 ): number {
   const pageWidth = doc.internal.pageSize.getWidth();
   const rightX = pageWidth - 42;
-  drawClinicEmblemPdf(doc, 42, 26);
+  let drewCustomLogo = false;
+  if (isValidClinicLogoDataUrl(letterhead.logoDataUrl)) {
+    try {
+      const props = doc.getImageProperties(letterhead.logoDataUrl);
+      const maxW = 76;
+      const maxH = 54;
+      const ratio = Math.min(maxW / Math.max(props.width, 1), maxH / Math.max(props.height, 1));
+      const drawW = Math.max(1, props.width * ratio);
+      const drawH = Math.max(1, props.height * ratio);
+      const format = letterhead.logoDataUrl.startsWith('data:image/jpeg')
+        ? 'JPEG'
+        : letterhead.logoDataUrl.startsWith('data:image/webp')
+          ? 'WEBP'
+          : 'PNG';
+      doc.addImage(letterhead.logoDataUrl, format, 42, 26, drawW, drawH);
+      drewCustomLogo = true;
+    } catch {
+      drewCustomLogo = false;
+    }
+  }
+  if (!drewCustomLogo) {
+    drawClinicEmblemPdf(doc, 42, 26);
+  }
 
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
@@ -516,7 +610,7 @@ export function printPrescriptionDocument(data: PrescriptionDocumentData) {
 <body>
   <div class="page">
     <header class="header">
-      <div>${CLINIC_EMBLEM_SVG}</div>
+      <div>${clinicEmblemHtml(data.letterhead)}</div>
       <div class="clinic-info">
         <p class="doc-title">Prescription</p>
         <p class="clinic-name">${escapeHtml(data.clinicName || 'Veterinary Clinic')}</p>
@@ -753,7 +847,7 @@ export function printBillingStatementDocument(data: BillingStatementData) {
 </head>
 <body>
   <header class="header">
-    <div>${CLINIC_EMBLEM_SVG}</div>
+    <div>${clinicEmblemHtml(data.letterhead)}</div>
     <div class="clinic-info">
       <p class="doc-title">Statement of Account</p>
       <p class="clinic-name">${escapeHtml(data.clinicName || 'Veterinary Clinic')}</p>
@@ -815,6 +909,260 @@ export function printBillingStatementDocument(data: BillingStatementData) {
   ` : ''}
 
   <p class="note">Statement of recorded clinic billing entries. Not an official tax invoice.</p>
+</body>
+</html>`;
+  printHtmlDocument(html);
+}
+
+export async function exportDischargeSummaryPdf(data: DischargeSummaryData) {
+  const { jsPDF } = await import('jspdf');
+  const doc = new jsPDF({ unit: 'pt', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const marginX = 42;
+  const contentWidth = pageWidth - marginX * 2;
+
+  let y = drawClinicLetterheadPdf(doc, 'Discharge & Home Care Summary', data.clinicName, data.letterhead);
+
+  const ensureSpace = (needed: number) => {
+    if (y + needed > pageHeight - 54) {
+      doc.addPage();
+      y = 50;
+    }
+  };
+
+  // Patient metadata bar
+  doc.setDrawColor(203, 213, 225);
+  doc.setFillColor(248, 250, 252);
+  doc.roundedRect(marginX, y, contentWidth, 56, 6, 6, 'FD');
+  doc.setFontSize(9.5);
+  doc.setTextColor(15, 23, 42);
+  doc.setFont('helvetica', 'bold');
+  doc.text(`Owner: `, marginX + 12, y + 18);
+  doc.setFont('helvetica', 'normal');
+  doc.text(data.ownerName || '—', marginX + 52, y + 18);
+  doc.setFont('helvetica', 'bold');
+  doc.text(`Pet: `, marginX + 12, y + 34);
+  doc.setFont('helvetica', 'normal');
+  doc.text([data.petName, data.speciesBreed].filter(Boolean).join(' · ') || '—', marginX + 38, y + 34);
+  doc.setFont('helvetica', 'bold');
+  doc.text(`Age / Weight: `, marginX + 12, y + 48);
+  doc.setFont('helvetica', 'normal');
+  doc.text([data.petAge, data.gender, data.bodyWeight].filter(Boolean).join(' · ') || '—', marginX + 82, y + 48);
+
+  doc.setFont('helvetica', 'bold');
+  doc.text(`Date: ${data.date}`, pageWidth - marginX - 12, y + 18, { align: 'right' });
+  y += 74;
+
+  const drawSection = (heading: string, body: string, accentRgb: [number, number, number] = [22, 62, 50]) => {
+    if (!body.trim()) return;
+    const lines: string[] = doc.splitTextToSize(body.trim(), contentWidth);
+    ensureSpace(26 + lines.length * 14);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    doc.setTextColor(...accentRgb);
+    doc.text(heading, marginX, y);
+    y += 6;
+    doc.setDrawColor(226, 232, 240);
+    doc.setLineWidth(0.6);
+    doc.line(marginX, y, pageWidth - marginX, y);
+    y += 14;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10);
+    doc.setTextColor(15, 23, 42);
+    doc.text(lines, marginX, y);
+    y += lines.length * 14 + 14;
+  };
+
+  drawSection('Visit Summary', data.visitSummary);
+
+  const meds = data.medications.filter(item => item.name.trim() || item.sig.trim());
+  if (meds.length > 0) {
+    ensureSpace(44);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    doc.setTextColor(22, 62, 50);
+    doc.text('Take-Home Medications', marginX, y);
+    y += 6;
+    doc.setDrawColor(226, 232, 240);
+    doc.line(marginX, y, pageWidth - marginX, y);
+    y += 14;
+    doc.setFontSize(10);
+    doc.setTextColor(15, 23, 42);
+    meds.forEach((med, idx) => {
+      const qty = med.quantity.trim() ? ` (Qty: ${med.quantity.trim()})` : '';
+      const titleLines: string[] = doc.splitTextToSize(`${idx + 1}. ${med.name.trim() || 'Medication'}${qty}`, contentWidth - 10);
+      const sigLines: string[] = med.sig.trim() ? doc.splitTextToSize(med.sig.trim(), contentWidth - 26) : [];
+      ensureSpace(titleLines.length * 14 + sigLines.length * 14 + 10);
+      doc.setFont('helvetica', 'bold');
+      doc.text(titleLines, marginX + 6, y);
+      y += titleLines.length * 14 + 2;
+      if (sigLines.length) {
+        doc.setFont('helvetica', 'normal');
+        doc.text(sigLines, marginX + 20, y);
+        y += sigLines.length * 14;
+      }
+      y += 6;
+    });
+    y += 8;
+  }
+
+  drawSection('Home Care & Feeding Instructions', data.homeCareInstructions);
+  drawSection('When to Contact the Clinic Immediately', data.warningSigns, [153, 27, 27]);
+  if (data.followUpDate.trim()) {
+    drawSection('Follow-Up / Recheck', data.followUpDate);
+  }
+
+  // Signature block
+  const validSig = isValidSignatureDataUrl(data.signatureDataUrl) ? data.signatureDataUrl : null;
+  ensureSpace(validSig ? 120 : 80);
+  const sigTop = Math.max(y + 18, pageHeight - (validSig ? 148 : 110));
+  const sigLineLeft = pageWidth - marginX - 230;
+  const sigLineRight = pageWidth - marginX;
+  const sigCenterX = (sigLineLeft + sigLineRight) / 2;
+
+  let nameY = sigTop + 20;
+  if (validSig) {
+    try {
+      const props = doc.getImageProperties(validSig);
+      const ratio = Math.min(145 / Math.max(props.width, 1), 42 / Math.max(props.height, 1));
+      const drawW = Math.max(1, props.width * ratio);
+      const drawH = Math.max(1, props.height * ratio);
+      doc.addImage(validSig, 'PNG', sigCenterX - drawW / 2, sigTop + (42 - drawH), drawW, drawH);
+      nameY = sigTop + 56;
+    } catch {
+      // Ignore decode failure
+    }
+  }
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.setTextColor(15, 23, 42);
+  if (data.vetName.trim()) {
+    doc.text(data.vetName.trim(), sigCenterX, nameY, { align: 'center' });
+  }
+  doc.setDrawColor(30, 41, 59);
+  doc.setLineWidth(0.8);
+  doc.line(sigLineLeft, nameY + 5, sigLineRight, nameY + 5);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.5);
+  doc.text('Attending Veterinarian', sigCenterX, nameY + 18, { align: 'center' });
+  if (data.prcLicense.trim()) {
+    doc.text(`PRC License #: ${data.prcLicense.trim()}`, sigCenterX, nameY + 32, { align: 'center' });
+  }
+
+  doc.save(`discharge-summary-${safeFileSlug(data.petName)}-${new Date().toISOString().slice(0, 10)}.pdf`);
+}
+
+export function printDischargeSummaryDocument(data: DischargeSummaryData) {
+  const contact = contactLine(data.letterhead);
+  const meds = data.medications.filter(item => item.name.trim() || item.sig.trim());
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Discharge & Home Care Summary - ${escapeHtml(data.petName || 'Patient')}</title>
+<style>
+  @page { size: A4 portrait; margin: 14mm; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: Arial, Helvetica, sans-serif; color: #0f172a; background: #fff; font-size: 13px; line-height: 1.5; }
+  .page { min-height: 262mm; display: flex; flex-direction: column; }
+  .header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 18px; }
+  .clinic-info { text-align: right; }
+  .doc-title { font-size: 19px; font-weight: 700; margin: 0 0 2px; color: #163e32; }
+  .clinic-name { font-size: 13.5px; font-weight: 700; margin: 0 0 2px; }
+  .clinic-meta { font-size: 11.5px; margin: 0; color: #1e293b; }
+  .patient-box { display: grid; grid-template-columns: 1fr auto; gap: 8px 18px; border: 1px solid #cbd5e1; border-radius: 8px; background: #f8fafc; padding: 12px 14px; margin-bottom: 18px; }
+  .section { margin-bottom: 16px; page-break-inside: avoid; }
+  .section h2 { font-size: 13.5px; font-weight: 700; color: #163e32; margin: 0 0 6px; padding-bottom: 4px; border-bottom: 1px solid #e2e8f0; }
+  .section.warn h2 { color: #991b1b; border-color: #fecaca; }
+  .section.warn .warn-box { background: #fef2f2; border: 1px solid #fecaca; border-radius: 6px; padding: 10px 12px; color: #7f1d1d; }
+  .prose { margin: 0; white-space: pre-wrap; }
+  .med-list { list-style: none; padding: 0; margin: 0; }
+  .med-list li { margin-bottom: 10px; padding-left: 8px; }
+  .med-name { font-weight: 700; }
+  .med-sig { margin-left: 16px; color: #334155; }
+  .signature-wrap { margin-top: auto; padding-top: 28px; display: flex; justify-content: flex-end; page-break-inside: avoid; }
+  .signature-block { width: 260px; text-align: center; }
+  .sig-image-wrap { display: flex; justify-content: center; align-items: flex-end; min-height: 44px; margin-bottom: 2px; }
+  .sig-image { max-width: 185px; max-height: 52px; object-fit: contain; display: block; }
+  .sig-name { font-weight: 700; min-height: 20px; padding-bottom: 3px; border-bottom: 1px solid #1e293b; }
+  .sig-role { margin-top: 4px; font-size: 12px; color: #334155; }
+</style>
+</head>
+<body>
+  <div class="page">
+    <header class="header">
+      <div>${clinicEmblemHtml(data.letterhead)}</div>
+      <div class="clinic-info">
+        <p class="doc-title">Discharge &amp; Home Care Summary</p>
+        <p class="clinic-name">${escapeHtml(data.clinicName || 'Veterinary Clinic')}</p>
+        ${data.letterhead.address.trim() ? `<p class="clinic-meta">${escapeHtml(data.letterhead.address.trim())}</p>` : ''}
+        ${contact ? `<p class="clinic-meta">${escapeHtml(contact)}</p>` : ''}
+      </div>
+    </header>
+
+    <section class="patient-box">
+      <div>
+        <div><strong>Owner:</strong> ${escapeHtml(data.ownerName || '—')}</div>
+        <div><strong>Pet:</strong> ${escapeHtml([data.petName, data.speciesBreed].filter(Boolean).join(' · ') || '—')}</div>
+        <div><strong>Details:</strong> ${escapeHtml([data.petAge, data.gender, data.bodyWeight].filter(Boolean).join(' · ') || '—')}</div>
+      </div>
+      <div style="text-align:right">
+        <div><strong>Date:</strong> ${escapeHtml(data.date)}</div>
+      </div>
+    </section>
+
+    ${data.visitSummary.trim() ? `
+      <section class="section">
+        <h2>Visit Summary</h2>
+        <p class="prose">${escapeHtml(data.visitSummary.trim())}</p>
+      </section>
+    ` : ''}
+
+    ${meds.length ? `
+      <section class="section">
+        <h2>Take-Home Medications</h2>
+        <ol class="med-list">
+          ${meds.map((med, idx) => `
+            <li>
+              <div class="med-name">${idx + 1}. ${escapeHtml(med.name.trim() || 'Medication')}${med.quantity.trim() ? ` (Qty: ${escapeHtml(med.quantity.trim())})` : ''}</div>
+              ${med.sig.trim() ? `<div class="med-sig">${escapeHtml(med.sig.trim())}</div>` : ''}
+            </li>
+          `).join('')}
+        </ol>
+      </section>
+    ` : ''}
+
+    ${data.homeCareInstructions.trim() ? `
+      <section class="section">
+        <h2>Home Care &amp; Feeding Instructions</h2>
+        <p class="prose">${escapeHtml(data.homeCareInstructions.trim())}</p>
+      </section>
+    ` : ''}
+
+    ${data.warningSigns.trim() ? `
+      <section class="section warn">
+        <h2>When to Contact the Clinic Immediately</h2>
+        <div class="warn-box prose">${escapeHtml(data.warningSigns.trim())}</div>
+      </section>
+    ` : ''}
+
+    ${data.followUpDate.trim() ? `
+      <section class="section">
+        <h2>Follow-Up / Recheck</h2>
+        <p class="prose">${escapeHtml(data.followUpDate.trim())}</p>
+      </section>
+    ` : ''}
+
+    <footer class="signature-wrap">
+      <div class="signature-block">
+        ${isValidSignatureDataUrl(data.signatureDataUrl) ? `<div class="sig-image-wrap"><img class="sig-image" src="${data.signatureDataUrl}" alt="" /></div>` : ''}
+        <div class="sig-name">${escapeHtml(data.vetName.trim())}</div>
+        <div class="sig-role">Attending Veterinarian${data.prcLicense.trim() ? ` · PRC #${escapeHtml(data.prcLicense.trim())}` : ''}</div>
+      </div>
+    </footer>
+  </div>
 </body>
 </html>`;
   printHtmlDocument(html);

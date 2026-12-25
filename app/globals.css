@@ -1,46 +1,10 @@
 @import "tailwindcss";
 @import "./theme.css";
 
-:root {
-  color-scheme: light;
-  --theme-canvas: #f7f7f1;
-  --theme-ink: #232e29;
-  --theme-heading: #163e32;
-  --daybook-paper: #fffefa;
-  --daybook-wash: #e4ecd7;
-  --daybook-leaf: #cce595;
-  --daybook-display: Georgia, "Times New Roman", serif;
-}
-
-@media screen {
-  :root[data-theme="dark"] {
-    color-scheme: dark;
-    --theme-canvas: #14201b;
-    --theme-ink: #edf3e8;
-    --daybook-paper: #202e27;
-    --daybook-wash: #293e30;
-  }
-}
-
 @theme {
   --font-sans: "Segoe UI", system-ui, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
-
-  --color-muted: #52635a;
-  --color-line: #d7ddd2;
-  --color-nav: #183e32;
-  --color-nav-hover: #295342;
-  --color-accent: #163e32;
-  --color-accent-strong: #255740;
-  --color-soft: #eff4e7;
-  --color-mint: #dce9cf;
-
   --radius-card: 11px;
-}
-
-@theme inline {
-  --color-canvas: var(--theme-canvas);
-  --color-ink: var(--theme-ink);
 }
 
 @layer base {
@@ -740,10 +704,10 @@ body:has(#patient-dossier[open]) #workspace-toast {
 }
 
 .daybook-mark, .daybook-nav-item[aria-current="page"] {
-  background: var(--daybook-leaf);
-  color: #173d30;
+  background: var(--rail-active-bg, var(--daybook-leaf));
+  color: var(--rail-active-text, #0f1115);
 }
-.daybook-wordmark { color: var(--daybook-leaf); }
+.daybook-wordmark { color: var(--rail-wordmark, var(--daybook-leaf)); }
 .daybook-nav-item {
   display: flex;
   align-items: center;
@@ -756,8 +720,20 @@ body:has(#patient-dossier[open]) #workspace-toast {
   font-size: 15px;
 }
 .daybook-nav-item:hover:not([aria-current]) { background: var(--color-nav-hover); }
-.daybook-rail nav + div, .daybook-rail > div:last-child { border-color: #496858; }
-.daybook-rail p:has(+ nav) { font-family: var(--font-mono); color: #c1d3c5; }
+.daybook-rail nav + div, .daybook-rail > div:last-child { border-color: var(--rail-border, #232730); }
+.daybook-rail p:has(+ nav) { font-family: var(--font-mono); color: var(--rail-muted, #9ea7b5); }
+.daybook-rail-muted { color: var(--rail-muted, #9ea7b5); }
+.daybook-rail-border { border-color: var(--rail-border, #232730); }
+.daybook-rail-avatar {
+  background: var(--rail-avatar-bg, #232833);
+  color: var(--rail-avatar-text, #e2e8f0);
+}
+.daybook-rail-pill { color: var(--rail-pill-text, #dbe2ec); }
+.daybook-rail-logout {
+  border-color: var(--rail-border, #232730);
+  color: var(--rail-pill-text, #dbe2ec);
+}
+.daybook-rail-logout:hover { background: var(--color-nav-hover); }
 .daybook-toolbar {
   display: flex;
   align-items: center;

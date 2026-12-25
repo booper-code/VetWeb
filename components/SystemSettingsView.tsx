@@ -1,13 +1,14 @@
 "use client";
 
 import React, { useLayoutEffect, useRef, useState } from 'react';
-import { Sparkles, FileSpreadsheet, Database, Moon, FileText, Building2, CheckCircle2, Download, Loader2 } from 'lucide-react';
+import { Sparkles, FileSpreadsheet, Database, Moon, FileText, Building2, CheckCircle2, Download, Loader2, Upload, Trash2 } from 'lucide-react';
 import type { ClinicLetterhead, ClinicRole, InventoryItem } from '@/types';
 import { AIProviderSettings } from '@/components/AIProviderSettings';
 import { ThemeSelector } from '@/components/ThemeSelector';
 import { inventoryValidationError } from '@/lib/record-validation';
 import { ClinicalConflictError } from '@/lib/clinical-mutations';
 import { exportClinicBackup } from '@/lib/backup';
+import { processClinicLogoFile } from '@/lib/clinic-logo';
 
 export type InventoryImportStatus = { fileName: string; message: string | null };
 
@@ -540,11 +541,11 @@ export const SystemSettingsView = ({
           <div className="vc-section-head">
             <div className="flex items-center gap-2">
               <FileText className="h-5 w-5 text-brand-mark" aria-hidden="true" />
-              <h2>Clinic letterhead</h2>
+              <h2>Clinic letterhead &amp; logo</h2>
             </div>
           </div>
           <p className="vc-note">
-            Shown at the top of printed and exported prescriptions and billing statements.
+            Shown at the top of printed and exported prescriptions, discharge summaries, and billing statements.
           </p>
           <form
             className="space-y-3"
@@ -565,6 +566,65 @@ export const SystemSettingsView = ({
               }
             }}
           >
+            {/* Clinic logo upload */}
+            <div className="space-y-2 rounded-[11px] border border-line bg-canvas p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-content-heading">Clinic Logo (optional)</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="file"
+                    id="clinicLogoUpload"
+                    accept="image/png,image/webp,image/jpeg,image/*"
+                    disabled={!canImport || isSavingLetterhead}
+                    className="sr-only"
+                    onChange={async event => {
+                      const file = event.currentTarget.files?.[0];
+                      event.currentTarget.value = '';
+                      if (!file) return;
+                      setLetterheadError('');
+                      try {
+                        const logoDataUrl = await processClinicLogoFile(file);
+                        setLetterheadEdited(true);
+                        setLetterheadDraft({ ...displayedLetterhead, logoDataUrl });
+                      } catch (logoErr) {
+                        setLetterheadError(logoErr instanceof Error ? logoErr.message : 'Could not process clinic logo.');
+                      }
+                    }}
+                  />
+                  <label htmlFor="clinicLogoUpload" className="vc-btn cursor-pointer text-xs">
+                    <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                    {displayedLetterhead.logoDataUrl ? 'Change logo' : 'Upload logo'}
+                  </label>
+                  {displayedLetterhead.logoDataUrl && (
+                    <button
+                      type="button"
+                      disabled={!canImport || isSavingLetterhead}
+                      onClick={() => {
+                        setLetterheadEdited(true);
+                        setLetterheadDraft({ ...displayedLetterhead, logoDataUrl: '' });
+                      }}
+                      className="vc-btn text-xs text-danger-text"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      Remove
+                    </button>
+                  )}
+                </div>
+              </div>
+              {displayedLetterhead.logoDataUrl ? (
+                <div className="flex items-center gap-3 rounded-[9px] border border-hairline bg-white p-2.5">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={displayedLetterhead.logoDataUrl}
+                    alt="Clinic logo preview"
+                    className="max-h-14 max-w-[120px] object-contain"
+                  />
+                  <span className="text-xs text-slate-600">Replaces the default emblem on printed and PDF documents once saved.</span>
+                </div>
+              ) : (
+                <p className="text-xs text-content-faint">No custom logo uploaded — printed documents use the default clinic emblem.</p>
+              )}
+            </div>
             <label className="vc-label">
               Clinic address
               <input

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect } from 'react';
-import { Menu } from 'lucide-react';
+import { Menu, Search } from 'lucide-react';
 import { subscribeThemePreference } from '@/lib/theme';
 
 export const Header = ({
@@ -11,7 +11,8 @@ export const Header = ({
   searchQuery,
   setSearchQuery,
   clinicName,
-  assistantAction
+  assistantAction,
+  onOpenQuickSearch,
 }: {
   toggleSidebar: () => void;
   sidebarOpen: boolean;
@@ -20,6 +21,7 @@ export const Header = ({
   setSearchQuery: React.Dispatch<React.SetStateAction<string>>;
   clinicName?: string;
   assistantAction?: React.ReactNode;
+  onOpenQuickSearch?: () => void;
 }) => {
   useEffect(() => subscribeThemePreference(() => {}), []);
   const hasDesktopControls = Boolean(filterLabel || assistantAction);
@@ -55,8 +57,22 @@ export const Header = ({
           }}>Clear filter</button>}
         </div>}
 
-        {assistantAction && (
+        {(assistantAction || onOpenQuickSearch) && (
           <div className="daybook-tools flex flex-wrap items-center justify-end gap-2 self-end md:order-2 md:ml-auto md:self-center">
+            {onOpenQuickSearch && (
+              <button
+                type="button"
+                onClick={onOpenQuickSearch}
+                className="vc-btn vc-btn-sm"
+                title="Quick jump to patients, SKUs, or sections (Ctrl+K)"
+              >
+                <Search className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Quick Jump</span>
+                <kbd className="hidden rounded border border-line bg-canvas px-1 py-0.5 font-mono text-[10px] font-bold text-content-faint sm:inline">
+                  Ctrl+K
+                </kbd>
+              </button>
+            )}
             {assistantAction}
           </div>
         )}

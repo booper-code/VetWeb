@@ -1,8 +1,8 @@
 "use client";
 
 import React, { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { PawPrint, Activity, User, Sparkles, FileSpreadsheet, PlusCircle, X, Stethoscope, Trash2, Download, Loader2, Printer } from 'lucide-react';
-import type { Appointment, ClinicLetterhead, InventoryItem, LabResult, PatientRecord, Consultation, ConsultationDraft, ConsultationChange } from '@/types';
+import { PawPrint, Activity, User, Sparkles, FileSpreadsheet, PlusCircle, X, Stethoscope, Trash2, Download, Loader2, Printer, AlertTriangle, FileText } from 'lucide-react';
+import type { Appointment, ClinicLetterhead, InventoryItem, LabResult, PatientRecord, Consultation, ConsultationDraft, ConsultationChange, UserAccountProfile } from '@/types';
 import { compressImageFileToBlob, PROFILE_IMAGE_OPTIONS, DOCUMENT_IMAGE_OPTIONS } from '@/lib/images';
 import { imageStorageConfigured, uploadPatientImage } from '@/lib/imageStore';
 import { StoredImage } from '@/components/StoredImage';
@@ -20,6 +20,10 @@ import { billingVisitTarget, DossierLabCard, dossierViews, patientDossierHistory
 import { localDate } from '@/lib/appointment-values';
 import { WorkspacePatientBilling } from '@/components/PatientBilling';
 import { PrescriptionDialog, type PrescriptionVetOption } from '@/components/PrescriptionDialog';
+import { DischargeSummaryDialog } from '@/components/DischargeSummaryDialog';
+import { BirthDateField, ClinicalAlertBanner, ClinicalAlertEditor } from '@/components/PatientAlertEditor';
+import { HouseholdSummaryCard } from '@/components/HouseholdSummaryCard';
+import { findHouseholdPatients, formatPetAge, isValidBirthDate, sanitizeClinicalAlerts } from '@/lib/patient-helpers';
 import { exportBillingStatementPdf, formatRxDate, printBillingStatementDocument } from '@/lib/documents';
 import { ClinicPatientSearch, type ClinicPatientSearchProps } from '@/components/ClinicPatientSearch';
 import type { BillingCursor, BillingEntry } from '@/lib/billing';
@@ -47,6 +51,7 @@ export const PatientRecordsView = ({
   clinicId,
   clinicName,
   clinicLetterhead = { address: '', phone: '', email: '' },
+  userProfile,
   userSignature = null,
   aiEnabled,
   searchQuery,
@@ -84,9 +89,10 @@ export const PatientRecordsView = ({
   clinicId: string | null;
   clinicName: string;
   clinicLetterhead?: ClinicLetterhead;
+  userProfile?: UserAccountProfile;
   userSignature?: string | null;
   aiEnabled: boolean;
-  onCreatePatient: (name: string, species: string, breed: string, gender: PatientRecord['gender'], owner: string, contact: string, weight: number, admissionTypes: string[], reason: string, pictures?: string[], attendingVet?: { id: string; name: string }) => Promise<PatientRecord | false>;
+  onCreatePatient: (name: string, species: string, breed: string, gender: PatientRecord['gender'], owner: string, contact: string, weight: number, admissionTypes: string[], reason: string, pictures?: string[], attendingVet?: { id: string; name: string }, extras?: { birthDate?: string; birthDateEstimated?: boolean }) => Promise<PatientRecord | false>;
   onUpdatePatient: (record: PatientRecord, reportError: (message: string, field?: PatientValidationField) => void) => Promise<boolean>;
   searchQuery: string;
   billingGateway: BillingGateway;
@@ -168,6 +174,8 @@ export const PatientRecordsView = ({
   const [ownerContact, setOwnerContact] = useState('');
   
   const [weight, setWeight] = useState<number | string>('');
+  const [birthDate, setBirthDate] = useState('');
+  const [birthDateEstimated, setBirthDateEstimated] = useState(false);
   const [reason, setReason] = useState('');
   const [attendingVetId, setAttendingVetId] = useState('');
   const [selectedAdmissions, setSelectedAdmissions] = useState<string[]>(['Medical Checkup']);
@@ -198,6 +206,7 @@ export const PatientRecordsView = ({
   const [medicalFilter, setMedicalFilter] = useState<'all' | 'visits' | 'labs'>('all');
   const [labDraft, setLabDraft] = useState<{ index: number; lab: LabResult } | null>(null);
   const [prescriptionTarget, setPrescriptionTarget] = useState<{ visit?: Consultation } | null>(null);
+  const [dischargeTarget, setDischargeTarget] = useState<{ visit?: Consultation } | null>(null);
   const [exportingStatement, setExportingStatement] = useState(false);
   const dossierGeneration = useRef(0);
   const dossierBody = useRef<HTMLDivElement>(null);
@@ -296,7 +305,7 @@ export const PatientRecordsView = ({
     [loadedReversedVisits, reversedVisitKey],
   );
   const admissionDraftDirty = name !== '' || species !== 'Canine' || breed !== '' || gender !== 'Male'
-    || ownerName !== '' || ownerContact !== '' || weight !== '' || reason !== '' || attendingVetId !== ''
+    || ownerName !== '' || ownerContact !== '' || weight !== '' || birthDate !== '' || reason !== '' || attendingVetId !== ''
     || selectedAdmissions.length !== 1 || selectedAdmissions[0] !== 'Medical Checkup'
     || newPatientImage !== null;
   const profileDraftDirty = isEditing && !!editForm && !!selectedPatientSnapshot
@@ -357,6 +366,7 @@ export const PatientRecordsView = ({
     setEditForm(null);
     setLabDraft(null);
     setPrescriptionTarget(null);
+    setDischargeTarget(null);
     setProfileError(null);
     setLinkedVisit(null);
     setRecordingVisit(forVisit);
@@ -378,6 +388,7 @@ export const PatientRecordsView = ({
     setEditForm(null);
     setLabDraft(null);
     setPrescriptionTarget(null);
+    setDischargeTarget(null);
     setSelectedPatient(null);
     setLastDossierPatient(null);
     setRecordingVisit(false);
@@ -438,10 +449,6 @@ export const PatientRecordsView = ({
   }
   const sanitizePhoneNumber = (value: string) => {
     return value.replace(/\D/g, '').slice(0, 15);
-  };
-
-  const isValidName = (value: string) => {
-    return /^[A-Za-zÀ-ÿ .'-]{2,}$/.test(value.trim());
   };
 
   const isValidPhoneNumber = (value: string) => {
@@ -604,21 +611,17 @@ export const PatientRecordsView = ({
   const trimmedBreed = breed.trim();
   const trimmedOwnerName = ownerName.trim();
   const cleanedContact = sanitizePhoneNumber(ownerContact);
-  const weightNumber = Number(weight);
-  const breedError = trimmedBreed ? '' : 'Enter the breed.';
-  const weightError = weight === '' ? 'Enter the weight.' :
+  const weightNumber = weight === '' ? 0 : Number(weight);
+  const weightError = weight === '' ? '' :
     weightNumber < 0.1 || weightNumber > 200 || Number(weightNumber.toFixed(1)) !== weightNumber
       ? 'Enter a weight from 0.1 to 200 kg, with at most one decimal place.' : '';
   const admissionErrors = {
     name: !trimmedName ? 'Enter the patient name.' :
-      !isValidName(trimmedName) ? 'Patient name should contain letters only and be at least 2 characters.' : '',
-    breed: breedError,
+      trimmedName.length > 150 ? 'Patient name is limited to 150 characters.' : '',
     weight: weightError,
-    guardian: !trimmedOwnerName ? 'Enter the guardian name.' :
-      !isValidName(trimmedOwnerName) ? 'Owner name should contain letters only and be at least 2 characters.' : '',
-    phone: !cleanedContact ? 'Enter the phone number.' :
-      !isValidPhoneNumber(cleanedContact) ? 'Owner contact number must contain 10 to 15 digits only.' : '',
-    purpose: selectedAdmissions.length === 0 ? 'Select at least one admission purpose.' : '',
+    birthDate: birthDate && !isValidBirthDate(birthDate) ? 'Enter a valid birth date that is not in the future.' : '',
+    phone: cleanedContact && !isValidPhoneNumber(cleanedContact)
+      ? 'Owner contact number must contain 10 to 15 digits only.' : '',
   };
   const invalidAdmissionFields = Object.entries(admissionErrors).filter(([, message]) => message);
   const admissionFieldError = (field: keyof typeof admissionErrors) =>
@@ -664,7 +667,8 @@ const handleAdmitPatient = async (e: React.FormEvent) => {
     selectedAdmissions,
     reason.trim(),
     pictures,
-    chosenVet ? { id: chosenVet.id, name: chosenVet.name } : undefined
+    chosenVet ? { id: chosenVet.id, name: chosenVet.name } : undefined,
+    birthDate ? { birthDate, birthDateEstimated } : undefined
   );
   if (!saved) return;
 
@@ -684,6 +688,8 @@ const handleAdmitPatient = async (e: React.FormEvent) => {
     setOwnerName('');
     setOwnerContact('');
     setWeight('');
+    setBirthDate('');
+    setBirthDateEstimated(false);
     setReason('');
     setAttendingVetId('');
     setSelectedAdmissions(['Medical Checkup']);
@@ -840,7 +846,7 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                 {...admissionFieldError('name')}
                 type="text"
                 required
-                className="w-full p-2.5 bg-field-subtle border border-field-outline rounded-xl text-sm text-content-title focus:ring-2 focus:ring-teal-500 outline-none font-bold"
+                className="w-full p-2.5 bg-field-subtle border border-field-outline rounded-xl text-sm text-content-title focus:ring-2 focus:ring-accent outline-none font-bold"
                 placeholder="e.g. Buster"
                 value={name}
                 onChange={e => setName(e.target.value)}
@@ -867,15 +873,13 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
 
               <div>
                 <label htmlFor="admission-breed" className="text-xs font-bold text-content-copy block mb-1">
-                  Breed *
+                  Breed
                 </label>
                 <input
                   id="admission-breed"
                   type="text"
-                  required
-                  {...admissionFieldError('breed')}
                   className="w-full p-2.5 bg-field-subtle border border-field-outline rounded-xl text-xs text-content-title outline-none"
-                  placeholder="e.g. Aspin"
+                  placeholder="e.g. Aspin (optional)"
                   value={breed}
                   onChange={e => setBreed(e.target.value)}
                 />
@@ -885,18 +889,17 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label htmlFor="admission-weight" className="text-xs font-bold text-content-copy block mb-1">
-                  Weight (kg) *
+                  Weight (kg)
                 </label>
                 <input
                   id="admission-weight"
                   type="number"
-                  required
                   {...admissionFieldError('weight')}
                   step="0.1"
                   min="0.1"
                   max="200"
                   className="w-full p-2.5 bg-field-subtle border border-field-outline rounded-xl text-xs text-content-title outline-none"
-                  placeholder="0.0"
+                  placeholder="Optional"
                   value={weight}
                   onChange={e => {
                     const value = e.target.value;
@@ -923,42 +926,54 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                 </select>
               </div>
             </div>
+
+            <div className="border-t border-hairline pt-3">
+              <BirthDateField
+                id="admission-birthDate"
+                birthDate={birthDate}
+                estimated={birthDateEstimated}
+                disabled={!canEdit || isSavingPatient}
+                errorProps={admissionFieldError('birthDate')}
+                onChange={(nextDate, nextEst) => {
+                  setBirthDate(nextDate);
+                  setBirthDateEstimated(nextEst);
+                }}
+              />
+            </div>
+
             <div className="border-t border-hairline pt-3 space-y-3">
               <h4 className="text-[10px] font-black text-content-faint uppercase tracking-wider">
-                Owner Contact Details
+                Owner Contact Details (optional)
               </h4>
 
-              <label htmlFor="admission-guardian" className="block text-xs font-bold text-content-copy">Guardian name *</label>
+              <label htmlFor="admission-guardian" className="block text-xs font-bold text-content-copy">Guardian name</label>
               <input
                 id="admission-guardian"
-                {...admissionFieldError('guardian')}
                 type="text"
-                required
                 className="w-full p-2.5 bg-field-subtle border border-field-outline rounded-xl text-xs font-bold text-content-title outline-none"
-                placeholder="Guardian Name *"
+                placeholder="Guardian Name (optional)"
                 value={ownerName}
                 onChange={e => setOwnerName(e.target.value)}
               />
 
-              <label htmlFor="admission-phone" className="block text-xs font-bold text-content-copy">Phone number *</label>
+              <label htmlFor="admission-phone" className="block text-xs font-bold text-content-copy">Phone number</label>
               <input
                 id="admission-phone"
                 {...admissionFieldError('phone')}
                 type="tel"
                 inputMode="numeric"
                 pattern="[0-9]*"
-                required
                 className="w-full p-2.5 bg-field-subtle border border-field-outline rounded-xl text-xs text-content-title outline-none"
-                placeholder="Phone Number *"
+                placeholder="Phone Number (optional)"
                 value={ownerContact}
                 onChange={e => setOwnerContact(sanitizePhoneNumber(e.target.value))}
               />
             </div>
 
             <div id="admission-purpose" tabIndex={-1} role="group" aria-labelledby="admission-purpose-label"
-              {...admissionFieldError('purpose')} className="border-t border-hairline pt-3 space-y-2">
+              className="border-t border-hairline pt-3 space-y-2">
               <p id="admission-purpose-label" className="text-xs font-bold text-content-copy block">
-                Admission Purpose *
+                Admission Purpose
               </p>
 
               <div className="flex flex-wrap gap-1.5">
@@ -970,7 +985,7 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                     onClick={() => toggleAdmission(option)}
                     className={`px-3 py-1 rounded-full text-[10px] font-bold border transition-all ${
                       selectedAdmissions.includes(option)
-                        ? 'bg-teal-600 text-white border-teal-600 shadow-sm'
+                        ? 'bg-accent text-white border-accent shadow-sm'
                         : 'bg-panel text-content-secondary border-outline-soft hover:border-brand-stroke-strong'
                     }`}
                   >
@@ -1132,15 +1147,26 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                         </div>
 
                         <div className="daybook-identity min-w-0">
-                          <button type="button" aria-describedby={`guardian-${pat.id}`} className="daybook-chart-link text-left text-base text-content-title group-hover:text-brand-text"
-                            onClick={event => {
-                              event.stopPropagation();
-                              openDossier(pat);
-                            }}>
-                            {pat.name}
-                          </button>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button type="button" aria-describedby={`guardian-${pat.id}`} className="daybook-chart-link text-left text-base text-content-title group-hover:text-brand-text"
+                              onClick={event => {
+                                event.stopPropagation();
+                                openDossier(pat);
+                              }}>
+                              {pat.name}
+                            </button>
+                            {pat.clinicalAlerts && pat.clinicalAlerts.length > 0 && (
+                              <span
+                                className="inline-flex items-center gap-1 rounded bg-danger-wash px-1.5 py-0.5 text-[10px] font-black uppercase text-danger-text-deep border border-danger-stroke"
+                                title={pat.clinicalAlerts.map(a => a.text).join('; ')}
+                              >
+                                <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                                {pat.clinicalAlerts.length === 1 ? 'Alert' : `${pat.clinicalAlerts.length} Alerts`}
+                              </span>
+                            )}
+                          </div>
                           <p className="text-xs text-content-faint font-medium">
-                            {pat.species} • {pat.breed}
+                            {[pat.species, pat.breed, formatPetAge(pat.birthDate, pat.birthDateEstimated)].filter(Boolean).join(' • ')}
                           </p>
                           <p id={`guardian-${pat.id}`} className="mt-1 text-xs text-content-copy">
                             Guardian: {pat.ownerName || 'Not recorded'} · <span className="font-mono">{pat.id}</span>
@@ -1236,7 +1262,7 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                   <div className="min-w-0 break-words">
                     <h2 id="patient-dossier-title" className="text-xs font-bold text-content-secondary">Patient Clinical Dossier</h2>
                     <h3 className="daybook-patient-name text-content-title">{currentDossierPatient.name}</h3>
-                    <p className="text-xs text-content-secondary">{[currentDossierPatient.species, currentDossierPatient.breed, currentDossierPatient.id].filter(Boolean).join(' · ')}</p>
+                    <p className="text-xs text-content-secondary">{[currentDossierPatient.species, currentDossierPatient.breed, formatPetAge(currentDossierPatient.birthDate, currentDossierPatient.birthDateEstimated), currentDossierPatient.id].filter(Boolean).join(' · ')}</p>
                     <p className="mt-1 flex flex-wrap gap-x-2 text-sm text-content-copy">
                       <span>Guardian: <strong>{currentDossierPatient.ownerName || 'Not recorded'}</strong></span>
                       {currentDossierPatient.ownerContact
@@ -1276,12 +1302,17 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                   <button type="button" onClick={() => setPrescriptionTarget({})} className="vc-btn vc-btn-sm">
                     <Printer className="h-4 w-4" aria-hidden="true" /> Print / Export Rx
                   </button>
+                  <button type="button" onClick={() => setDischargeTarget({})} className="vc-btn vc-btn-sm">
+                    <FileText className="h-4 w-4" aria-hidden="true" /> Discharge Summary
+                  </button>
                   {!isEditing && <button type="button" onClick={() => window.print()} className="vc-btn vc-btn-sm">
                     <FileSpreadsheet className="h-4 w-4" aria-hidden="true" /> Print / Export
                   </button>}
                 </div>
               </div>
             </header>
+
+            <ClinicalAlertBanner alerts={currentDossierPatient.clinicalAlerts} />
 
             {confirmDiscardVisit && <section role="alertdialog" aria-labelledby="dossier-discard-visit-title"
               aria-describedby="dossier-discard-visit-description"
@@ -1304,6 +1335,11 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
 
               <section aria-labelledby="dossier-overview-title" hidden={dossierView !== 'Overview'} className="space-y-3 print:hidden">
                 <h3 id="dossier-overview-title" className="text-lg font-bold">Overview</h3>
+                <HouseholdSummaryCard
+                  patient={currentDossierPatient}
+                  siblings={findHouseholdPatients(currentDossierPatient, patients)}
+                  onSelectPet={pet => openDossier(pet)}
+                />
                 <PatientDossierOverview patient={currentDossierPatient} historyItems={historyItems} partialHistory={partialHistory}
                   pending={pending} partialPending={partialPending}
                   onOpen={changeDossierView} demoBookings={demoBookings} clinicId={clinicId} uid={staffUid} online={online}
@@ -1678,6 +1714,11 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                 <WorkspacePatientBilling key={currentDossierPatient.id} patient={currentDossierPatient}
                   inventory={inventory} canEdit={canEdit} gateway={billingGateway}
                   catalogPageStatus={catalogPageStatus} onLoadCatalog={onLoadCatalog} />
+                <HouseholdSummaryCard
+                  patient={currentDossierPatient}
+                  siblings={findHouseholdPatients(currentDossierPatient, patients)}
+                  onSelectPet={pet => openDossier(pet)}
+                />
               </section>
 
               <section aria-labelledby="dossier-profile-title" className={`space-y-4 ${dossierView !== 'Profile' ? 'hidden print:block' : ''}`}>
@@ -1788,6 +1829,22 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                         </div>
                       </div>
                       <div>
+                        <BirthDateField
+                          id="dossier-edit-birthDate"
+                          birthDate={editForm.birthDate || ''}
+                          estimated={Boolean(editForm.birthDateEstimated)}
+                          disabled={!canEdit || isSavingPatient}
+                          errorProps={profileFieldError('birthDate')}
+                          onChange={(nextDate, nextEst) =>
+                            setEditForm(prev => prev ? {
+                              ...prev,
+                              birthDate: nextDate || undefined,
+                              birthDateEstimated: nextDate ? nextEst : undefined,
+                            } : prev)
+                          }
+                        />
+                      </div>
+                      <div>
                         <label htmlFor="dossier-edit-status" className="text-[10px] font-bold text-content-faint uppercase block mb-1">Admit Status</label>
                         <select id="dossier-edit-status" {...profileFieldError('status')}
                           aria-describedby={profileError?.field === 'status' ? 'dossier-discharge-help dossier-profile-save-error' : 'dossier-discharge-help'}
@@ -1877,6 +1934,12 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                     </div>
                   </div>
 
+                  <ClinicalAlertEditor
+                    alerts={editForm.clinicalAlerts ?? []}
+                    disabled={!canEdit || isSavingPatient}
+                    onChange={nextAlerts => setEditForm(prev => prev ? { ...prev, clinicalAlerts: nextAlerts } : prev)}
+                  />
+
                   {/* SECTION 2: AI SUMMARY (Smart Interpretation) */}
                   {aiEnabled && <div className="bg-gradient-to-br from-purple-950/5 via-indigo-950/5 to-panel-subtle rounded-2xl p-6 border border-feature-stroke/80 shadow-sm space-y-3 relative overflow-hidden">
                     <div className="absolute top-0 left-0 w-1.5 h-full bg-purple-600" />
@@ -1906,7 +1969,7 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                     </h4>
                     <textarea 
                       aria-labelledby="dossier-profile-notes-label"
-                      className="w-full p-4 bg-field-subtle border border-field-outline rounded-xl text-sm font-medium text-content-title focus:ring-2 focus:ring-teal-500 outline-none resize-y min-h-[120px]"
+                      className="w-full p-4 bg-field-subtle border border-field-outline rounded-xl text-sm font-medium text-content-title focus:ring-2 focus:ring-accent outline-none resize-y min-h-[120px]"
                       placeholder="Attending veterinarian clinical observations, physical exam notes, prognosis, or internal team warnings..."
                       value={editForm.notes !== undefined ? editForm.notes : (editForm.reason || "")}
                       onChange={e => handleEditChange('notes', e.target.value)}
@@ -1936,6 +1999,15 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                         <div>
                           <span className="text-[10px] text-content-faint font-bold uppercase block">Gender</span>
                           <span className="text-xs font-black text-content-heading">{selectedPatient.gender}</span>
+                        </div>
+                        <div>
+                          <span className="text-[10px] text-content-faint font-bold uppercase block">Age / Birth Date</span>
+                          <span className="text-xs font-black text-content-heading">
+                            {formatPetAge(selectedPatient.birthDate, selectedPatient.birthDateEstimated) || 'Not recorded'}
+                            {selectedPatient.birthDate && (
+                              <span className="block text-[10px] font-normal text-content-hint">{selectedPatient.birthDate}</span>
+                            )}
+                          </span>
                         </div>
                         <div>
                           <span className="text-[10px] text-content-faint font-bold uppercase block">Admit Status</span>
@@ -2047,8 +2119,10 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
       disabled={!canEdit || isSavingPatient || pendingImages > 0}
       onClick={async () => {
         if (!editForm) return;
+        const cleanedAlerts = sanitizeClinicalAlerts(editForm.clinicalAlerts);
         const payload: PatientRecord = {
           ...editForm,
+          ...(cleanedAlerts.length > 0 ? { clinicalAlerts: cleanedAlerts } : { clinicalAlerts: [] }),
           labResults: currentDossierPatient.labResults,
         };
         setProfileError(null);
@@ -2092,8 +2166,21 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
           patient={currentDossierPatient}
           visit={prescriptionTarget.visit}
           veterinarians={veterinarians}
+          userProfile={userProfile}
           userSignature={userSignature}
           onClose={() => setPrescriptionTarget(null)}
+          triggerToast={triggerToast}
+        />
+      )}
+      {dischargeTarget && currentDossierPatient && (
+        <DischargeSummaryDialog
+          clinicName={clinicName}
+          letterhead={clinicLetterhead}
+          patient={currentDossierPatient}
+          visit={dischargeTarget.visit}
+          veterinarians={veterinarians}
+          userProfile={userProfile}
+          onClose={() => setDischargeTarget(null)}
           triggerToast={triggerToast}
         />
       )}

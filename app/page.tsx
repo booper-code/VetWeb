@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, useSyncExternalStore } from 'react';
 import { Sparkles } from 'lucide-react';
-import type { ClinicLetterhead, InventoryItem, PatientRecord, Consultation, ConsultationDraft, ConsultationChange, StaffMember } from '@/types';
+import type { ClinicLetterhead, InventoryItem, PatientRecord, Consultation, ConsultationDraft, ConsultationChange, StaffMember, UserAccountProfile } from '@/types';
 import { listStaff } from '@/lib/payroll';
 import { initializeFirebase, dbRef, firestore, restoreFirebaseSession } from '@/lib/firebase';
 import { nextPatientId } from '@/lib/patients';
@@ -63,7 +63,8 @@ import { ConsultationHistory } from '@/components/ConsultationHistory';
 import { InventoryControlView } from '@/components/InventoryControlView';
 import { StockAlerts } from '@/components/StockAlerts';
 import { AILaboratoryView } from '@/components/AILaboratoryView';
-import { loadUserSignature, saveUserSignature, deleteUserSignature } from '@/lib/user-profile';
+import { loadUserAccountProfile, saveUserAccountProfile, saveUserSignature, deleteUserSignature } from '@/lib/user-profile';
+import { QuickSearchPalette } from '@/components/QuickSearchPalette';
 import { SystemSettingsView, type InventoryImportStatus } from '@/components/SystemSettingsView';
 import { AccountSettingsView } from '@/components/AccountSettingsView';
 import { StaffPayrollView } from '@/components/StaffPayrollView';
@@ -90,7 +91,7 @@ const filterLabels: Partial<Record<string, string>> = {
   audit: 'Filter loaded audit events',
 };
 type WorkspaceShortcut = { kind: 'record-visit'; origin: HTMLButtonElement }
-  | { kind: 'booking' } | { kind: 'stock-alerts' } | { kind: 'stock-item'; itemCode: string };
+  | { kind: 'booking' } | { kind: 'stock-alerts' } | { kind: 'stock-item'; itemCode: string; seq?: number };
 const mobileNavigation = () => typeof window !== 'undefined' ? window.matchMedia?.(mobileNavigationQuery) : undefined;
 const subscribeMobileNavigation = (notify: () => void) => {
   const query = mobileNavigation();
@@ -160,6 +161,7 @@ export default function App() {
   const [listReplaced, setListReplaced] = useState(false);
   const [shortcut, setShortcut] = useState<{ scope: string; action: WorkspaceShortcut } | null>(null);
   const [patientToOpen, setPatientToOpen] = useState<PatientRecord | null>(null);
+  const [patientJumpSeq, setPatientJumpSeq] = useState(0);
   const [patientDossierView, setPatientDossierView] = useState<'Overview' | 'Medical Details' | 'Billing' | 'Profile' | null>(null);
   const [treatmentLink, setTreatmentLink] = useState<{
     patientId: string; appointmentId: string; occurredAt: string;
@@ -191,8 +193,9 @@ export default function App() {
     email: 'binananimalclinicagc@gmail.com',
   });
   const [loadedLetterhead, setLoadedLetterhead] = useState<{ clinicId: string; letterhead: ClinicLetterhead } | null>(null);
-  const [demoSignature, setDemoSignature] = useState<string | null>(null);
-  const [loadedUserSignature, setLoadedUserSignature] = useState<{ uid: string; signature: string | null } | null>(null);
+  const [demoUserProfile, setDemoUserProfile] = useState<UserAccountProfile>({});
+  const [loadedUserProfile, setLoadedUserProfile] = useState<{ uid: string; profile: UserAccountProfile } | null>(null);
+  const [quickSearchOpen, setQuickSearchOpen] = useState(false);
   const demoBilling = useRef<ReturnType<typeof createDemoBilling> | null>(null);
   const pendingBilling = useRef(new Map<string, BillingOperation>());
   const [online, setOnline] = useState(true);
@@ -292,21 +295,43 @@ export default function App() {
     : loadedLetterhead?.clinicId === currentClinicId
       ? loadedLetterhead.letterhead
       : { address: '', phone: '', email: '' };
-  const userSignature: string | null = sessionUser?.isDemo
-    ? demoSignature
-    : sessionUser?.uid && loadedUserSignature?.uid === sessionUser.uid
-      ? loadedUserSignature.signature
-      : null;
+  const userProfile: UserAccountProfile = sessionUser?.isDemo
+    ? { displayName: sessionUser.displayName, ...demoUserProfile }
+    : sessionUser?.uid && loadedUserProfile?.uid === sessionUser.uid
+      ? { displayName: sessionUser.displayName, ...loadedUserProfile.profile }
+      : { displayName: sessionUser?.displayName ?? '' };
+  const userSignature: string | null = userProfile.signatureDataUrl ?? null;
 
   useEffect(() => {
     if (!isAuthenticated || !sessionUser?.uid || sessionUser.isDemo || !online) return;
     let cancelled = false;
     const uid = sessionUser.uid;
-    loadUserSignature(uid)
-      .then(signature => { if (!cancelled) setLoadedUserSignature({ uid, signature }); })
-      .catch(error => console.error('[Account] Could not load user e-signature:', error));
+    loadUserAccountProfile(uid)
+      .then(profile => { if (!cancelled) setLoadedUserProfile({ uid, profile }); })
+      .catch(error => console.error('[Account] Could not load user profile:', error));
     return () => { cancelled = true; };
   }, [isAuthenticated, sessionUser?.uid, sessionUser?.isDemo, online]);
+
+  // Global Ctrl+K / Cmd+K (and `/` outside form inputs) to open Quick Jump search.
+  useEffect(() => {
+    if (!isAuthenticated || !currentClinicId) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setQuickSearchOpen(prev => !prev);
+        return;
+      }
+      if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        const target = event.target as HTMLElement | null;
+        if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)) return;
+        if (document.querySelector('dialog[open]')) return;
+        event.preventDefault();
+        setQuickSearchOpen(true);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isAuthenticated, currentClinicId]);
 
   useEffect(() => {
     if (!isAuthenticated || !currentClinicId || currentClinicId === 'demo-clinic' || !online) return;
@@ -735,7 +760,8 @@ export default function App() {
     admissionTypes: string[],
     reason: string,
     pictures: string[] = [],
-    attendingVet?: { id: string; name: string }
+    attendingVet?: { id: string; name: string },
+    extras?: { birthDate?: string; birthDateEstimated?: boolean }
   ) => {
     if (leaving.current || !mutationScope.isCurrent(workspaceGeneration)) return false;
     const captured = mutationScope.capture();
@@ -760,6 +786,7 @@ export default function App() {
       reason, 
       status: 'Waiting',
       ...(attendingVet?.id && attendingVet.name ? { attendingVetId: attendingVet.id, attendingVetName: attendingVet.name } : {}),
+      ...(extras?.birthDate ? { birthDate: extras.birthDate, birthDateEstimated: Boolean(extras.birthDateEstimated) } : {}),
       pictures,
       labResults: []
     };
@@ -1324,7 +1351,7 @@ export default function App() {
   };
 
   const openShortcut = (tab: string, action: WorkspaceShortcut) => {
-    navigateTo(tab);
+    if (!navigateTo(tab)) return;
     setShortcut({ scope: workspaceKey, action });
   };
 
@@ -1590,7 +1617,7 @@ export default function App() {
       case 'patients':
         return (
           <><PatientRecordsView 
-            key={JSON.stringify([workspaceKey, patientToOpen?.id, patientDossierView])}
+            key={JSON.stringify([workspaceKey, patientToOpen?.id, patientDossierView, patientJumpSeq])}
             initialPatientId={patientToOpen?.id}
             initialPatient={patientToOpen ?? undefined}
             initialDossierView={patientDossierView ?? undefined}
@@ -1608,6 +1635,7 @@ export default function App() {
             clinicId={currentClinicId}
             clinicName={currentClinicName}
             clinicLetterhead={clinicLetterhead}
+            userProfile={userProfile}
             userSignature={userSignature}
             aiEnabled={aiEnabled}
             searchQuery={searchQuery}
@@ -1661,9 +1689,10 @@ export default function App() {
         }
         return (
             <><InventoryControlView
-            key={workspaceKey}
+            key={activeShortcut?.kind === 'stock-item' ? JSON.stringify([workspaceKey, activeShortcut.itemCode, activeShortcut.seq ?? 0]) : workspaceKey}
             inventory={inventory} 
             clinicName={currentClinicName}
+            clinicLetterhead={clinicLetterhead}
             onAddInventoryItem={createInventoryItem}
             onUpdateInventoryItem={updateInventoryItem}
             onDeleteInventoryItem={deleteInventoryItem}
@@ -1749,27 +1778,45 @@ export default function App() {
                   key={`${currentClinicId}:${sessionUser?.uid}`}
                   role={currentClinicRole}
                   email={sessionUser?.email ?? ''}
-                  displayName={sessionUser?.displayName ?? ''}
+                  displayName={userProfile.displayName || sessionUser?.displayName || ''}
                   isDemo={sessionUser?.isDemo ?? false}
+                  userProfile={userProfile}
                   savedSignature={userSignature}
-                  onSaveSignature={async dataUrl => {
+                  onSaveProfile={async patch => {
                     if (sessionUser?.isDemo) {
-                      setDemoSignature(dataUrl);
+                      setDemoUserProfile(prev => ({ ...prev, ...patch }));
+                      if (patch.displayName !== undefined) {
+                        setSessionUser(prev => prev ? { ...prev, displayName: patch.displayName || prev.displayName } : prev);
+                      }
                     } else if (sessionUser?.uid) {
                       const uid = sessionUser.uid;
-                      const saved = await saveUserSignature(uid, dataUrl);
-                      setLoadedUserSignature({ uid, signature: saved });
+                      const saved = await saveUserAccountProfile(uid, patch, loadedUserProfile?.uid === uid ? loadedUserProfile.profile : {});
+                      setLoadedUserProfile({ uid, profile: saved });
+                      if (saved.displayName) {
+                        setSessionUser(prev => prev ? { ...prev, displayName: saved.displayName || prev.displayName } : prev);
+                      }
+                    } else {
+                      throw new Error('Sign in before saving your profile.');
+                    }
+                  }}
+                  onSaveSignature={async dataUrl => {
+                    if (sessionUser?.isDemo) {
+                      setDemoUserProfile(prev => ({ ...prev, signatureDataUrl: dataUrl }));
+                    } else if (sessionUser?.uid) {
+                      const uid = sessionUser.uid;
+                      const saved = await saveUserSignature(uid, dataUrl, loadedUserProfile?.uid === uid ? loadedUserProfile.profile : {});
+                      setLoadedUserProfile({ uid, profile: saved });
                     } else {
                       throw new Error('Sign in before saving your e-signature.');
                     }
                   }}
                   onRemoveSignature={async () => {
                     if (sessionUser?.isDemo) {
-                      setDemoSignature(null);
+                      setDemoUserProfile(prev => ({ ...prev, signatureDataUrl: null }));
                     } else if (sessionUser?.uid) {
                       const uid = sessionUser.uid;
-                      await deleteUserSignature(uid);
-                      setLoadedUserSignature({ uid, signature: null });
+                      const saved = await deleteUserSignature(uid, loadedUserProfile?.uid === uid ? loadedUserProfile.profile : {});
+                      setLoadedUserProfile({ uid, profile: saved });
                     } else {
                       throw new Error('Sign in before removing your e-signature.');
                     }
@@ -2029,6 +2076,7 @@ export default function App() {
         aiEnabled={aiEnabled}
         onSwitchClinic={handleSwitchClinic}
         onLogout={handleLogout}
+        onOpenQuickSearch={() => setQuickSearchOpen(true)}
       />
 
       <div inert={mobileMenuOpen} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -2062,6 +2110,22 @@ export default function App() {
           </div>
         )}
       </div>
+      <QuickSearchPalette
+        open={quickSearchOpen}
+        patients={patients}
+        inventory={inventory}
+        onClose={() => setQuickSearchOpen(false)}
+        onSelectPatient={patient => {
+          if (!navigateTo('patients')) return;
+          setPatientToOpen(patient);
+          setPatientDossierView('Overview');
+          setPatientJumpSeq(n => n + 1);
+        }}
+        onSelectInventoryItem={item => {
+          openShortcut('inventory', { kind: 'stock-item', itemCode: item.itemCode, seq: Date.now() });
+        }}
+        onNavigate={tab => navigateTo(tab)}
+      />
     </div>
   );
 }

@@ -8,7 +8,13 @@ import { buildThemeWorkspaceFixture } from './fixtures/theme-workspace.mjs';
 import { openAppointments } from './helpers/static-demo-browser.mjs';
 
 const STORAGE_KEY = 'vetcloud.appearance.v1';
-const canvasByTheme = { dark: 'rgb(20, 32, 27)', light: 'rgb(247, 247, 241)' };
+const PALETTE_STORAGE_KEY = 'vetcloud.palette.v1';
+const canvasByTheme = { dark: 'rgb(10, 12, 15)', light: 'rgb(244, 245, 246)' };
+const canvasByPalette = {
+  obsidian: { light: 'rgb(244, 245, 246)', dark: 'rgb(10, 12, 15)' },
+  botanical: { light: 'rgb(248, 247, 242)', dark: 'rgb(16, 25, 21)' },
+  indigo: { light: 'rgb(244, 245, 248)', dark: 'rgb(11, 13, 24)' },
+};
 
 async function assertDarkSurface(locator) {
   const { background, contrast } = await locator.evaluate(element => {
@@ -135,6 +141,20 @@ test('the static export applies the saved or system theme before hydration', { t
         await page.reload();
         await waitForTheme('dark');
         assert.equal(await select.inputValue(), 'dark');
+        const paletteSelect = page.getByRole('combobox', { name: 'Color theme' });
+        assert.equal(await paletteSelect.inputValue(), 'obsidian');
+        for (const paletteId of ['botanical', 'indigo', 'obsidian']) {
+          await paletteSelect.selectOption(paletteId);
+          await page.waitForFunction(p => document.documentElement.dataset.palette === p, paletteId);
+          const bg = await page.locator('html').evaluate(el => getComputedStyle(el).backgroundColor);
+          assert.equal(bg, canvasByPalette[paletteId].dark, `${paletteId} dark canvas should match token`);
+          await assertDarkSurface(page.getByRole('heading', { name: 'Secure Staff Login' }));
+        }
+        await paletteSelect.selectOption('indigo');
+        await page.reload();
+        assert.equal(await page.locator('html').getAttribute('data-palette'), 'indigo');
+        assert.equal(await page.evaluate(key => localStorage.getItem(key), PALETTE_STORAGE_KEY), 'indigo');
+        await paletteSelect.selectOption('obsidian');
         await assertDarkSurface(page.getByRole('heading', { name: 'Secure Staff Login' }));
         await assertDarkSurface(page.getByPlaceholder('you@example.com'));
         await page.getByPlaceholder('you@example.com').fill('admin@binanvet.com');

@@ -1,14 +1,18 @@
 import type { PatientRecord, InventoryItem } from '@/types';
 import { isExpiryDate, isStockedCategory } from '@/lib/stock-alert-values';
 import { parsePhpMinor, readLegacyBalance } from '@/lib/billing-values';
+import { isValidBirthDate } from '@/lib/patient-helpers';
 
-export type PatientValidationField = 'name' | 'gender' | 'status' | 'weight' | 'phone' | 'email';
+export type PatientValidationField = 'name' | 'gender' | 'status' | 'weight' | 'phone' | 'email' | 'birthDate';
 
 export function patientValidationIssue(record: PatientRecord): { message: string; field?: PatientValidationField } | null {
   if (!record.name.trim() || record.name.length > 150) return { field: 'name', message: 'Enter a patient name of up to 150 characters.' };
   if (!['Male', 'Female', 'Unknown'].includes(record.gender)) return { field: 'gender', message: 'Choose a valid gender.' };
   if (!['Waiting', 'In Treatment', 'Confined', 'Ready for Pickup', 'Discharged'].includes(record.status)) {
     return { field: 'status', message: 'Choose a valid clinical status.' };
+  }
+  if (record.birthDate && !isValidBirthDate(record.birthDate)) {
+    return { field: 'birthDate', message: 'Enter a valid birth date that is not in the future.' };
   }
   const badWeight = !Number.isFinite(record.weight) || record.weight < 0;
   if (badWeight || !Number.isFinite(record.balance) || record.balance < 0) {

@@ -71,13 +71,13 @@ journey('patient directory is visible before intake; a draft survives list and d
   const name = page.getByLabel('Patient Name *');
   assert.equal(await focused(name), true);
   await name.fill('Dobby');
-  await page.getByLabel('Breed *').fill(' ');
-  await page.getByLabel('Weight (kg) *').fill('201');
-  await page.getByLabel('Guardian name *').fill('Fictional Guardian');
-  await page.getByLabel('Phone number *').fill('09123456789');
+  await page.getByLabel('Breed').fill(' ');
+  await page.getByLabel('Weight (kg)').fill('201');
+  await page.getByLabel('Guardian name').fill('Fictional Guardian');
+  await page.getByLabel('Phone number').fill('09123456789');
   await button(page, 'Admit Patient to Directory').click();
-  assert.equal(await focused(page.getByLabel('Breed *')), true);
-  assert.equal(await page.getByLabel('Weight (kg) *').inputValue(), '201');
+  assert.equal(await focused(page.getByLabel('Weight (kg)')), true);
+  assert.equal(await page.getByLabel('Weight (kg)').inputValue(), '201');
   await button(page, 'Back to patient directory').click();
   assert.equal(await loadedFilter.inputValue(), 'Dobby');
   await button(page, 'Dobby').click();
@@ -85,8 +85,8 @@ journey('patient directory is visible before intake; a draft survives list and d
   await loadedFilter.fill('Max');
   await add.click();
   assert.equal(await name.inputValue(), 'Dobby');
-  await page.getByLabel('Breed *').fill('Aspin');
-  await page.getByLabel('Weight (kg) *').fill('8');
+  await page.getByLabel('Breed').fill('Aspin');
+  await page.getByLabel('Weight (kg)').fill('8');
   await button(page, 'Admit Patient to Directory').click();
   await page.getByRole('status').filter({ hasText: /Dobby.*Fictional Guardian/ }).waitFor();
   assert.equal(await loadedFilter.inputValue(), 'Max');
@@ -98,7 +98,7 @@ journey('patient directory is visible before intake; a draft survives list and d
   await button(dossier, 'Edit Dossier Details').click();
   await dossier.getByLabel('Admit Status').selectOption('Discharged');
   await button(dossier, 'Save Changes to Dossier').click();
-  await dossier.getByText('Discharged', { exact: true }).first().waitFor();
+  await dossier.getByRole('region', { name: 'Profile' }).getByText('Discharged', { exact: true }).first().waitFor();
   await button(page, 'Close dossier').click();
   const patientsBefore = await downloadPdf(page, button(page, 'Export PDF'));
   // The header Record visit button is hidden on mobile; the Overview

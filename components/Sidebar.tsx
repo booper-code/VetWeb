@@ -3,7 +3,7 @@
 import type { ComponentType } from 'react';
 import {
   Activity, BookOpen, Briefcase, Building2, ChevronDown, ClipboardList,
-  LogOut, Package, PawPrint, Settings, TestTube, UserCog, Users
+  LogOut, Package, PawPrint, Search, Settings, TestTube, UserCog, Users
 } from 'lucide-react';
 import type { ClinicRole } from '@/types';
 import { normalizeClinicRole } from '@/lib/clinic-role';
@@ -27,7 +27,8 @@ export const Sidebar = ({
   canOpenClose,
   aiEnabled,
   onSwitchClinic,
-  onLogout
+  onLogout,
+  onOpenQuickSearch,
 }: {
   activeTab: string;
   setActiveTab: (tab: string) => void;
@@ -42,6 +43,7 @@ export const Sidebar = ({
   aiEnabled: boolean;
   onSwitchClinic: () => void;
   onLogout: () => void;
+  onOpenQuickSearch?: () => void;
 }) => {
   const currentEmail = currentUser?.match(/\((.*?)\)/)?.[1] || '';
   const displayName = currentUser?.split(' (')[0] || 'Clinic Account';
@@ -113,10 +115,27 @@ export const Sidebar = ({
           onClick={onCloseNavigation ?? (() => setIsOpen(false))}>×</button>
       </div>
 
+      {onOpenQuickSearch && (
+        <button
+          type="button"
+          onClick={() => {
+            setIsOpen(false);
+            onOpenQuickSearch();
+          }}
+          className="mb-3 flex min-h-11 w-full items-center gap-2 rounded-lg border border-white/20 bg-white/10 px-3 py-2 text-left text-xs font-semibold text-white/95 transition hover:bg-white/15"
+        >
+          <Search className="h-4 w-4 shrink-0 text-white/80" aria-hidden="true" />
+          <span className="flex-1">Quick Jump</span>
+          <kbd className="rounded border border-white/25 bg-black/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white/85">
+            Ctrl+K
+          </kbd>
+        </button>
+      )}
+
       {currentClinicName && (
         isDemo ? (
           <div className="mb-4 w-full rounded-lg border border-white/20 bg-white/5 px-3 py-2.5">
-            <span className="block text-[11px] text-[#b3c7d2]">Current clinic · preview only</span>
+            <span className="daybook-rail-muted block text-[11px]">Current clinic · preview only</span>
             <strong className="mt-0.5 block truncate text-[13px] text-white">{currentClinicName}</strong>
           </div>
         ) : (
@@ -127,33 +146,33 @@ export const Sidebar = ({
             className="mb-4 flex w-full items-center gap-2 rounded-lg border border-white/20 bg-white/5 px-3 py-2.5 text-left hover:bg-white/10"
           >
             <span className="min-w-0 flex-1">
-              <span className="flex items-center gap-1.5 text-[11px] text-[#b3c7d2]">
+              <span className="daybook-rail-muted flex items-center gap-1.5 text-[11px]">
                 <Building2 className="h-3 w-3" aria-hidden="true" /> Current clinic · switch
               </span>
               <strong className="mt-0.5 block truncate text-[13px] text-white">{currentClinicName}</strong>
             </span>
-            <ChevronDown className="h-4 w-4 shrink-0 text-[#b3c7d2]" aria-hidden="true" />
+            <ChevronDown className="daybook-rail-muted h-4 w-4 shrink-0" aria-hidden="true" />
           </button>
         )
       )}
 
       <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
-        <p className="px-2.5 pb-1.5 pt-1 text-[10px] font-bold uppercase tracking-[1.3px] text-[#92a5bd]">
+        <p className="daybook-rail-muted px-2.5 pb-1.5 pt-1 text-[10px] font-bold uppercase tracking-[1.3px]">
           Everyday work
         </p>
         <nav aria-label="Everyday work" className="grid gap-[3px]">
           {everydayItems.map(renderItem)}
         </nav>
 
-        <div className="mx-2 my-3 border-t border-[#2b3b51]" />
-        <p className="px-2.5 pb-1.5 text-[10px] font-bold uppercase tracking-[1.3px] text-[#92a5bd]">
+        <div className="daybook-rail-border mx-2 my-3 border-t" />
+        <p className="daybook-rail-muted px-2.5 pb-1.5 text-[10px] font-bold uppercase tracking-[1.3px]">
           Clinic operations
         </p>
         <nav aria-label="Clinic operations" className="grid gap-[3px]">
           {clinicItems.map(renderItem)}
         </nav>
-        <div className="mx-2 my-3 border-t border-[#2b3b51]" />
-        <p className="px-2.5 pb-1.5 text-[10px] font-bold uppercase tracking-[1.3px] text-[#92a5bd]">
+        <div className="daybook-rail-border mx-2 my-3 border-t" />
+        <p className="daybook-rail-muted px-2.5 pb-1.5 text-[10px] font-bold uppercase tracking-[1.3px]">
           Administration
         </p>
         <nav aria-label="Administration" className="grid gap-[3px]">
@@ -161,11 +180,11 @@ export const Sidebar = ({
         </nav>
       </div>
 
-      <div className="mt-4 shrink-0 border-t border-[#2b3b51] bg-nav px-2 pt-4">
+      <div className="daybook-rail-border mt-4 shrink-0 border-t bg-nav px-2 pt-4">
         <div className="flex items-center gap-2.5 px-1">
           <span
             aria-hidden="true"
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[#20524f] text-[13px] font-bold text-[#bdffe8]"
+            className="daybook-rail-avatar grid h-8 w-8 shrink-0 place-items-center rounded-full text-[13px] font-bold"
           >
             {initial}
           </span>
@@ -173,19 +192,19 @@ export const Sidebar = ({
             <div className="flex min-w-0 items-center gap-1.5">
               <strong className="truncate text-[12.5px] font-semibold text-white" title={displayName}>{displayName}</strong>
               <span
-                className="shrink-0 rounded border border-white/25 bg-white/10 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.5px] text-[#d6edeb]"
+                className="daybook-rail-pill shrink-0 rounded border border-white/25 bg-white/10 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.5px]"
                 title="Roles and permissions are managed by the clinic owner"
               >
                 {roleBadge}
               </span>
             </div>
-            <p className="truncate text-[11px] text-[#aec2c3]">{currentEmail || (isDemo ? 'Fictional demo account' : 'Active session')}</p>
+            <p className="daybook-rail-muted truncate text-[11px]">{currentEmail || (isDemo ? 'Fictional demo account' : 'Active session')}</p>
           </div>
         </div>
         <button
           type="button"
           onClick={onLogout}
-          className="mt-3 flex w-full items-center justify-center gap-2 rounded-[9px] border border-[#3b4d63] bg-transparent px-2 py-2 text-[12px] font-semibold text-[#d6edeb] hover:bg-[#32515b]"
+          className="daybook-rail-logout mt-3 flex w-full items-center justify-center gap-2 rounded-[9px] border bg-transparent px-2 py-2 text-[12px] font-semibold"
         >
           <LogOut className="h-4 w-4" aria-hidden="true" />
           Logout

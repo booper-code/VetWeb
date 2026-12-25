@@ -166,7 +166,7 @@ service cloud.firestore {
             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['imageUploadsEnabled'])
             && request.resource.data.imageUploadsEnabled is bool
           ) || (
-            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['address', 'phone', 'email'])
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['address', 'phone', 'email', 'logoDataUrl'])
             && request.resource.data.diff(resource.data).affectedKeys().size() > 0
             && (!('address' in request.resource.data)
               || (request.resource.data.address is string && request.resource.data.address.size() <= 200))
@@ -174,6 +174,12 @@ service cloud.firestore {
               || (request.resource.data.phone is string && request.resource.data.phone.size() <= 120))
             && (!('email' in request.resource.data)
               || (request.resource.data.email is string && request.resource.data.email.size() <= 120))
+            && (!('logoDataUrl' in request.resource.data)
+              || (request.resource.data.logoDataUrl is string
+                && (request.resource.data.logoDataUrl == ''
+                  || (request.resource.data.logoDataUrl.size() >= 30
+                    && request.resource.data.logoDataUrl.size() <= 150000
+                    && request.resource.data.logoDataUrl.matches('^data:image/(png|webp|jpeg);base64,[A-Za-z0-9+/=]+$')))))
           )
         );
       allow delete: if false;
@@ -546,13 +552,23 @@ service cloud.firestore {
         allow write: if false;
       }
 
+      function validPatientExtras(data) {
+        return (!('birthDate' in data)
+            || (data.birthDate is string
+              && (data.birthDate == '' || data.birthDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))))
+          && (!('birthDateEstimated' in data) || data.birthDateEstimated is bool)
+          && (!('clinicalAlerts' in data) || (data.clinicalAlerts is list && data.clinicalAlerts.size() <= 10));
+      }
+
       match /patients/{patientId} {
         allow read: if isClinicMember(clinicId);
         allow create: if auditedMutation('patients', patientId)
+          && validPatientExtras(request.resource.data)
           && !request.resource.data.keys().hasAny(['billing'])
           && request.resource.data.get('balance', 0) == 0
           && request.resource.data.get('billableItems', []) == [];
         allow update: if auditedMutation('patients', patientId)
+          && validPatientExtras(request.resource.data)
           && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['balance', 'billableItems', 'billing'])
             || patientBillingAdvanced(patientId));
         // Discharge retains the patient identity for clinical and financial history.
@@ -1081,13 +1097,21 @@ service cloud.firestore {
       }
 
       function validUserAccountProfile(data) {
-        return data.keys().hasOnly(['signatureDataUrl', 'updatedAt'])
-          && data.keys().hasAll(['signatureDataUrl', 'updatedAt'])
-          && data.signatureDataUrl is string
-          && data.signatureDataUrl.size() >= 30
-          && data.signatureDataUrl.size() <= 150000
-          && data.signatureDataUrl.matches('^data:image/png;base64,[A-Za-z0-9+/=]+$')
-          && data.updatedAt == request.time;
+        return data.keys().hasOnly([
+            'signatureDataUrl', 'displayName', 'prcLicense', 'ptrNumber', 'tinNumber', 's2Number', 'updatedAt'
+          ])
+          && data.keys().hasAll(['updatedAt'])
+          && data.updatedAt == request.time
+          && (!('signatureDataUrl' in data)
+            || (data.signatureDataUrl is string
+              && data.signatureDataUrl.size() >= 30
+              && data.signatureDataUrl.size() <= 150000
+              && data.signatureDataUrl.matches('^data:image/png;base64,[A-Za-z0-9+/=]+$')))
+          && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 120))
+          && (!('prcLicense' in data) || (data.prcLicense is string && data.prcLicense.size() <= 60))
+          && (!('ptrNumber' in data) || (data.ptrNumber is string && data.ptrNumber.size() <= 60))
+          && (!('tinNumber' in data) || (data.tinNumber is string && data.tinNumber.size() <= 60))
+          && (!('s2Number' in data) || (data.s2Number is string && data.s2Number.size() <= 60));
       }
 
       // A user's personal account profile (e.g. e-signature) is private to

@@ -72,6 +72,7 @@ const verificationUrl = await loadClientModule('../lib/invitation-verification.t
 });
 const clinicsUrl = await loadClientModule('../lib/clinics.ts', {
   '@/lib/firebase': handlesUrl,
+  '@/lib/clinic-logo': await loadClientModule('../lib/clinic-logo.ts', {}),
   '@/lib/invitation-verification': verificationUrl,
   '@/lib/clinic-role': await loadClientModule('../lib/clinic-role.ts', {}),
   '@/lib/clinic-revocation': await loadClientModule('../lib/clinic-revocation.ts', {})
@@ -1290,13 +1291,41 @@ try {
     return setDoc(doc(db, 'clinics', clinicId, 'workspaceConfig', 'consultationHistory'), { state: 'ready' });
   });
 
-  // --- Private user e-signature profile (/users/{uid}/profile/account) ---
+  // --- Private user e-signature & personal profile (/users/{uid}/profile/account) ---
   const validSig = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
   const ownerProfileRef = doc(db, 'users', owner.uid, 'profile', 'account');
   await setDoc(ownerProfileRef, { signatureDataUrl: validSig, updatedAt: serverTimestamp() });
   assert.equal((await getDoc(ownerProfileRef)).data()?.signatureDataUrl, validSig);
-  await setDoc(ownerProfileRef, { signatureDataUrl: validSig, updatedAt: serverTimestamp() });
-  pass('user can create, read, and update their own e-signature profile');
+  await setDoc(ownerProfileRef, {
+    displayName: 'Dr. Owner, DVM',
+    prcLicense: 'PRC-001122',
+    ptrNumber: 'PTR-998877',
+    tinNumber: '123-456-789',
+    s2Number: 'S2-001',
+    signatureDataUrl: validSig,
+    updatedAt: serverTimestamp(),
+  });
+  assert.equal((await getDoc(ownerProfileRef)).data()?.prcLicense, 'PRC-001122');
+  await setDoc(ownerProfileRef, {
+    displayName: 'Dr. Owner, DVM',
+    prcLicense: 'PRC-001122',
+    updatedAt: serverTimestamp(),
+  });
+  pass('user can create, read, and update their own personal profile & e-signature');
+
+  // --- Clinic logo in letterhead ---
+  await updateDoc(clinicRef, { logoDataUrl: validSig });
+  assert.equal((await getDoc(clinicRef)).data()?.logoDataUrl, validSig);
+  await updateDoc(clinicRef, { logoDataUrl: '' });
+  assert.equal((await getDoc(clinicRef)).data()?.logoDataUrl, '');
+  await denied('clinic letterhead rejects SVG logo', () =>
+    updateDoc(clinicRef, { logoDataUrl: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=' })
+  );
+  pass('clinic letterhead accepts bounded PNG logo and clears cleanly');
+
+  await denied('user cannot write oversized personal PRC license', () =>
+    setDoc(ownerProfileRef, { prcLicense: 'X'.repeat(61), updatedAt: serverTimestamp() })
+  );
 
   await denied('user cannot list their profile subcollection', () =>
     getDocs(collection(db, 'users', owner.uid, 'profile'))

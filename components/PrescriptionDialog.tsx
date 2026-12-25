@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from 'react';
 import { Download, Loader2, PlusCircle, Printer, Trash2, X } from 'lucide-react';
-import type { ClinicLetterhead, Consultation, PatientRecord, StaffMember } from '@/types';
+import type { ClinicLetterhead, Consultation, PatientRecord, StaffMember, UserAccountProfile } from '@/types';
 import {
   buildPrescriptionDraft,
   exportPrescriptionPdf,
@@ -21,6 +21,7 @@ export function PrescriptionDialog({
   patient,
   visit,
   veterinarians,
+  userProfile,
   userSignature = null,
   onClose,
   triggerToast,
@@ -30,23 +31,40 @@ export function PrescriptionDialog({
   patient: PatientRecord;
   visit?: Consultation;
   veterinarians: PrescriptionVetOption[];
+  userProfile?: UserAccountProfile;
   userSignature?: string | null;
   onClose: () => void;
   triggerToast: (message: string) => void;
 }) {
   const titleId = useId();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const resolvedSignature = userProfile?.signatureDataUrl ?? userSignature ?? null;
   const matchedVet = veterinarians.find(
     vet => (patient.attendingVetId && vet.id === patient.attendingVetId)
       || (patient.attendingVetName && vet.name === patient.attendingVetName)
       || (visit?.staffName && vet.name === visit.staffName),
   );
+  const hasPersonalVetCreds = Boolean(
+    userProfile?.prcLicense?.trim()
+    || userProfile?.ptrNumber?.trim()
+    || userProfile?.tinNumber?.trim()
+    || userProfile?.s2Number?.trim(),
+  );
+  const initialVet = hasPersonalVetCreds && userProfile?.displayName?.trim()
+    ? {
+        name: userProfile.displayName.trim(),
+        prcLicense: userProfile.prcLicense ?? '',
+        ptrNumber: userProfile.ptrNumber ?? '',
+        tinNumber: userProfile.tinNumber ?? '',
+        s2Number: userProfile.s2Number ?? '',
+      }
+    : matchedVet;
 
   const [draft, setDraft] = useState<PrescriptionDocumentData>(() =>
-    buildPrescriptionDraft({ clinicName, letterhead, patient, visit, vet: matchedVet }),
+    buildPrescriptionDraft({ clinicName, letterhead, patient, visit, vet: initialVet }),
   );
-  const [selectedVetId, setSelectedVetId] = useState(matchedVet?.id ?? '');
-  const [includeSignature, setIncludeSignature] = useState(Boolean(userSignature));
+  const [selectedVetId, setSelectedVetId] = useState(hasPersonalVetCreds ? '__self__' : (matchedVet?.id ?? ''));
+  const [includeSignature, setIncludeSignature] = useState(Boolean(resolvedSignature));
   const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
@@ -60,6 +78,17 @@ export function PrescriptionDialog({
 
   const handleSelectVet = (vetId: string) => {
     setSelectedVetId(vetId);
+    if (vetId === '__self__' && userProfile) {
+      setDraft(prev => ({
+        ...prev,
+        vetName: userProfile.displayName?.trim() || prev.vetName,
+        prcLicense: userProfile.prcLicense ?? '',
+        ptrNumber: userProfile.ptrNumber ?? '',
+        tinNumber: userProfile.tinNumber ?? '',
+        s2Number: userProfile.s2Number ?? '',
+      }));
+      return;
+    }
     const vet = veterinarians.find(entry => entry.id === vetId);
     if (!vet) return;
     setDraft(prev => ({
@@ -95,7 +124,7 @@ export function PrescriptionDialog({
 
   const effectiveDraft: PrescriptionDocumentData = {
     ...draft,
-    signatureDataUrl: includeSignature && userSignature ? userSignature : undefined,
+    signatureDataUrl: includeSignature && resolvedSignature ? resolvedSignature : undefined,
   };
 
   const handleExportPdf = async () => {
@@ -254,15 +283,20 @@ export function PrescriptionDialog({
           <section className="space-y-3 rounded-xl border border-outline-soft bg-panel p-4">
             <h4 className="text-sm font-bold text-content-title">Attending Veterinarian &amp; License</h4>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              {veterinarians.length > 0 && (
+              {(veterinarians.length > 0 || userProfile?.displayName) && (
                 <label className="vc-label">
-                  Fill from clinic roster
+                  Fill from My Account / clinic roster
                   <select
                     className="vc-input"
                     value={selectedVetId}
                     onChange={e => handleSelectVet(e.target.value)}
                   >
                     <option value="">Custom / manual</option>
+                    {userProfile?.displayName && (
+                      <option value="__self__">
+                        {userProfile.displayName} (My Account{userProfile.prcLicense ? ` · PRC #${userProfile.prcLicense}` : ''})
+                      </option>
+                    )}
                     {veterinarians.map(vet => (
                       <option key={vet.id} value={vet.id}>
                         {vet.name}{vet.prcLicense ? ` (PRC #${vet.prcLicense})` : ''}
@@ -321,7 +355,7 @@ export function PrescriptionDialog({
             </div>
 
             <div className="rounded-lg border border-outline-soft bg-panel-subtle p-3">
-              {userSignature ? (
+              {resolvedSignature ? (
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <label className="flex cursor-pointer items-center gap-2 text-xs font-bold text-content-heading">
                     <input
@@ -335,7 +369,7 @@ export function PrescriptionDialog({
                   {includeSignature && (
                     <div className="rounded border border-hairline bg-white px-2.5 py-1">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={userSignature} alt="Your e-signature" className="max-h-9 max-w-[140px] object-contain" />
+                      <img src={resolvedSignature} alt="Your e-signature" className="max-h-9 max-w-[140px] object-contain" />
                     </div>
                   )}
                 </div>
