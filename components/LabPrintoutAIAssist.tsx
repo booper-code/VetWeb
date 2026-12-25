@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Loader2, RefreshCw, RotateCw, Sparkles } from 'lucide-react';
 import type { LabResult } from '@/types';
 import { extractLabPrintoutWithAI, hasSavedLabAIConfig } from '@/lib/lab-ai-client';
@@ -53,18 +53,22 @@ export function LabPrintoutAIAssist({
   const [rotateDegrees, setRotateDegrees] = useState<0 | 90 | 180 | 270>(0);
   const [cropTopPercent, setCropTopPercent] = useState<number>(0);
   const [unreadableNotes, setUnreadableNotes] = useState<string[]>([]);
-  const [manualSummaryEdited, setManualSummaryEdited] = useState(false);
-  const [summaryStale, setSummaryStale] = useState(false);
+  const [manualEditMetricsKey, setManualEditMetricsKey] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const scopeRef = useRef('');
   const scopeKey = `${clinicId}::${patientId}::${lab.id}`;
   const metricsKey = useMemo(() => JSON.stringify(lab.metrics ?? {}), [lab.metrics]);
   const lastMetricsKeyRef = useRef(metricsKey);
-  const onApplyDraftRef = useRef(onApplyDraft);
-  const onBusyChangeRef = useRef(onBusyChange);
-  onApplyDraftRef.current = onApplyDraft;
-  onBusyChangeRef.current = onBusyChange;
+  const summaryStale = manualEditMetricsKey !== null && manualEditMetricsKey !== metricsKey;
+
+  const notifyBusy = useEffectEvent((nextBusy: boolean) => {
+    onBusyChange?.(nextBusy);
+  });
+
+  const syncSummaryFromRows = useEffectEvent((nextSummary: string) => {
+    onApplyDraft(prev => ({ ...prev, aiSummary: nextSummary }));
+  });
 
   // Abort any in-flight request when scope changes or component unmounts.
   useEffect(() => {
@@ -72,7 +76,7 @@ export function LabPrintoutAIAssist({
     return () => {
       abortRef.current?.abort();
       abortRef.current = null;
-      onBusyChangeRef.current?.(false);
+      notifyBusy(false);
     };
   }, [scopeKey]);
 
@@ -80,18 +84,13 @@ export function LabPrintoutAIAssist({
   useEffect(() => {
     if (metricsKey === lastMetricsKeyRef.current) return;
     lastMetricsKeyRef.current = metricsKey;
-    if (!lab.aiSummary) return;
-
-    if (manualSummaryEdited) {
-      setSummaryStale(true);
-      return;
-    }
+    if (!lab.aiSummary || manualEditMetricsKey !== null) return;
 
     const nextSummary = rebuildSummaryFromMetrics(lab.testName, lab.metrics ?? {}, unreadableNotes);
     if (nextSummary !== lab.aiSummary) {
-      onApplyDraftRef.current(prev => ({ ...prev, aiSummary: nextSummary }));
+      syncSummaryFromRows(nextSummary);
     }
-  }, [metricsKey, lab.aiSummary, lab.metrics, lab.testName, manualSummaryEdited, unreadableNotes]);
+  }, [metricsKey, lab.aiSummary, lab.metrics, lab.testName, manualEditMetricsKey, unreadableNotes]);
 
   if (!aiEnabled) return null;
 
@@ -145,8 +144,7 @@ export function LabPrintoutAIAssist({
       }
 
       setUnreadableNotes(outcome.verified.unreadableNotes);
-      setManualSummaryEdited(false);
-      setSummaryStale(false);
+      setManualEditMetricsKey(null);
       lastMetricsKeyRef.current = JSON.stringify(outcome.metrics);
 
       onApplyDraft(prev => {
@@ -190,8 +188,7 @@ export function LabPrintoutAIAssist({
 
   function refreshSummaryFromRows() {
     const nextSummary = rebuildSummaryFromMetrics(lab.testName, lab.metrics ?? {}, unreadableNotes);
-    setManualSummaryEdited(false);
-    setSummaryStale(false);
+    setManualEditMetricsKey(null);
     onApplyDraft(prev => ({ ...prev, aiSummary: nextSummary }));
   }
 
@@ -306,8 +303,7 @@ export function LabPrintoutAIAssist({
               className="vc-input w-full font-mono text-xs leading-relaxed"
               value={lab.aiSummary ?? ''}
               onChange={e => {
-                setManualSummaryEdited(true);
-                setSummaryStale(false);
+                setManualEditMetricsKey(metricsKey);
                 const next = e.target.value;
                 onApplyDraft(prev => ({ ...prev, aiSummary: next }));
               }}
