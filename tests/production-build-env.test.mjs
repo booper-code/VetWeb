@@ -12,6 +12,7 @@ test('production build derives endpoints and forces receipt history off', () => 
     ...origins,
     NEXT_PUBLIC_CSV_IMPORT_RECEIPTS: '1',
     NEXT_PUBLIC_ASSISTANT_TOOLS_URL: 'https://assistant.example.invalid',
+    NEXT_PUBLIC_AI_RELAY_URL: 'https://relay.example.invalid',
   });
 
   assert.deepEqual(env, {
@@ -22,6 +23,7 @@ test('production build derives endpoints and forces receipt history off', () => 
     NEXT_PUBLIC_VETCLOUD_AI_DISABLED: '1',
     NEXT_PUBLIC_VETCLOUD_SCHEDULING_DISABLED: '1',
     NEXT_PUBLIC_ASSISTANT_TOOLS_URL: '',
+    NEXT_PUBLIC_AI_RELAY_URL: '',
   });
 });
 

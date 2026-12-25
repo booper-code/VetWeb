@@ -1,0 +1,10 @@
+name = "vetcloudpro-ai-relay"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+workers_dev = false
+preview_urls = false
+
+# Intentionally no active project, origins, routes, or account configuration.
+# Supply FIREBASE_PROJECT_ID and exact ALLOWED_ORIGINS per approved environment.
+# Zero AI API keys are stored on this Worker; callers supply their own BYOK key
+# via X-AI-Provider-Key after live Firebase membership and aiEnabled verification.
