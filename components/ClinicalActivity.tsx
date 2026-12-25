@@ -507,14 +507,16 @@ export function visitDateLabel(entry: Consultation) {
   return occurredAt ? new Date(occurredAt).toLocaleString() : entry.date?.trim() || 'Date not recorded';
 }
 
-export function VisitHistoryCard({ entry, patient, id, onChangeVisit, onReviewBilling, onOpenBilling, onReturnStock }: {
+export function VisitHistoryCard({ entry, patient, id, billingReversed, onChangeVisit, onReviewBilling, onOpenBilling, onReturnStock, onOpenPrescription }: {
   entry: Consultation;
   patient: PatientRecord;
   id: string;
+  billingReversed?: boolean;
   onChangeVisit?: (visit: Consultation, change: ConsultationChange) => Promise<boolean>;
   onReviewBilling: () => void;
   onOpenBilling?: () => void;
   onReturnStock?: (visit: Consultation) => Promise<boolean>;
+  onOpenPrescription?: (visit: Consultation) => void;
 }) {
   return (
           <article id={id} tabIndex={-1} aria-labelledby={`${id}-title`} className="rounded-xl border border-outline-soft bg-panel p-4">
@@ -534,6 +536,7 @@ export function VisitHistoryCard({ entry, patient, id, onChangeVisit, onReviewBi
                   </span>
                 )}
                 {entry.modifiedAt && <span className="vc-badge vc-badge-amber">Modified</span>}
+                {billingReversed && <span className="vc-badge vc-badge-blue">Reversed</span>}
                 <span className={`vc-badge ${entry.status === 'Completed' ? 'vc-badge-teal' : 'vc-badge-amber'}`}>
                   {entry.status}
                 </span>
@@ -559,6 +562,13 @@ export function VisitHistoryCard({ entry, patient, id, onChangeVisit, onReviewBi
             </p>
             {entry.correctionReason && <p className="mt-1 text-xs text-content-hint">Correction: {entry.correctionReason}</p>}
               <ConsultationActions visit={entry} patient={patient} onChangeVisit={onChangeVisit} onReviewBilling={onReviewBilling} onOpenBilling={onOpenBilling} onReturnStock={onReturnStock} />
+            {onOpenPrescription && (
+              <div className="mt-2 flex flex-wrap gap-2 print:hidden">
+                <button type="button" className="vc-btn vc-btn-sm" onClick={() => onOpenPrescription(entry)}>
+                  Print / Export Rx
+                </button>
+              </div>
+            )}
           </article>
   );
 }

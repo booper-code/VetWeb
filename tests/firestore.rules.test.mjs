@@ -416,6 +416,36 @@ try {
   await updateDoc(clinicRef, { aiEnabled: true });
   await updateDoc(clinicRef, { imageUploadsEnabled: false });
   pass('member manages clinic settings');
+  await updateDoc(clinicRef, {
+    address: '123 Synthetic Vet Ave, Manila',
+    phone: '0917-555-0100',
+    email: 'frontdesk@example.com'
+  });
+  const letterheadSnap = (await getDoc(clinicRef)).data();
+  assert.equal(letterheadSnap.address, '123 Synthetic Vet Ave, Manila');
+  assert.equal(letterheadSnap.phone, '0917-555-0100');
+  assert.equal(letterheadSnap.email, 'frontdesk@example.com');
+  await updateDoc(clinicRef, { phone: '0917-555-0199' });
+  assert.equal((await getDoc(clinicRef)).data().phone, '0917-555-0199');
+  pass('member updates clinic letterhead contact details');
+  await denied('clinic letterhead rejects oversized address', () =>
+    updateDoc(clinicRef, { address: 'a'.repeat(201) })
+  );
+  await denied('clinic letterhead rejects oversized phone', () =>
+    updateDoc(clinicRef, { phone: '1'.repeat(121) })
+  );
+  await denied('clinic letterhead rejects oversized email', () =>
+    updateDoc(clinicRef, { email: 'e'.repeat(121) })
+  );
+  await denied('clinic letterhead rejects non-string values', () =>
+    updateDoc(clinicRef, { phone: 9175550100 })
+  );
+  await denied('clinic letterhead cannot modify ownerId', () =>
+    updateDoc(clinicRef, { address: '123 Synthetic Vet Ave', ownerId: viewer.uid })
+  );
+  await denied('clinic letterhead cannot mix with other clinic settings', () =>
+    updateDoc(clinicRef, { address: '123 Synthetic Vet Ave', name: 'Unexpected' })
+  );
   await denied('member cannot bypass clinical audit', () =>
     setDoc(doc(db, 'clinics', clinicId, 'patients', 'VIEWER-WRITE'), { id: 'VIEWER-WRITE' })
   );
@@ -943,6 +973,69 @@ try {
   const memberRoster = await saveStaffMember(clinicId,
     { ...editedStaff, position: 'Member roster update' }, undefined, memberActor);
   assert.equal(memberRoster.position, 'Member roster update', 'members retain roster editing');
+  const licensedVetData = {
+    ...staffPayload,
+    name: 'Dr. Licensed Vet',
+    prcLicense: 'PRC-0012345',
+    ptrNumber: 'PTR-9876543',
+    tinNumber: '123-456-789-000',
+    s2Number: 'S2-004567'
+  };
+  const licensedVet = await mutateClinicalRecord({
+    clinicId, collection: 'staff', id: 'VET-LICENSED', expectedRevision: null, action: 'save',
+    data: licensedVetData
+  });
+  const licensedVetRef = doc(db, 'clinics', clinicId, 'staff', licensedVet.id);
+  const licensedVetSnap = (await getDoc(licensedVetRef)).data();
+  assert.equal(licensedVetSnap.prcLicense, 'PRC-0012345');
+  assert.equal(licensedVetSnap.ptrNumber, 'PTR-9876543');
+  assert.equal(licensedVetSnap.tinNumber, '123-456-789-000');
+  assert.equal(licensedVetSnap.s2Number, 'S2-004567');
+  await mutateClinicalRecord({
+    clinicId, collection: 'staff', id: licensedVet.id, expectedRevision: licensedVet.revision, action: 'save',
+    data: { ...licensedVetData, prcLicense: 'PRC-0099999' }
+  });
+  assert.equal((await getDoc(licensedVetRef)).data().prcLicense, 'PRC-0099999');
+  pass('member creates and updates staff license credentials via auditedMutation');
+  await denied('staff prcLicense rejects oversized string', () =>
+    mutateClinicalRecord({
+      clinicId, collection: 'staff', id: licensedVet.id, expectedRevision: 2, action: 'save',
+      data: { ...licensedVetData, prcLicense: 'L'.repeat(61) }
+    })
+  );
+  await denied('staff prcLicense rejects non-string value', () =>
+    mutateClinicalRecord({
+      clinicId, collection: 'staff', id: licensedVet.id, expectedRevision: 2, action: 'save',
+      data: { ...licensedVetData, prcLicense: 123456 }
+    })
+  );
+  await denied('staff ptrNumber rejects oversized string', () =>
+    mutateClinicalRecord({
+      clinicId, collection: 'staff', id: licensedVet.id, expectedRevision: 2, action: 'save',
+      data: { ...licensedVetData, ptrNumber: 'P'.repeat(61) }
+    })
+  );
+  await denied('staff tinNumber rejects oversized string', () =>
+    mutateClinicalRecord({
+      clinicId, collection: 'staff', id: licensedVet.id, expectedRevision: 2, action: 'save',
+      data: { ...licensedVetData, tinNumber: 'T'.repeat(61) }
+    })
+  );
+  await denied('staff s2Number rejects oversized string', () =>
+    mutateClinicalRecord({
+      clinicId, collection: 'staff', id: licensedVet.id, expectedRevision: 2, action: 'save',
+      data: { ...licensedVetData, s2Number: 'S'.repeat(61) }
+    })
+  );
+  await denied('staff rejects unknown credential field', () =>
+    mutateClinicalRecord({
+      clinicId, collection: 'staff', id: licensedVet.id, expectedRevision: 2, action: 'save',
+      data: { ...licensedVetData, unknownCredential: 'extra' }
+    })
+  );
+  await denied('staff license credentials still require auditedMutation', () =>
+    setDoc(doc(db, 'clinics', clinicId, 'staff', 'unaudited-licensed'), licensedVetData)
+  );
   const memberAudit = await getDocs(collection(db, 'clinics', clinicId, 'auditEvents'));
   assert.ok(memberAudit.size > 0, 'members retain audit access');
   assert.equal(memberAudit.docs.some(row => ['rate', 'payBasis', 'amount', 'baseMinor']
@@ -1161,6 +1254,7 @@ try {
   await signUp(emails.outsider);
   await denied('outsider cannot read clinic data', () => getDoc(patientRef));
   await denied('outsider cannot change AI setting', () => updateDoc(clinicRef, { aiEnabled: true }));
+  await denied('outsider cannot update clinic letterhead', () => updateDoc(clinicRef, { address: 'Unauthorized Rd' }));
   await denied('outsider cannot read staff', () => getDocs(collection(db, 'clinics', clinicId, 'staff')));
   await denied('outsider cannot append ledger entries', () =>
     appendLedgerEntry(clinicId, { id: staffRef.id, name: staffPayload.name })
@@ -1195,6 +1289,43 @@ try {
     await signInWithEmailAndPassword(auth, emails.owner, password);
     return setDoc(doc(db, 'clinics', clinicId, 'workspaceConfig', 'consultationHistory'), { state: 'ready' });
   });
+
+  // --- Private user e-signature profile (/users/{uid}/profile/account) ---
+  const validSig = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const ownerProfileRef = doc(db, 'users', owner.uid, 'profile', 'account');
+  await setDoc(ownerProfileRef, { signatureDataUrl: validSig, updatedAt: serverTimestamp() });
+  assert.equal((await getDoc(ownerProfileRef)).data()?.signatureDataUrl, validSig);
+  await setDoc(ownerProfileRef, { signatureDataUrl: validSig, updatedAt: serverTimestamp() });
+  pass('user can create, read, and update their own e-signature profile');
+
+  await denied('user cannot list their profile subcollection', () =>
+    getDocs(collection(db, 'users', owner.uid, 'profile'))
+  );
+  await denied('user cannot write a non-account profile document', () =>
+    setDoc(doc(db, 'users', owner.uid, 'profile', 'other'), { signatureDataUrl: validSig, updatedAt: serverTimestamp() })
+  );
+  await denied('user cannot write a non-PNG signature', () =>
+    setDoc(ownerProfileRef, { signatureDataUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==', updatedAt: serverTimestamp() })
+  );
+  await denied('user cannot write an oversized signature', () =>
+    setDoc(ownerProfileRef, { signatureDataUrl: 'data:image/png;base64,' + 'A'.repeat(150001), updatedAt: serverTimestamp() })
+  );
+  await denied('user cannot write extra fields to their account profile', () =>
+    setDoc(ownerProfileRef, { signatureDataUrl: validSig, updatedAt: serverTimestamp(), role: 'admin' })
+  );
+
+  await signInWithEmailAndPassword(auth, emails.editor, password);
+  await denied('another user cannot read another user e-signature', () => getDoc(ownerProfileRef));
+  await denied('another user cannot overwrite another user e-signature', () =>
+    setDoc(ownerProfileRef, { signatureDataUrl: validSig, updatedAt: serverTimestamp() })
+  );
+  await denied('another user cannot delete another user e-signature', () => deleteDoc(ownerProfileRef));
+
+  await signInWithEmailAndPassword(auth, emails.owner, password);
+  await deleteDoc(ownerProfileRef);
+  assert.equal((await getDoc(ownerProfileRef)).exists(), false);
+  pass('user can delete their own e-signature profile');
+
   console.log('\nAll Firestore rule scenarios passed.');
 } finally {
   await payrollService?.close();

@@ -112,7 +112,14 @@ async function mountApp({ readPatient = async () => ({ exists: () => false }),
         revokeMembership = onRevoked;
         return () => {};
       },
+      subscribeClinicLetterhead: async () => () => {},
+      setClinicLetterhead: async (_clinicId, next) => next,
       renameClinic: () => pending.promise,
+    },
+    '@/lib/user-profile': {
+      loadUserSignature: async () => null,
+      saveUserSignature: async (_uid, dataUrl) => dataUrl,
+      deleteUserSignature: async () => {},
     },
     ...Object.fromEntries(['PageControls', 'ConsultationHistory', 'OfflineDeviceSettings', 'AuditLogView', 'ImageStorageControls',
       'LoginScreen', 'Sidebar', 'Header', 'DashboardHome', 'PatientRecordsView', 'InventoryControlView',
@@ -581,10 +588,10 @@ for (const [name, [tab, invoke]] of Object.entries(operations)) {
 test('late rename and toast callbacks cannot change another clinic', async () => {
   const app = await mountApp();
   try {
-    await app.tab('account');
+    await app.tab('settings');
     let completion;
-    await act(async () => { completion = app.props.AccountSettingsView.onRenameClinic('Renamed A'); });
-    const oldToast = app.props.AccountSettingsView.triggerToast;
+    await act(async () => { completion = app.props.SystemSettingsView.onRenameClinic('Renamed A'); });
+    const oldToast = app.props.SystemSettingsView.triggerToast;
     await act(() => app.props.Sidebar.onSwitchClinic());
     await app.select('clinic-b');
     await act(async () => {

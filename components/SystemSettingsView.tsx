@@ -1,12 +1,13 @@
 "use client";
 
 import React, { useLayoutEffect, useRef, useState } from 'react';
-import { Sparkles, FileSpreadsheet, Database, Moon } from 'lucide-react';
-import type { InventoryItem } from '@/types';
+import { Sparkles, FileSpreadsheet, Database, Moon, FileText, Building2, CheckCircle2, Download, Loader2 } from 'lucide-react';
+import type { ClinicLetterhead, ClinicRole, InventoryItem } from '@/types';
 import { AIProviderSettings } from '@/components/AIProviderSettings';
 import { ThemeSelector } from '@/components/ThemeSelector';
 import { inventoryValidationError } from '@/lib/record-validation';
 import { ClinicalConflictError } from '@/lib/clinical-mutations';
+import { exportClinicBackup } from '@/lib/backup';
 
 export type InventoryImportStatus = { fileName: string; message: string | null };
 
@@ -18,6 +19,10 @@ type ImportPreview = {
 };
 
 export const SystemSettingsView = ({
+  clinicId = null,
+  clinicName = '',
+  role = null,
+  onRenameClinic,
   inventory, 
   onAddInventoryItem,
   importStatus,
@@ -28,8 +33,14 @@ export const SystemSettingsView = ({
   showAISettings = true,
   isDemo,
   onSetAIEnabled,
+  clinicLetterhead,
+  onSaveClinicLetterhead,
   triggerToast 
 }: { 
+  clinicId?: string | null;
+  clinicName?: string;
+  role?: ClinicRole | null;
+  onRenameClinic?: (name: string) => Promise<void>;
   inventory: InventoryItem[]; 
   onAddInventoryItem: (item: InventoryItem, csv: { batchId?: string }) => Promise<void>;
   importStatus?: InventoryImportStatus;
@@ -40,10 +51,62 @@ export const SystemSettingsView = ({
   showAISettings?: boolean;
   isDemo: boolean;
   onSetAIEnabled: (enabled: boolean) => Promise<void>;
+  clinicLetterhead?: ClinicLetterhead;
+  onSaveClinicLetterhead?: (letterhead: ClinicLetterhead) => Promise<void>;
   triggerToast: (msg: string) => void; 
 }) => {
+  const [nameDraft, setNameDraft] = useState<string | null>(null);
+  const [isSavingName, setIsSavingName] = useState(false);
+  const [nameError, setNameError] = useState('');
+  const [isExportingBackup, setIsExportingBackup] = useState(false);
+  const draftName = nameDraft ?? clinicName;
+  const canManageClinic = !isDemo && role !== null && Boolean(clinicId);
+  const hasNameChange = draftName.trim() !== clinicName && draftName.trim().length > 0;
+
+  const handleSaveName = async () => {
+    if (!onRenameClinic) return;
+    const nextName = draftName.trim();
+    if (!nextName) {
+      setNameError('Clinic name cannot be empty.');
+      return;
+    }
+
+    setIsSavingName(true);
+    setNameError('');
+    try {
+      await onRenameClinic(nextName);
+      setNameDraft(null);
+      triggerToast('Clinic name updated.');
+    } catch (error) {
+      console.error('[Settings] Failed to rename clinic:', error);
+      setNameError(error instanceof Error ? error.message : 'Could not save the clinic name.');
+    } finally {
+      setIsSavingName(false);
+    }
+  };
+
+  const handleBackup = async () => {
+    if (!clinicId) return;
+    setIsExportingBackup(true);
+    try {
+      const result = await exportClinicBackup({ clinicId, clinicName, role });
+      triggerToast(`JSON export downloaded: ${result.documentCount} documents across ${result.collectionCount} record collections.`);
+    } catch (error) {
+      console.error('[Settings] Backup failed:', error);
+      triggerToast(error instanceof Error && error.message.startsWith('Export stopped:') ? error.message
+        : 'Could not export clinic records. Check your connection and clinic access, then try again.');
+    } finally {
+      setIsExportingBackup(false);
+    }
+  };
+
   const [isSavingToggle, setIsSavingToggle] = useState(false);
   const [toggleError, setToggleError] = useState('');
+  const [letterheadDraft, setLetterheadDraft] = useState<ClinicLetterhead>(() => clinicLetterhead ?? { address: '', phone: '', email: '' });
+  const [letterheadEdited, setLetterheadEdited] = useState(false);
+  const [isSavingLetterhead, setIsSavingLetterhead] = useState(false);
+  const [letterheadError, setLetterheadError] = useState('');
+  const displayedLetterhead = letterheadEdited ? letterheadDraft : (clinicLetterhead ?? letterheadDraft);
   const [isReading, setIsReading] = useState(false);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [csvName, setCsvName] = useState('');
@@ -284,11 +347,75 @@ export const SystemSettingsView = ({
         <div>
           <p className="vc-kicker">Administration / clinic</p>
           <h1>Clinic setup</h1>
-          <p>Configure clinic variables, manage security rules, and import inventory from a CSV file.</p>
+          <p>Manage clinic profile, letterhead, records export, inventory CSV imports, and workspace appearance.</p>
         </div>
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        {/* CLINIC PROFILE */}
+        {onRenameClinic && <section className="vc-card vc-section">
+          <div className="vc-section-head">
+            <div className="flex items-center gap-2">
+              <Building2 className="h-5 w-5 text-brand-text" aria-hidden="true" />
+              <h2>Clinic profile</h2>
+            </div>
+          </div>
+          <p className="vc-note">
+            {canManageClinic
+              ? 'The clinic name appears on the sidebar, invitations, printed documents, and exported records.'
+              : 'Clinic access is required to rename this clinic.'}
+          </p>
+
+          <div className="space-y-2">
+            <label htmlFor="clinicName" className="vc-label">
+              Clinic Name
+              <input
+                id="clinicName"
+                type="text"
+                maxLength={100}
+                value={draftName}
+                disabled={!canManageClinic || isSavingName}
+                onChange={event => setNameDraft(event.target.value)}
+                placeholder="e.g. Biñan Animal Clinic"
+                className="vc-input font-bold disabled:cursor-not-allowed"
+              />
+            </label>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-content-faint">
+                Your access · <span className="text-brand-text-strong">{isDemo ? 'demo' : role || 'unknown'}</span>
+              </span>
+              {clinicId && (
+                <span className="max-w-full truncate font-mono text-[10px] text-content-faint" title={clinicId}>
+                  {clinicId}
+                </span>
+              )}
+            </div>
+
+            {nameError && (
+              <p role="alert" className="rounded-[11px] border border-danger-stroke bg-danger-wash px-3 py-2 text-xs font-bold text-danger-text">
+                {nameError}
+              </p>
+            )}
+          </div>
+
+          {canManageClinic ? (
+            <button
+              type="button"
+              onClick={handleSaveName}
+              disabled={isSavingName || !hasNameChange}
+              className="vc-btn vc-btn-primary w-full"
+            >
+              {isSavingName ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4" aria-hidden="true" />}
+              Save Clinic Name
+            </button>
+          ) : (
+            <p className="vc-note text-center">
+              {isDemo ? 'Demo workspace — changes are not saved.' : 'Clinic access is required to rename this clinic.'}
+            </p>
+          )}
+        </section>}
+
         {/* AI PROVIDER CONFIGURATION */}
         {showAISettings && <section className="vc-card vc-section">
           <div className="vc-section-head">
@@ -408,6 +535,88 @@ export const SystemSettingsView = ({
           </section>}
         </section>
 
+        {/* Clinic letterhead for prescriptions and billing statements */}
+        {onSaveClinicLetterhead && <section className="vc-card vc-section">
+          <div className="vc-section-head">
+            <div className="flex items-center gap-2">
+              <FileText className="h-5 w-5 text-brand-mark" aria-hidden="true" />
+              <h2>Clinic letterhead</h2>
+            </div>
+          </div>
+          <p className="vc-note">
+            Shown at the top of printed and exported prescriptions and billing statements.
+          </p>
+          <form
+            className="space-y-3"
+            onSubmit={async event => {
+              event.preventDefault();
+              if (!canImport || isSavingLetterhead) return;
+              setIsSavingLetterhead(true);
+              setLetterheadError('');
+              try {
+                await onSaveClinicLetterhead(displayedLetterhead);
+                setLetterheadEdited(false);
+                triggerToast('Clinic letterhead saved.');
+              } catch (saveError) {
+                console.error('[Settings] Could not save clinic letterhead:', saveError);
+                setLetterheadError(saveError instanceof Error ? saveError.message : 'Could not save the clinic letterhead.');
+              } finally {
+                setIsSavingLetterhead(false);
+              }
+            }}
+          >
+            <label className="vc-label">
+              Clinic address
+              <input
+                type="text"
+                maxLength={200}
+                disabled={!canImport || isSavingLetterhead}
+                value={displayedLetterhead.address}
+                onChange={event => {
+                  setLetterheadEdited(true);
+                  setLetterheadDraft({ ...displayedLetterhead, address: event.target.value });
+                }}
+                placeholder="e.g. Macaria Ave, Pacita Complex 3B"
+                className="vc-input"
+              />
+            </label>
+            <label className="vc-label">
+              Contact number(s)
+              <input
+                type="text"
+                maxLength={120}
+                disabled={!canImport || isSavingLetterhead}
+                value={displayedLetterhead.phone}
+                onChange={event => {
+                  setLetterheadEdited(true);
+                  setLetterheadDraft({ ...displayedLetterhead, phone: event.target.value });
+                }}
+                placeholder="e.g. 09152425619 and 09338742479"
+                className="vc-input"
+              />
+            </label>
+            <label className="vc-label">
+              Clinic email
+              <input
+                type="email"
+                maxLength={120}
+                disabled={!canImport || isSavingLetterhead}
+                value={displayedLetterhead.email}
+                onChange={event => {
+                  setLetterheadEdited(true);
+                  setLetterheadDraft({ ...displayedLetterhead, email: event.target.value });
+                }}
+                placeholder="e.g. clinic@example.com"
+                className="vc-input"
+              />
+            </label>
+            {letterheadError && <p role="alert" className="text-xs font-bold text-danger-text">{letterheadError}</p>}
+            <button type="submit" disabled={!canImport || isSavingLetterhead} className="vc-btn vc-btn-primary">
+              {isSavingLetterhead ? 'Saving…' : 'Save letterhead'}
+            </button>
+          </form>
+        </section>}
+
         {/* Appearance */}
         <section className="vc-card vc-section">
           <div className="vc-section-head">
@@ -423,6 +632,35 @@ export const SystemSettingsView = ({
         </section>
 
       </div>
+
+      {/* CLINIC BACKUP */}
+      {canManageClinic && (
+        <section className="vc-card vc-section">
+          <div className="vc-section-head">
+            <h2>Clinic records export</h2>
+          </div>
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <Database className="mt-0.5 h-5 w-5 shrink-0 text-brand-text" aria-hidden="true" />
+              <p className="text-sm text-content-secondary">
+                Download selected clinic records as an unencrypted JSON file. Pay rates and payroll records are
+                included only in an Owner export. Run it online when clinic edits are paused, and move the file to
+                restricted, encrypted storage. This is not a full backup: image files, sign-in accounts, and some
+                Firestore data are not included. There is no in-app restore.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleBackup}
+              disabled={isExportingBackup}
+              className="vc-btn shrink-0"
+            >
+              {isExportingBackup ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Download className="h-4 w-4" aria-hidden="true" />}
+              Download records JSON
+            </button>
+          </div>
+        </section>
+      )}
     </div>
   );
 };

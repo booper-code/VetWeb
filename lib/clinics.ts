@@ -1,5 +1,6 @@
 import type {
   ClinicInvitation,
+  ClinicLetterhead,
   ClinicMember,
   ClinicMembership,
   ClinicSessionUser
@@ -173,6 +174,44 @@ export const renameClinic = async (clinicId: string, name: string): Promise<stri
   const { db, fs } = await getHandles();
   await fs.updateDoc(fs.doc(db, 'clinics', clinicId), { name: clinicName });
   return clinicName;
+};
+
+/** Updates the clinic letterhead contact details shown on prescriptions and statements. */
+export const setClinicLetterhead = async (clinicId: string, letterhead: ClinicLetterhead): Promise<ClinicLetterhead> => {
+  requireConnection();
+  const next: ClinicLetterhead = {
+    address: letterhead.address.trim(),
+    phone: letterhead.phone.trim(),
+    email: letterhead.email.trim(),
+  };
+  if (next.address.length > 200) throw new Error('Clinic address is limited to 200 characters.');
+  if (next.phone.length > 120) throw new Error('Clinic contact number is limited to 120 characters.');
+  if (next.email.length > 120) throw new Error('Clinic email is limited to 120 characters.');
+
+  const { db, fs } = await getHandles();
+  await fs.updateDoc(fs.doc(db, 'clinics', clinicId), next);
+  return next;
+};
+
+/** Listen for clinic letterhead updates (address, phone, email). */
+export const subscribeClinicLetterhead = async (
+  clinicId: string,
+  onChange: (letterhead: ClinicLetterhead) => void,
+  onError: (error: Error) => void
+): Promise<() => void> => {
+  const { db, fs } = await getHandles();
+  return fs.onSnapshot(
+    fs.doc(db, 'clinics', clinicId),
+    snapshot => {
+      const data = snapshot.exists() ? snapshot.data() : {};
+      onChange({
+        address: typeof data.address === 'string' ? data.address : '',
+        phone: typeof data.phone === 'string' ? data.phone : '',
+        email: typeof data.email === 'string' ? data.email : '',
+      });
+    },
+    onError
+  );
 };
 
 /** Controls whether AI features are shown to members of this clinic. */

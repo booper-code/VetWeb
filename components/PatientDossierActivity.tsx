@@ -3,12 +3,13 @@ import { ZoomIn } from 'lucide-react';
 import type { Appointment, Consultation, LabResult, PatientRecord } from '@/types';
 import { subscribePatientBookings } from '@/lib/appointments';
 import { formatBillingAmount } from '@/lib/billing-values';
+import { patientBalanceDisplay } from '@/lib/end-of-day-values';
 import { compareConsultationHistory, consultationMatchesPatientId, consultationTime, legacyConsultationSortDate } from '@/lib/consultation-values';
 import { visitDateLabel, visitLabel } from '@/components/ClinicalActivity';
 import { StoredImage } from '@/components/StoredImage';
 import { openStoredImage } from '@/lib/imageStore';
 
-export const dossierViews = ['Overview', 'History', 'Billing', 'Profile'] as const;
+export const dossierViews = ['Overview', 'Medical Details', 'Billing', 'Profile'] as const;
 export type DossierView = typeof dossierViews[number];
 
 export type HistoryItem = (
@@ -49,13 +50,19 @@ export function patientDossierHistory(
   return { items: [...visitItems, ...labItems].sort(byDate), pending };
 }
 
-export function DossierLabCard({ lab, id, triggerToast }: {
-  lab: LabResult; id: string; triggerToast: (message: string) => void;
+export function DossierLabCard({ lab, id, triggerToast, canEdit, editing, onEdit, onDelete }: {
+  lab: LabResult;
+  id: string;
+  triggerToast: (message: string) => void;
+  canEdit?: boolean;
+  editing?: boolean;
+  onEdit?: () => void;
+  onDelete?: () => void;
 }) {
   return (
-    <article id={id} tabIndex={-1} aria-labelledby={`${id}-title`} className="flex flex-col gap-4 rounded-xl border border-outline-soft bg-panel p-4 sm:flex-row">
-      {lab.imageUrl && (
-        <button type="button" className="group relative h-32 w-full shrink-0 overflow-hidden rounded-lg border border-outline bg-slate-900 sm:w-32"
+    <article id={id} tabIndex={-1} aria-labelledby={`${id}-title`} className="flex flex-col gap-3 rounded-xl border border-outline-soft bg-panel p-4">
+      {lab.imageUrl ? (
+        <button type="button" className="group relative grid h-28 w-full place-items-center overflow-hidden rounded-lg border border-outline bg-slate-900"
           aria-label={`Enlarge ${lab.testName}`}
           onClick={() => {
             if (!lab.imageUrl) return;
@@ -63,26 +70,39 @@ export function DossierLabCard({ lab, id, triggerToast }: {
               triggerToast(error instanceof Error ? error.message : 'Could not open the lab document.');
             });
           }}>
-          <StoredImage value={lab.imageUrl} className="h-full w-full object-cover" alt="Lab Document" />
+          <StoredImage value={lab.imageUrl} className="h-full w-full object-contain" alt="Lab Document" />
           <span className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100">
             <ZoomIn className="h-6 w-6 text-white" aria-hidden="true" />
           </span>
         </button>
+      ) : (
+        <div className="grid h-28 w-full place-items-center rounded-lg border border-outline bg-slate-900 text-xs text-slate-300">
+          No picture
+        </div>
       )}
       <div className="min-w-0 flex-1 space-y-2 break-words">
-        <p className="text-[11px] font-semibold text-content-hint">Lab result</p>
-        <h4 id={`${id}-title`} className="text-sm font-bold text-content-title">{lab.testName}</h4>
-        <p className="text-xs text-content-hint">{lab.date?.trim() ? `Logged: ${lab.date}` : 'Date not recorded'}</p>
+        <div>
+          <h4 id={`${id}-title`} className="text-sm font-bold text-content-title">{lab.testName}</h4>
+          <p className="text-xs text-content-hint">{lab.date?.trim() ? `Logged: ${lab.date}` : 'Date not recorded'}</p>
+        </div>
+        {Object.entries(lab.metrics ?? {}).some(([, value]) => value) && (
+          <dl className="flex flex-wrap gap-2">
+            {Object.entries(lab.metrics ?? {}).filter(([, value]) => value).map(([key, value]) => (
+              <div key={key} className="flex flex-wrap gap-2 rounded-md border border-outline-soft bg-panel-subtle px-2 py-1 text-xs">
+                <dt className="font-semibold text-content-hint">{key}</dt>
+                <dd className="font-bold text-content-heading">{value}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
         {lab.findings && <p className="whitespace-pre-wrap text-xs leading-relaxed text-content-copy">{lab.findings}</p>}
-        <dl className="flex flex-wrap gap-2">
-          {Object.entries(lab.metrics ?? {}).filter(([, value]) => value).map(([key, value]) => (
-            <div key={key} className="flex flex-wrap gap-2 rounded-md border border-outline-soft bg-panel-subtle px-2 py-1 text-xs">
-              <dt className="font-semibold text-content-hint">{key}</dt>
-              <dd className="font-bold text-content-heading">{value}</dd>
-            </div>
-          ))}
-        </dl>
       </div>
+      {canEdit && !editing && onEdit && onDelete && (
+        <div className="flex flex-wrap gap-2 print:hidden">
+          <button type="button" className="vc-btn vc-btn-sm" onClick={onEdit}>Edit</button>
+          <button type="button" className="vc-btn vc-btn-sm vc-btn-danger" onClick={onDelete}>Delete</button>
+        </div>
+      )}
     </article>
   );
 }
@@ -163,60 +183,99 @@ export function PatientDossierOverview({
 }) {
   const latestVisit = historyItems.find(item => item.kind === 'visits' && item.time !== null);
   const visit = latestVisit?.kind === 'visits' ? latestVisit : undefined;
-  const latestLab = historyItems.find(item => item.kind === 'labs' && item.time !== null);
-  const lab = latestLab?.kind === 'labs' ? latestLab : undefined;
   const hasUndatedVisit = historyItems.some(item => item.kind === 'visits' && item.time === null);
-  const soleLab = historyItems.filter(item => item.kind === 'labs');
-  const loneLab = soleLab.length === 1 ? soleLab[0] : undefined;
-  const sourceLab = lab ?? loneLab;
+  const labCount = (patient.labResults ?? []).length;
+  const alerts = (patient.notes ?? '')
+    .split(/(?<=[.!?])\s+|\n/)
+    .map(text => text.trim())
+    .filter(text => /allerg|sensitiv|contraindicat|caution|warning|aggressive|do not /i.test(text));
+  const balanceDisplay = patientBalanceDisplay(patient);
+  const fact = (label: string, value: string) => (
+    <div className="min-w-0">
+      <span className="block text-[11px] font-bold uppercase tracking-wider text-content-faint">{label}</span>
+      <p className="text-sm font-bold text-content-title break-words">{value || 'Not recorded'}</p>
+    </div>
+  );
 
   return <>
+    <section aria-label="Patient quick facts" className="grid grid-cols-2 gap-4 rounded-xl border border-outline-soft bg-panel p-4 sm:grid-cols-[repeat(4,auto)_minmax(0,2fr)]">
+      {fact('Patient', [patient.name, patient.gender].filter(Boolean).join(', '))}
+      {fact('Weight', patient.weight ? `${patient.weight} kg` : '')}
+      {fact('Status', patient.status)}
+      {fact('Attending vet', patient.attendingVetName || 'Unassigned')}
+      {fact('Presenting reason', patient.reason)}
+    </section>
+
+    <div className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3 text-sm ${alerts.length
+      ? 'border-warning-stroke bg-warning-wash text-warning-text-deep'
+      : 'border-outline-soft bg-panel text-content-copy'}`}>
+      <span className="min-w-0 flex-1 break-words">
+        {alerts.length ? `Allergy / caution: ${alerts.join(' ')}` : 'No allergy or caution wording found in patient notes.'}
+      </span>
+      <button type="button" className="vc-btn vc-btn-sm shrink-0 print:hidden"
+        onClick={() => onOpen('Profile', 'dossier-profile-notes')}>Open patient notes</button>
+    </div>
+
     {partialHistory && <p role="status" className="text-sm text-content-hint">Visit history is incomplete. More records may be available.</p>}
     <p className="text-sm text-content-hint">{unlinkedHistoryNote}</p>
+
     <div className="grid gap-3 sm:grid-cols-2">
-      <OverviewCard title={partialHistory ? 'Most recent loaded visit or note' : 'Most recent linked visit or note'}>
+      <OverviewCard title={partialHistory ? 'Most recent loaded visit' : 'Most recent visit'}>
         {visit ? <>
-          <p className="text-sm font-semibold text-content-title">{visitLabel(visit.visit)} <span className="font-normal text-content-hint">· {visit.visit.status}</span></p>
-          <p className="text-sm text-content-copy">{visitDateLabel(visit.visit)}</p>
+          <p className="text-sm font-semibold text-content-title">{visitLabel(visit.visit)}</p>
+          <p className="text-xs text-content-hint">{visitDateLabel(visit.visit)} · {visit.visit.status}</p>
           {visit.visit.notes && <p className="line-clamp-2 whitespace-pre-wrap text-sm text-content-copy">{visit.visit.notes}</p>}
-          <button type="button" className="vc-btn vc-btn-sm" onClick={() => onOpen('History', visit.target)}>Open visit</button>
-        </> : hasUndatedVisit ? <>
+        </> : hasUndatedVisit ? (
           <p className="text-sm text-content-hint">Visit dates aren’t available for these records.</p>
-          <button type="button" className="vc-btn vc-btn-sm" onClick={() => onOpen('History', 'dossier-history-title')}>Open visit history</button>
-        </> : patient.notes?.trim() ? <p className="text-sm text-content-hint">See the patient notes below.</p>
-          : <p className="text-sm text-content-hint">{partialHistory
-            ? 'No visits or clinical notes could be confirmed from the available history.' : 'No linked visits or clinical notes recorded.'}</p>}
+        ) : (
+          <p className="text-sm text-content-hint">{partialHistory
+            ? 'No visits could be confirmed from the available history.' : 'No visits recorded.'}</p>
+        )}
+        <div className="flex flex-wrap gap-2 pt-1 print:hidden">
+          {visit ? (
+            <button type="button" className="vc-btn vc-btn-sm" onClick={() => onOpen('Medical Details', visit.target)}>Open visit</button>
+          ) : hasUndatedVisit ? (
+            <button type="button" className="vc-btn vc-btn-sm" onClick={() => onOpen('Medical Details', 'dossier-medical-title')}>Open visit history</button>
+          ) : null}
+          <button type="button" className="vc-btn vc-btn-sm" onClick={() => onOpen('Medical Details', 'medical-records')}>
+            Records and pictures ({labCount})
+          </button>
+        </div>
       </OverviewCard>
-      <OverviewCard title={sourceLab && lab ? 'Latest lab result' : 'Lab results'}>
-        {sourceLab?.kind === 'labs' ? <>
-          <p className="text-sm font-semibold text-content-title">{sourceLab.lab.testName}</p>
-          <p className="text-sm text-content-copy">{sourceLab.lab.date?.trim() || 'Date not recorded'}</p>
-          <button type="button" className="vc-btn vc-btn-sm" onClick={() => onOpen('History', sourceLab.target)}>Open lab result</button>
-        </> : soleLab.length ? <>
-          <p className="text-sm text-content-hint">These lab records don’t have sortable dates.</p>
-          <button type="button" className="vc-btn vc-btn-sm" onClick={() => onOpen('History', 'dossier-history-title')}>Open lab history</button>
-        </> : <p className="text-sm text-content-hint">No lab results recorded.</p>}
+
+      <OverviewCard title="Account">
+        {balanceDisplay.balance.kind === 'verified' && balanceDisplay.amount !== null ? (
+          <>
+            <p className="text-xl font-black text-content-title">{balanceDisplay.amount}</p>
+            <p className="text-xs text-content-hint">{balanceDisplay.label}</p>
+          </>
+        ) : (
+          <>
+            <p className="text-sm font-bold text-content-title">{balanceDisplay.text}</p>
+            {balanceDisplay.note && <p className="text-xs text-warning-text-deep">{balanceDisplay.note}</p>}
+          </>
+        )}
+        <div className="space-y-2 border-t border-hairline pt-2">
+          <p className="text-xs font-bold uppercase tracking-wider text-content-faint">Pending visit charges</p>
+          {partialPending && <p role="status" className="text-sm text-content-hint">Pending visit charges may be incomplete.</p>}
+          {pending.length ? <ul className="space-y-2">
+            {pending.map(({ visit: pendingVisit, charge }) => (
+              <li key={pendingVisit.id}>
+                <button type="button" className="vc-btn vc-btn-sm w-full max-w-full !justify-start !whitespace-normal break-words text-left"
+                  onClick={() => onOpen('Billing', billingVisitTarget(pendingVisit))}>
+                  {visitLabel(pendingVisit)} · {visitDateLabel(pendingVisit)} · {formatBillingAmount(charge.amountMinor)} pending
+                </button>
+              </li>
+            ))}
+          </ul> : !partialPending && <p className="text-sm text-content-hint">No pending visit charges.</p>}
+        </div>
+        <div className="pt-1 print:hidden">
+          <button type="button" className="vc-btn vc-btn-sm" onClick={() => onOpen('Billing', 'dossier-billing-title')}>Open billing</button>
+        </div>
       </OverviewCard>
+
       {showAppointments && <NextBooking key={JSON.stringify([clinicId, uid, patient.id])}
         clinicId={clinicId} uid={uid} patientId={patient.id} demoBookings={demoBookings} online={online} />}
-      <OverviewCard title="Pending visit charges">
-        {partialPending && <p role="status" className="text-sm text-content-hint">Pending visit charges may be incomplete.</p>}
-        {pending.length ? <ul className="space-y-2">
-          {pending.map(({ visit, charge }) => (
-            <li key={visit.id}>
-              <button type="button" className="vc-btn vc-btn-sm max-w-full whitespace-normal text-left"
-                onClick={() => onOpen('Billing', billingVisitTarget(visit))}>
-                {visitLabel(visit)} · {visitDateLabel(visit)} · {formatBillingAmount(charge.amountMinor)} pending
-              </button>
-            </li>
-          ))}
-        </ul> : !partialPending && <p className="text-sm text-content-hint">No pending visit charges.</p>}
-        <button type="button" className="vc-btn vc-btn-sm" onClick={() => onOpen('Billing', 'dossier-billing-title')}>Open billing</button>
-      </OverviewCard>
     </div>
-    {!!patient.notes?.trim() && <OverviewCard title="Documented patient notes">
-      <p className="line-clamp-3 whitespace-pre-wrap text-sm text-content-copy">{patient.notes}</p>
-      <button type="button" className="vc-btn vc-btn-sm" onClick={() => onOpen('Profile', 'dossier-profile-notes')}>Open patient notes</button>
-    </OverviewCard>}
   </>;
 }

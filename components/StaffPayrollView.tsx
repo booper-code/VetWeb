@@ -75,7 +75,11 @@ const DEMO_STAFF: StaffMember[] = [
     phone: '0917-000-0001',
     active: true,
     hiredAt: '2023-02-01',
-    notes: ''
+    notes: '',
+    prcLicense: '4604',
+    ptrNumber: '',
+    tinNumber: '',
+    s2Number: ''
   },
   {
     id: 'demo-vet-2',
@@ -86,7 +90,11 @@ const DEMO_STAFF: StaffMember[] = [
     phone: '0917-000-0002',
     active: true,
     hiredAt: '2024-06-15',
-    notes: ''
+    notes: '',
+    prcLicense: '5198',
+    ptrNumber: '',
+    tinNumber: '',
+    s2Number: ''
   },
   {
     id: 'demo-emp-1',
@@ -113,6 +121,10 @@ type StaffDraft = {
   active: boolean;
   hiredAt: string;
   notes: string;
+  prcLicense: string;
+  ptrNumber: string;
+  tinNumber: string;
+  s2Number: string;
   payBasis: StaffPayProfile['payBasis'];
   rate: string;
 };
@@ -137,6 +149,10 @@ const emptyStaffDraft = (): StaffDraft => ({
   active: true,
   hiredAt: '',
   notes: '',
+  prcLicense: '',
+  ptrNumber: '',
+  tinNumber: '',
+  s2Number: '',
   payBasis: 'daily',
   rate: ''
 });
@@ -374,6 +390,10 @@ export const StaffPayrollView = ({
             active: member.active,
             hiredAt: member.hiredAt ?? '',
             notes: member.notes ?? '',
+            prcLicense: member.prcLicense ?? '',
+            ptrNumber: member.ptrNumber ?? '',
+            tinNumber: member.tinNumber ?? '',
+            s2Number: member.s2Number ?? '',
             payBasis: profile?.payBasis ?? 'daily',
             rate: profile ? String(profile.rate) : ''
           }
@@ -404,7 +424,11 @@ export const StaffPayrollView = ({
           phone: staffDraft.phone.trim(),
           active: staffDraft.active,
           hiredAt: staffDraft.hiredAt,
-          notes: staffDraft.notes.trim()
+          notes: staffDraft.notes.trim(),
+          prcLicense: staffDraft.prcLicense.trim(),
+          ptrNumber: staffDraft.ptrNumber.trim(),
+          tinNumber: staffDraft.tinNumber.trim(),
+          s2Number: staffDraft.s2Number.trim()
         };
         setStaff(previous =>
           staffDraft.id ? previous.map(member => (member.id === staffDraft.id ? localMember : member)) : [...previous, localMember]
@@ -426,7 +450,11 @@ export const StaffPayrollView = ({
           phone: staffDraft.phone,
           active: staffDraft.active,
           hiredAt: staffDraft.hiredAt,
-          notes: staffDraft.notes
+          notes: staffDraft.notes,
+          prcLicense: staffDraft.prcLicense,
+          ptrNumber: staffDraft.ptrNumber,
+          tinNumber: staffDraft.tinNumber,
+          s2Number: staffDraft.s2Number
         }, payProfile, payrollActor);
         if (!isCurrent()) return;
 
@@ -989,6 +1017,54 @@ export const StaffPayrollView = ({
               </>
             )}
           </div>
+
+          {staffDraft.kind === 'veterinarian' && (
+            <div className="space-y-2 rounded-xl border border-line bg-canvas p-3">
+              <p className="text-xs font-bold text-content-heading">Veterinarian license details (for prescriptions)</p>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <label className="vc-label">
+                  PRC License #
+                  <input
+                    maxLength={60}
+                    value={staffDraft.prcLicense}
+                    onChange={event => setStaffDraft({ ...staffDraft, prcLicense: event.target.value })}
+                    placeholder="e.g. 4604"
+                    className="vc-input"
+                  />
+                </label>
+                <label className="vc-label">
+                  PTR
+                  <input
+                    maxLength={60}
+                    value={staffDraft.ptrNumber}
+                    onChange={event => setStaffDraft({ ...staffDraft, ptrNumber: event.target.value })}
+                    placeholder="Optional"
+                    className="vc-input"
+                  />
+                </label>
+                <label className="vc-label">
+                  TIN
+                  <input
+                    maxLength={60}
+                    value={staffDraft.tinNumber}
+                    onChange={event => setStaffDraft({ ...staffDraft, tinNumber: event.target.value })}
+                    placeholder="Optional"
+                    className="vc-input"
+                  />
+                </label>
+                <label className="vc-label">
+                  S2
+                  <input
+                    maxLength={60}
+                    value={staffDraft.s2Number}
+                    onChange={event => setStaffDraft({ ...staffDraft, s2Number: event.target.value })}
+                    placeholder="Optional"
+                    className="vc-input"
+                  />
+                </label>
+              </div>
+            </div>
+          )}
 
           <label className="vc-label">
             Notes

@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { PawPrint, TestTube, Activity, User, Sparkles, FileSpreadsheet, PlusCircle, X, Stethoscope, Trash2, Download, Loader2 } from 'lucide-react';
-import type { Appointment, InventoryItem, PatientRecord, Consultation, ConsultationDraft, ConsultationChange } from '@/types';
+import React, { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { PawPrint, Activity, User, Sparkles, FileSpreadsheet, PlusCircle, X, Stethoscope, Trash2, Download, Loader2, Printer } from 'lucide-react';
+import type { Appointment, ClinicLetterhead, InventoryItem, LabResult, PatientRecord, Consultation, ConsultationDraft, ConsultationChange } from '@/types';
 import { compressImageFileToBlob, PROFILE_IMAGE_OPTIONS, DOCUMENT_IMAGE_OPTIONS } from '@/lib/images';
 import { imageStorageConfigured, uploadPatientImage } from '@/lib/imageStore';
 import { StoredImage } from '@/components/StoredImage';
@@ -12,14 +12,17 @@ import { isClinicInventoryAccessDenied, subscribeClinicPatient } from '@/lib/cli
 import { compareConsultationHistory } from '@/lib/consultation-values';
 import { useDossierConsultations } from '@/lib/useDossierConsultations';
 import { useUnsavedDraftGuard } from '@/lib/useUnsavedDraft';
-import { removedLabPanels, normalizeLabPanels } from '@/lib/lab-values';
+import { normalizeLabPanels } from '@/lib/lab-values';
 import { PageControls } from '@/components/PageControls';
 import { VisitHistoryCard, VisitRecorder, visitDateLabel, visitLabel } from '@/components/ClinicalActivity';
 import { ConsultationActions } from '@/components/ConsultationActions';
 import { billingVisitTarget, DossierLabCard, dossierViews, patientDossierHistory, PatientDossierOverview, pendingVisitCharges, unlinkedHistoryNote, type DossierView } from '@/components/PatientDossierActivity';
 import { localDate } from '@/lib/appointment-values';
 import { WorkspacePatientBilling } from '@/components/PatientBilling';
+import { PrescriptionDialog, type PrescriptionVetOption } from '@/components/PrescriptionDialog';
+import { exportBillingStatementPdf, formatRxDate, printBillingStatementDocument } from '@/lib/documents';
 import { ClinicPatientSearch, type ClinicPatientSearchProps } from '@/components/ClinicPatientSearch';
+import type { BillingCursor, BillingEntry } from '@/lib/billing';
 import type { BillingGateway } from '@/lib/useBilling';
 import type { PageStatus } from '@/lib/useClinicPages';
 import type { PatientValidationField } from '@/lib/record-validation';
@@ -43,6 +46,8 @@ export const PatientRecordsView = ({
   inventory,
   clinicId,
   clinicName,
+  clinicLetterhead = { address: '', phone: '', email: '' },
+  userSignature = null,
   aiEnabled,
   searchQuery,
   onCreatePatient,
@@ -59,6 +64,7 @@ export const PatientRecordsView = ({
   onLoadCatalog,
   showAppointments = true,
   canEdit = true,
+  veterinarians = [],
   staffUid = '',
   staffName = ''
 }: {
@@ -77,8 +83,10 @@ export const PatientRecordsView = ({
   inventory: InventoryItem[];
   clinicId: string | null;
   clinicName: string;
+  clinicLetterhead?: ClinicLetterhead;
+  userSignature?: string | null;
   aiEnabled: boolean;
-  onCreatePatient: (name: string, species: string, breed: string, gender: PatientRecord['gender'], owner: string, contact: string, weight: number, admissionTypes: string[], reason: string, pictures?: string[]) => Promise<PatientRecord | false>;
+  onCreatePatient: (name: string, species: string, breed: string, gender: PatientRecord['gender'], owner: string, contact: string, weight: number, admissionTypes: string[], reason: string, pictures?: string[], attendingVet?: { id: string; name: string }) => Promise<PatientRecord | false>;
   onUpdatePatient: (record: PatientRecord, reportError: (message: string, field?: PatientValidationField) => void) => Promise<boolean>;
   searchQuery: string;
   billingGateway: BillingGateway;
@@ -97,6 +105,7 @@ export const PatientRecordsView = ({
     loadPatient: (id: string, stillOpen: () => boolean, forVisit?: boolean) => Promise<PatientRecord | null>;
   };
   canEdit?: boolean;
+  veterinarians?: PrescriptionVetOption[];
   staffUid?: string;
   staffName?: string;
 }) => {
@@ -160,8 +169,10 @@ export const PatientRecordsView = ({
   
   const [weight, setWeight] = useState<number | string>('');
   const [reason, setReason] = useState('');
+  const [attendingVetId, setAttendingVetId] = useState('');
   const [selectedAdmissions, setSelectedAdmissions] = useState<string[]>(['Medical Checkup']);
   const [admissionAttempted, setAdmissionAttempted] = useState(false);
+  const activeVets = veterinarians.filter(vet => vet.active !== false);
   
   const [newPatientImage, setNewPatientImage] = useState<PendingImage | null>(null);
   const [showFullReport, setShowFullReport] = useState(() =>
@@ -183,8 +194,11 @@ export const PatientRecordsView = ({
   const [visitDirty, setVisitDirty] = useState(false);
   const [confirmDiscardVisit, setConfirmDiscardVisit] = useState(false);
   const keepEditingVisit = useRef<HTMLButtonElement>(null);
-  const [dossierView, setDossierView] = useState<DossierView>(initialTreatmentLink ? 'History' : initialDossierView ?? 'Overview');
-  const [historyFilter, setHistoryFilter] = useState<'all' | 'visits' | 'labs'>('all');
+  const [dossierView, setDossierView] = useState<DossierView>(initialTreatmentLink ? 'Medical Details' : initialDossierView ?? 'Overview');
+  const [medicalFilter, setMedicalFilter] = useState<'all' | 'visits' | 'labs'>('all');
+  const [labDraft, setLabDraft] = useState<{ index: number; lab: LabResult } | null>(null);
+  const [prescriptionTarget, setPrescriptionTarget] = useState<{ visit?: Consultation } | null>(null);
+  const [exportingStatement, setExportingStatement] = useState(false);
   const dossierGeneration = useRef(0);
   const dossierBody = useRef<HTMLDivElement>(null);
   const dossierDialog = useRef<HTMLDialogElement>(null);
@@ -198,7 +212,7 @@ export const PatientRecordsView = ({
     if (element && !element.open) element.showModal();
   }, []);
   useLayoutEffect(() => {
-    if (recordingVisit && dossierView === 'History') {
+    if (recordingVisit && dossierView === 'Medical Details') {
       dossierBody.current?.querySelector<HTMLTextAreaElement>('#dossier-visit-notes')?.focus();
     }
   }, [recordingVisit, dossierView, selectedPatientSnapshot]);
@@ -237,16 +251,61 @@ export const PatientRecordsView = ({
   // History and billing see the current patient; a profile edit keeps its starting revision.
   const selectedPatient = isEditing && currentDossierPatient ? selectedPatientSnapshot : currentDossierPatient;
   const dossierPatientId = currentDossierPatient?.id;
+  const fetchBillingHistoryPage = useEffectEvent((patientId: string, after?: BillingCursor) =>
+    billingGateway.history(patientId, after));
+  const reversedVisitKey = canEdit && dossierPatientId
+    ? JSON.stringify([clinicId, dossierPatientId, currentDossierPatient?.billing?.seq ?? 0, currentDossierPatient?.billing?.lastEntryId ?? ''])
+    : '';
+  const [loadedReversedVisits, setLoadedReversedVisits] = useState<{ key: string; ids: string[] } | null>(null);
+  useEffect(() => {
+    if (!reversedVisitKey || !dossierPatientId) return;
+    let active = true;
+    void (async () => {
+      try {
+        const entries: BillingEntry[] = [];
+        let cursor: BillingCursor | undefined;
+        for (let pageCount = 0; pageCount < 40; pageCount++) {
+          const page = await fetchBillingHistoryPage(dossierPatientId, cursor);
+          if (!active) return;
+          entries.push(...page.entries);
+          if (!page.next) break;
+          cursor = page.next;
+        }
+        const consultationByChargeId = new Map<string, string>();
+        for (const entry of entries) {
+          if (entry.kind === 'charge' && entry.consultationId) {
+            consultationByChargeId.set(entry.id, entry.consultationId);
+          }
+        }
+        const reversed = new Set<string>();
+        for (const entry of entries) {
+          if (entry.kind !== 'reversal') continue;
+          const visitId = consultationByChargeId.get(entry.originalEntryId)
+            ?? (entry.originalEntryId.startsWith('VISIT-') ? entry.originalEntryId.slice('VISIT-'.length) : undefined);
+          if (visitId) reversed.add(visitId);
+        }
+        if (active) setLoadedReversedVisits({ key: reversedVisitKey, ids: [...reversed] });
+      } catch {
+        // Billing history unavailable (e.g. offline or workspace switched).
+      }
+    })();
+    return () => { active = false; };
+  }, [reversedVisitKey, dossierPatientId]);
+  const reversedVisitIds = useMemo(
+    () => new Set(loadedReversedVisits?.key === reversedVisitKey ? loadedReversedVisits.ids : []),
+    [loadedReversedVisits, reversedVisitKey],
+  );
   const admissionDraftDirty = name !== '' || species !== 'Canine' || breed !== '' || gender !== 'Male'
-    || ownerName !== '' || ownerContact !== '' || weight !== '' || reason !== ''
+    || ownerName !== '' || ownerContact !== '' || weight !== '' || reason !== '' || attendingVetId !== ''
     || selectedAdmissions.length !== 1 || selectedAdmissions[0] !== 'Medical Checkup'
     || newPatientImage !== null;
   const profileDraftDirty = isEditing && !!editForm && !!selectedPatientSnapshot
     && JSON.stringify(editForm) !== JSON.stringify(selectedPatientSnapshot);
+  const labDraftDirty = labDraft !== null;
   useUnsavedDraftGuard('patient-records',
-    visitDirty || profileDraftDirty || admissionDraftDirty,
-    visitDirty ? 'visit notes' : profileDraftDirty ? 'dossier profile changes' : 'patient admission draft');
-  const [focusedConsultation, setFocusedConsultation] = useState<{ selection: string; id: string; view: 'History' | 'Billing' }>();
+    visitDirty || profileDraftDirty || labDraftDirty || admissionDraftDirty,
+    visitDirty ? 'visit notes' : profileDraftDirty ? 'dossier profile changes' : labDraftDirty ? 'clinical record changes' : 'patient admission draft');
+  const [focusedConsultation, setFocusedConsultation] = useState<{ selection: string; id: string; view: 'Medical Details' | 'Billing' }>();
   const focusVisitId = focusedConsultation?.selection === selection ? focusedConsultation.id : '';
   const linkedVisits = useDossierConsultations(clinicId, staffUid, dossierPatientId, 'linked');
   const pendingVisits = useDossierConsultations(clinicId, staffUid, dossierPatientId, 'pending');
@@ -278,7 +337,7 @@ export const PatientRecordsView = ({
   useLayoutEffect(() => {
     const target = pendingDossierFocus.current;
     if (!target || !focusedRecord) return;
-    const expected = dossierView === 'History' ? `dossier-visit-${focusedRecord.id}`
+    const expected = dossierView === 'Medical Details' ? `dossier-visit-${focusedRecord.id}`
       : dossierView === 'Billing' ? billingVisitTarget(focusedRecord) : '';
     if (target !== expected) return;
     const element = dossierDialog.current?.querySelector<HTMLElement>(`#${CSS.escape(target)}`);
@@ -296,13 +355,15 @@ export const PatientRecordsView = ({
     setSelectedPatient(patient);
     setIsEditing(false);
     setEditForm(null);
+    setLabDraft(null);
+    setPrescriptionTarget(null);
     setProfileError(null);
     setLinkedVisit(null);
     setRecordingVisit(forVisit);
     setVisitDirty(false);
     setConfirmDiscardVisit(false);
-    setDossierView(forVisit ? 'History' : 'Overview');
-    setHistoryFilter('all');
+    setDossierView(forVisit ? 'Medical Details' : 'Overview');
+    setMedicalFilter('all');
     setShowFullReport(true);
   }
 
@@ -315,6 +376,8 @@ export const PatientRecordsView = ({
     pendingDossierFocus.current = '';
     setIsEditing(false);
     setEditForm(null);
+    setLabDraft(null);
+    setPrescriptionTarget(null);
     setSelectedPatient(null);
     setLastDossierPatient(null);
     setRecordingVisit(false);
@@ -339,11 +402,13 @@ export const PatientRecordsView = ({
       setConfirmDiscardVisit(true);
       return;
     }
+    if (labDraftDirty && !window.confirm('Discard unsaved clinical record changes? Your edits will be lost.')) return;
     if (profileDraftDirty && !window.confirm('Discard unsaved dossier profile changes? Your edits will be lost.')) return;
     closeDossier();
   }
 
   function discardVisitAndClose() {
+    if (labDraftDirty && !window.confirm('Discard unsaved clinical record changes too? Your edits will be lost.')) return;
     if (profileDraftDirty && !window.confirm('Discard unsaved dossier profile changes too? Your edits will be lost.')) return;
     setVisitDirty(false);
     setConfirmDiscardVisit(false);
@@ -359,12 +424,12 @@ export const PatientRecordsView = ({
   function changeDossierView(view: DossierView, target?: string) {
     pendingDossierFocus.current = '';
     setDossierView(view);
-    if (view === 'History' && target && target !== 'dossier-visit-notes') setHistoryFilter('all');
+    if (view === 'Medical Details' && target && target !== 'dossier-visit-notes') setMedicalFilter('all');
     if (!target) dossierBody.current?.scrollTo({ top: 0 });
     else requestAnimationFrame(() => dossierDialog.current?.querySelector<HTMLElement>(`#${CSS.escape(target)}`)?.focus());
   }
-  function openConsultationView(view: 'History' | 'Billing', visit: Consultation) {
-    const target = view === 'History' ? `dossier-visit-${visit.id}` : billingVisitTarget(visit);
+  function openConsultationView(view: 'Medical Details' | 'Billing', visit: Consultation) {
+    const target = view === 'Medical Details' ? `dossier-visit-${visit.id}` : billingVisitTarget(visit);
     changeDossierView(view, target);
     if (!isDemo && visit.patientId === dossierPatientId) {
       setFocusedConsultation({ selection, id: visit.id, view });
@@ -435,32 +500,96 @@ export const PatientRecordsView = ({
       input.value = '';
     }
   };
-  const handleLabImageUpload = async (labId: string, file: File) => {
-    if (!editForm) return;
+  const handleLabDraftImageUpload = async (file: File) => {
+    if (!currentDossierPatient || !labDraft) return;
     setPendingImages(count => count + 1);
 
     try {
       const image = await compressImageFileToBlob(file, DOCUMENT_IMAGE_OPTIONS);
       const key = await uploadPatientImage({
         clinicId,
-        patientId: editForm.id,
+        patientId: currentDossierPatient.id,
         blob: image.blob
       });
 
-      setEditForm(prev => {
-        if (!prev) return prev;
-        const labResults = [...(prev.labResults || [])];
-        const index = labResults.findIndex(lab => lab.id === labId);
-        if (index < 0) return prev;
-        labResults[index] = { ...labResults[index], imageUrl: key };
-        return { ...prev, labResults };
-      });
+      setLabDraft(prev => prev ? { ...prev, lab: { ...prev.lab, imageUrl: key } } : prev);
     } catch (err) {
       console.error('[Images] Failed to upload lab printout', err);
       triggerToast(err instanceof Error ? err.message : "Could not read that image. Try a JPG or PNG file.");
     } finally {
       setPendingImages(count => count - 1);
     }
+  };
+
+  const openNewLabDraft = () => {
+    setLabDraft({
+      index: -1,
+      lab: {
+        id: crypto.randomUUID(),
+        testName: 'New Diagnostic Panel',
+        date: localDate(new Date()),
+        findings: '',
+        imageUrl: '',
+        metrics: {},
+      },
+    });
+  };
+
+  const openEditLabDraft = (index: number) => {
+    const target = currentDossierPatient?.labResults?.[index];
+    if (!target) return;
+    const cloned = JSON.parse(JSON.stringify(target)) as LabResult;
+    setLabDraft({
+      index,
+      lab: {
+        ...cloned,
+        id: cloned.id || crypto.randomUUID(),
+        metrics: cloned.metrics ?? {},
+        findings: cloned.findings ?? '',
+        imageUrl: cloned.imageUrl ?? '',
+      },
+    });
+  };
+
+  const saveLabDraft = async () => {
+    if (!canEdit || !currentDossierPatient || !labDraft || isSavingPatient || pendingImages > 0) return;
+    const nextLab: LabResult = {
+      ...labDraft.lab,
+      testName: labDraft.lab.testName.trim() || 'Untitled record',
+    };
+    const nextLabs = [...(currentDossierPatient.labResults ?? [])];
+    if (labDraft.index < 0) nextLabs.push(nextLab);
+    else nextLabs[labDraft.index] = nextLab;
+    const normalizedLabs = normalizeLabPanels(nextLabs) ?? [];
+    const updated: PatientRecord = { ...currentDossierPatient, labResults: normalizedLabs };
+    setIsSavingPatient(true);
+    let saved = false;
+    try {
+      saved = await onUpdatePatient(updated, message => triggerToast(message));
+    } finally {
+      setIsSavingPatient(false);
+    }
+    if (!saved) return;
+    if (!isEditing) setSelectedPatient(updated);
+    setLabDraft(null);
+    triggerToast('Clinical record saved.');
+  };
+
+  const deleteLabRecord = async (index: number) => {
+    if (!canEdit || !currentDossierPatient || isSavingPatient || pendingImages > 0) return;
+    if (!window.confirm('Delete this saved lab panel? Saving permanently deletes it from the patient record.')) return;
+    const nextLabs = (currentDossierPatient.labResults ?? []).filter((_, i) => i !== index);
+    const updated: PatientRecord = { ...currentDossierPatient, labResults: nextLabs };
+    setIsSavingPatient(true);
+    let saved = false;
+    try {
+      saved = await onUpdatePatient(updated, message => triggerToast(message));
+    } finally {
+      setIsSavingPatient(false);
+    }
+    if (!saved) return;
+    if (!isEditing) setSelectedPatient(updated);
+    triggerToast('Clinical record deleted.');
   };
 
   const toggleAdmission = (type: string) => {
@@ -523,6 +652,7 @@ const handleAdmitPatient = async (e: React.FormEvent) => {
     }
   }
 
+  const chosenVet = activeVets.find(vet => vet.id === attendingVetId);
   const saved = await onCreatePatient(
     trimmedName,
     species,
@@ -533,7 +663,8 @@ const handleAdmitPatient = async (e: React.FormEvent) => {
     weightNumber,
     selectedAdmissions,
     reason.trim(),
-    pictures
+    pictures,
+    chosenVet ? { id: chosenVet.id, name: chosenVet.name } : undefined
   );
   if (!saved) return;
 
@@ -554,6 +685,7 @@ const handleAdmitPatient = async (e: React.FormEvent) => {
     setOwnerContact('');
     setWeight('');
     setReason('');
+    setAttendingVetId('');
     setSelectedAdmissions(['Medical Checkup']);
     setAdmissionAttempted(false);
     setNewPatientImage(null);
@@ -601,6 +733,7 @@ const searchedPatients = patients.filter((pat) => {
   return (
     pat.name.toLowerCase().includes(q) ||
     pat.ownerName.toLowerCase().includes(q) ||
+    (pat.attendingVetName ?? '').toLowerCase().includes(q) ||
     pat.id.toLowerCase().includes(q) ||
     pat.species.toLowerCase().includes(q) ||
     pat.breed.toLowerCase().includes(q)
@@ -847,6 +980,25 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
               </div>
             </div>
 
+            <div className="border-t border-hairline pt-3 space-y-1.5">
+              <label htmlFor="admission-attending-vet" className="block text-xs font-bold text-content-copy">
+                Attending veterinarian
+              </label>
+              <select
+                id="admission-attending-vet"
+                className="w-full p-2.5 bg-field-subtle border border-field-outline rounded-xl text-xs font-bold text-content-title outline-none"
+                value={attendingVetId}
+                onChange={e => setAttendingVetId(e.target.value)}
+              >
+                <option value="">Unassigned</option>
+                {activeVets.map(vet => (
+                  <option key={vet.id} value={vet.id}>
+                    {vet.name}{vet.position ? ` — ${vet.position}` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             <details className="space-y-3 rounded-xl border border-line p-3">
               <summary className="cursor-pointer font-semibold text-content-heading">Optional photo and notes
                 {(newPatientImage || reason.trim()) && <span className="text-sm font-normal text-muted"> · Draft added</span>}
@@ -992,6 +1144,7 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                           </p>
                           <p id={`guardian-${pat.id}`} className="mt-1 text-xs text-content-copy">
                             Guardian: {pat.ownerName || 'Not recorded'} · <span className="font-mono">{pat.id}</span>
+                            {pat.attendingVetName && <> · Attending: <strong>{pat.attendingVetName}</strong></>}
                           </p>
                         </div>
                       </div>
@@ -1089,6 +1242,9 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                       {currentDossierPatient.ownerContact
                         ? <a className="font-semibold text-brand-text underline" href={`tel:${currentDossierPatient.ownerContact.replace(/[^\d+]/g, '')}`}>{currentDossierPatient.ownerContact}</a>
                         : <span>No phone on file</span>}
+                      {currentDossierPatient.attendingVetName && (
+                        <span>· Attending: <strong>{currentDossierPatient.attendingVetName}</strong></span>
+                      )}
                     </p>
                   </div>
                 </div>
@@ -1098,11 +1254,11 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                 </button>
               </div>
               <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-                <nav className="grid w-full grid-cols-4 gap-1 sm:w-auto" aria-label="Patient dossier views">
+                <nav className="flex w-full gap-1 sm:w-auto" aria-label="Patient dossier views">
                   {dossierViews.map(view => (
                     <button key={view} type="button" aria-current={dossierView === view ? 'page' : undefined}
                       onClick={() => changeDossierView(view)}
-                      className={`min-h-10 rounded-t-lg border-b-2 px-1 text-center text-sm font-bold sm:px-3 ${dossierView === view
+                      className={`min-h-10 flex-1 whitespace-nowrap rounded-t-lg border-b-2 px-1.5 text-center text-xs font-bold sm:flex-none sm:px-3 sm:text-sm ${dossierView === view
                         ? 'border-brand-outline bg-brand-wash text-brand-text-strong' : 'border-transparent text-content-copy hover:bg-panel-subtle'}`}>
                       {view}
                     </button>
@@ -1112,11 +1268,14 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                   {canEdit && <button type="button" aria-label="Record visit for this patient"
                     onClick={() => {
                       setRecordingVisit(true);
-                      changeDossierView('History', 'dossier-visit-notes');
+                      changeDossierView('Medical Details', 'dossier-visit-notes');
                     }} className="vc-btn vc-btn-sm vc-btn-primary">
                     <PlusCircle className="h-4 w-4" aria-hidden="true" />
                     Record visit
                   </button>}
+                  <button type="button" onClick={() => setPrescriptionTarget({})} className="vc-btn vc-btn-sm">
+                    <Printer className="h-4 w-4" aria-hidden="true" /> Print / Export Rx
+                  </button>
                   {!isEditing && <button type="button" onClick={() => window.print()} className="vc-btn vc-btn-sm">
                     <FileSpreadsheet className="h-4 w-4" aria-hidden="true" /> Print / Export
                   </button>}
@@ -1151,8 +1310,8 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                   showAppointments={showAppointments} />
               </section>
 
-              <section aria-labelledby="dossier-history-title" className={`space-y-4 ${dossierView !== 'History' ? 'hidden print:block' : ''}`}>
-                <h3 id="dossier-history-title" tabIndex={-1} className="text-lg font-bold">History</h3>
+              <section aria-labelledby="dossier-medical-title" className={`space-y-4 ${dossierView !== 'Medical Details' ? 'hidden print:block' : ''}`}>
+                <h3 id="dossier-medical-title" tabIndex={-1} className="text-lg font-bold">Medical Details</h3>
                 {recordingVisit && <div data-linked-visit={linkedVisit ? '' : undefined} className="print:hidden"><VisitRecorder
                   key={currentDossierPatient.id}
                   patient={currentDossierPatient} inventory={inventory} canEdit={canEdit}
@@ -1166,7 +1325,7 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                     const generation = dossierGeneration.current;
                     const saved = await onSaveConsultation(currentDossierPatient, draft);
                     if (dossierGeneration.current !== generation) return false;
-                    if (saved && !isDemo && draft.operationId) setFocusedConsultation({ selection, id: draft.operationId, view: 'History' });
+                    if (saved && !isDemo && draft.operationId) setFocusedConsultation({ selection, id: draft.operationId, view: 'Medical Details' });
                     return saved;
                   }}
                   onClose={saved => {
@@ -1179,55 +1338,324 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                     if (saved && visitPicker && pickerResult.current) onFinishVisitPicker?.();
                     setRecordingVisit(false);
                     setLinkedVisit(null);
-                    if (dossierView === 'History') {
-                      if (saved) setHistoryFilter('all');
-                      dossierDialog.current?.querySelector<HTMLElement>(saved ? '#dossier-history-title' : '[aria-label="Record visit for this patient"]')?.focus();
+                    if (dossierView === 'Medical Details') {
+                      if (saved) setMedicalFilter('all');
+                      dossierDialog.current?.querySelector<HTMLElement>(saved ? '#dossier-medical-title' : '[aria-label="Record visit for this patient"]')?.focus();
                     }
                   }}
                   triggerToast={triggerToast}
                 /></div>}
-                <div className="flex flex-wrap items-end gap-2 print:hidden">
-                  <label className="vc-label">Filter history
-                    <select id="dossier-history-filter" className="vc-input" value={historyFilter} onChange={event => setHistoryFilter(event.currentTarget.value as typeof historyFilter)}>
-                      <option value="all">All history</option>
-                      <option value="visits">Visits &amp; treatments</option>
-                      <option value="labs">Lab results</option>
-                    </select>
-                  </label>
-                  {historyFilter !== 'all' && <button type="button" className="vc-btn" onClick={() => {
-                    setHistoryFilter('all');
-                    dossierDialog.current?.querySelector<HTMLSelectElement>('#dossier-history-filter')?.focus();
-                  }}>Show all</button>}
-                </div>
-                {historyFilter !== 'labs' && partialHistory &&
-                  <p role="status" className="vc-note">Visit history is incomplete. More records may be available.</p>}
-                {historyFilter !== 'labs' && <p className="vc-note">{unlinkedHistoryNote}</p>}
-                {historyFilter !== 'labs' && focusedConsultation?.view === 'History' &&
-                  !historyItems.some(item => item.kind === 'visits' && item.visit.id === focusVisitId) && focusedVisitStatus}
-                {(historyFilter === 'labs' || !partialHistory) &&
-                  !historyItems.some(item => historyFilter === 'all' || item.kind === historyFilter) &&
-                  <p className={`vc-note ${historyItems.length ? 'print:hidden' : ''}`}>
-                    {historyFilter !== 'labs' ? 'No records found in the linked history.' : 'No records in this view.'}
-                  </p>}
-                {historyItems.map(item => (
-                  <div key={item.target} className={historyFilter !== 'all' && item.kind !== historyFilter ? 'hidden print:block' : undefined}>
-                    {item.kind === 'visits'
-                       ? <VisitHistoryCard entry={item.visit} id={item.target} patient={currentDossierPatient}
-                           onChangeVisit={canEdit ? (visit, change) => onChangeConsultation(currentDossierPatient, visit, change) : undefined}
-                           onReturnStock={canEdit && onReturnVisitStock ? visit => onReturnVisitStock(currentDossierPatient, visit) : undefined}
-                            onReviewBilling={() => openConsultationView('Billing', item.visit)}
-                            onOpenBilling={() => changeDossierView('Billing')} />
-                      : <DossierLabCard lab={item.lab} id={item.target} triggerToast={triggerToast} />}
-                  </div>
-                ))}
-                {online && historyFilter !== 'labs' && !isDemo && <>
-                  {(linkedVisits.status.hasMore || linkedVisits.status.error) && <PageControls label="visits"
-                    status={linkedVisits.status} onLoad={linkedVisits.load} />}
-                </>}
+                {(() => {
+                  const labItems = historyItems.filter(item => item.kind === 'labs');
+                  const visitItems = historyItems.filter(item => item.kind === 'visits');
+                  return <>
+                    <div role="group" aria-label="Filter medical details" className="flex flex-wrap gap-2 print:hidden">
+                      {([
+                        ['all', 'All'],
+                        ['labs', `Records and pictures (${labItems.length})`],
+                        ['visits', `Visits and treatments (${visitItems.length})`],
+                      ] as const).map(([key, label]) => (
+                        <button key={key} type="button" aria-pressed={medicalFilter === key}
+                          onClick={() => setMedicalFilter(key)}
+                          className={`vc-btn vc-btn-sm ${medicalFilter === key ? 'vc-btn-primary' : ''}`}>
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <section id="medical-records" tabIndex={-1} aria-labelledby="medical-records-title"
+                      className={`space-y-3 ${medicalFilter === 'visits' ? 'hidden print:block' : ''}`}>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h4 id="medical-records-title" className="text-base font-bold text-content-heading">Clinical records and pictures</h4>
+                        {canEdit && !labDraft && (
+                          <button type="button" className="vc-btn vc-btn-sm print:hidden"
+                            disabled={isSavingPatient || pendingImages > 0}
+                            onClick={openNewLabDraft}>
+                            + Add record
+                          </button>
+                        )}
+                      </div>
+
+                      {labDraft && (
+                        <fieldset disabled={!canEdit || isSavingPatient} className="space-y-4 rounded-xl border border-outline-soft bg-panel p-4 shadow-sm print:hidden">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="text"
+                              aria-label="Record panel name"
+                              className="vc-input min-w-0 flex-1 basis-44"
+                              value={labDraft.lab.testName}
+                              onChange={e => setLabDraft(prev => prev ? { ...prev, lab: { ...prev.lab, testName: e.target.value } } : prev)}
+                              placeholder="Panel Name (e.g. Complete Blood Count)"
+                            />
+                            <input
+                              type="text"
+                              aria-label="Record date"
+                              className="vc-input w-36 max-w-full"
+                              value={labDraft.lab.date}
+                              onChange={e => setLabDraft(prev => prev ? { ...prev, lab: { ...prev.lab, date: e.target.value } } : prev)}
+                              placeholder="MM/DD/YYYY"
+                            />
+                          </div>
+
+                          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                            <div>
+                              {labDraft.lab.imageUrl ? (
+                                <div className="relative h-44 w-full overflow-hidden rounded-xl bg-slate-900">
+                                  <StoredImage value={labDraft.lab.imageUrl} className="h-full w-full object-contain" alt="Lab Printout" />
+                                  <button type="button"
+                                    onClick={() => setLabDraft(prev => prev ? { ...prev, lab: { ...prev.lab, imageUrl: '' } } : prev)}
+                                    className="absolute top-2 right-2 rounded-lg bg-red-600/90 px-2 py-1 text-xs font-bold text-white hover:bg-red-700">
+                                    Remove
+                                  </button>
+                                </div>
+                              ) : (
+                                <label className="flex h-44 w-full cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-outline bg-panel-subtle p-3 text-center transition-colors hover:bg-panel focus-within:ring-2 focus-within:ring-brand-text">
+                                  <FileSpreadsheet className="mb-2 h-6 w-6 text-content-faint" aria-hidden="true" />
+                                  <span className="text-xs font-bold text-content-secondary">Upload Lab Printout</span>
+                                  <span className="mt-1 text-[11px] text-content-faint">Attach CBC, chemistry, or X-ray photo</span>
+                                  <input
+                                    type="file"
+                                    className="sr-only"
+                                    accept="image/*"
+                                    disabled={isSavingPatient || pendingImages > 0}
+                                    onChange={async e => {
+                                      const file = e.target.files?.[0];
+                                      if (!file) return;
+                                      const input = e.target;
+                                      await handleLabDraftImageUpload(file);
+                                      input.value = '';
+                                    }}
+                                  />
+                                </label>
+                              )}
+                            </div>
+
+                            <div className="min-w-0 space-y-3 md:col-span-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[11px] font-bold uppercase tracking-wider text-content-faint">Analyte Data (Manual)</span>
+                                <button type="button" className="vc-btn vc-btn-sm"
+                                  onClick={() => {
+                                    const newKey = prompt("Enter metric name (e.g. GLU, ALP, BUN):");
+                                    if (!newKey || !newKey.trim()) return;
+                                    const trimmed = newKey.trim();
+                                    setLabDraft(prev => prev ? {
+                                      ...prev,
+                                      lab: { ...prev.lab, metrics: { ...(prev.lab.metrics ?? {}), [trimmed]: '' } },
+                                    } : prev);
+                                  }}>
+                                  + Add Metric Row
+                                </button>
+                              </div>
+
+                              {Object.keys(labDraft.lab.metrics ?? {}).length === 0 ? (
+                                <p className="vc-note">No analyte rows yet.</p>
+                              ) : (
+                                <div className="space-y-2">
+                                  {Object.entries(labDraft.lab.metrics ?? {}).map(([key, val], metricIndex) => (
+                                    <div key={key} className="flex items-center gap-2">
+                                      <label htmlFor={`dossier-lab-draft-metric-${metricIndex}`}
+                                        className="min-w-[80px] rounded-md border border-outline-soft bg-panel-subtle px-2 py-1.5 text-center text-xs font-bold text-content-secondary">
+                                        {key}
+                                      </label>
+                                      <input
+                                        id={`dossier-lab-draft-metric-${metricIndex}`}
+                                        type="text"
+                                        className="vc-input flex-1"
+                                        value={val}
+                                        placeholder="e.g. Normal, High, 12.5"
+                                        onChange={e => setLabDraft(prev => prev ? {
+                                          ...prev,
+                                          lab: { ...prev.lab, metrics: { ...(prev.lab.metrics ?? {}), [key]: e.target.value } },
+                                        } : prev)}
+                                      />
+                                      <button type="button" aria-label={`Remove metric ${key}`} className="vc-btn vc-btn-sm"
+                                        onClick={() => setLabDraft(prev => {
+                                          if (!prev) return prev;
+                                          const nextMetrics = { ...(prev.lab.metrics ?? {}) };
+                                          delete nextMetrics[key];
+                                          return { ...prev, lab: { ...prev.lab, metrics: nextMetrics } };
+                                        })}>
+                                        ×
+                                      </button>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+
+                              <label className="vc-label">Findings Summary
+                                <input
+                                  type="text"
+                                  className="vc-input"
+                                  value={labDraft.lab.findings ?? ''}
+                                  onChange={e => setLabDraft(prev => prev ? { ...prev, lab: { ...prev.lab, findings: e.target.value } } : prev)}
+                                  placeholder="Optional findings note"
+                                />
+                              </label>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap gap-2">
+                            <button type="button" className="vc-btn" disabled={isSavingPatient || pendingImages > 0}
+                              onClick={() => setLabDraft(null)}>Cancel</button>
+                            <button type="button" className="vc-btn vc-btn-primary" disabled={!canEdit || isSavingPatient || pendingImages > 0}
+                              onClick={() => void saveLabDraft()}>Save record</button>
+                          </div>
+                        </fieldset>
+                      )}
+
+                      {(() => {
+                        const visibleLabItems = labItems.filter(item =>
+                          !(labDraft && labDraft.index >= 0 && Number(item.target.split('-').pop()) === labDraft.index));
+                        if (visibleLabItems.length > 0) {
+                          return (
+                            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                              {visibleLabItems.map(item => {
+                                if (item.kind !== 'labs') return null;
+                                const idx = Number(item.target.split('-').pop());
+                                return (
+                                  <DossierLabCard
+                                    key={item.target}
+                                    lab={item.lab}
+                                    id={item.target}
+                                    triggerToast={triggerToast}
+                                    canEdit={canEdit}
+                                    editing={labDraft !== null}
+                                    onEdit={() => openEditLabDraft(idx)}
+                                    onDelete={() => void deleteLabRecord(idx)}
+                                  />
+                                );
+                              })}
+                            </div>
+                          );
+                        }
+                        if (labItems.length === 0 && !labDraft) {
+                          return (
+                            <p className="rounded-xl border border-outline-soft bg-panel p-4 text-sm text-content-hint">
+                              No lab records or pictures yet.
+                            </p>
+                          );
+                        }
+                        return null;
+                      })()}
+                    </section>
+
+                    <section aria-labelledby="medical-visits-title"
+                      className={`space-y-3 ${medicalFilter === 'labs' ? 'hidden print:block' : ''}`}>
+                      <h4 id="medical-visits-title" className="text-base font-bold text-content-heading">Visit and treatment timeline</h4>
+                      {partialHistory && <p role="status" className="vc-note">Visit history is incomplete. More records may be available.</p>}
+                      <p className="vc-note">{unlinkedHistoryNote}</p>
+                      {focusedConsultation?.view === 'Medical Details' &&
+                        !visitItems.some(item => item.kind === 'visits' && item.visit.id === focusVisitId) && focusedVisitStatus}
+                      {!partialHistory && visitItems.length === 0 && (
+                        <p className="rounded-xl border border-outline-soft bg-panel p-4 text-sm text-content-hint">
+                          No visits recorded.
+                        </p>
+                      )}
+                      {visitItems.map(item => item.kind === 'visits' ? (
+                        <VisitHistoryCard key={item.target} entry={item.visit} id={item.target} patient={currentDossierPatient}
+                          billingReversed={reversedVisitIds.has(item.visit.id)}
+                          onChangeVisit={canEdit ? (visit, change) => onChangeConsultation(currentDossierPatient, visit, change) : undefined}
+                          onReturnStock={canEdit && onReturnVisitStock ? visit => onReturnVisitStock(currentDossierPatient, visit) : undefined}
+                          onReviewBilling={() => openConsultationView('Billing', item.visit)}
+                          onOpenBilling={() => changeDossierView('Billing')}
+                          onOpenPrescription={visit => setPrescriptionTarget({ visit })} />
+                      ) : null)}
+                      {online && !isDemo && (linkedVisits.status.hasMore || linkedVisits.status.error) && (
+                        <PageControls label="visits" status={linkedVisits.status} onLoad={linkedVisits.load} />
+                      )}
+                    </section>
+                  </>;
+                })()}
               </section>
 
               <section aria-labelledby="dossier-billing-title" className={`space-y-4 ${dossierView !== 'Billing' ? 'hidden print:block' : ''}`}>
-                <h3 id="dossier-billing-title" tabIndex={-1} className="text-lg font-bold">Billing</h3>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 id="dossier-billing-title" tabIndex={-1} className="text-lg font-bold">Billing</h3>
+                  <div className="flex flex-wrap gap-2 print:hidden">
+                    <button
+                      type="button"
+                      className="vc-btn vc-btn-sm"
+                      disabled={exportingStatement}
+                      onClick={async () => {
+                        if (!currentDossierPatient || exportingStatement) return;
+                        setExportingStatement(true);
+                        try {
+                          const entries: BillingEntry[] = [];
+                          if (canEdit) {
+                            let cursor: BillingCursor | undefined;
+                            for (let pageCount = 0; pageCount < 40; pageCount++) {
+                              const page = await billingGateway.history(currentDossierPatient.id, cursor);
+                              entries.push(...page.entries);
+                              if (!page.next) break;
+                              cursor = page.next;
+                            }
+                          }
+                          printBillingStatementDocument({
+                            clinicName,
+                            letterhead: clinicLetterhead,
+                            patient: currentDossierPatient,
+                            entries,
+                            pendingCharges: billingItems.map(({ visit, charge }) => ({
+                              label: visitLabel(visit),
+                              date: visitDateLabel(visit),
+                              amountMinor: charge.amountMinor,
+                            })),
+                            statementDate: formatRxDate(),
+                          });
+                        } catch (error) {
+                          console.error('[Billing] Print statement failed:', error);
+                          triggerToast('Could not prepare the billing statement.');
+                        } finally {
+                          setExportingStatement(false);
+                        }
+                      }}
+                    >
+                      <Printer className="h-4 w-4" aria-hidden="true" /> Print Statement
+                    </button>
+                    <button
+                      type="button"
+                      className="vc-btn vc-btn-sm vc-btn-primary"
+                      disabled={exportingStatement}
+                      onClick={async () => {
+                        if (!currentDossierPatient || exportingStatement) return;
+                        setExportingStatement(true);
+                        try {
+                          const entries: BillingEntry[] = [];
+                          if (canEdit) {
+                            let cursor: BillingCursor | undefined;
+                            for (let pageCount = 0; pageCount < 40; pageCount++) {
+                              const page = await billingGateway.history(currentDossierPatient.id, cursor);
+                              entries.push(...page.entries);
+                              if (!page.next) break;
+                              cursor = page.next;
+                            }
+                          }
+                          await exportBillingStatementPdf({
+                            clinicName,
+                            letterhead: clinicLetterhead,
+                            patient: currentDossierPatient,
+                            entries,
+                            pendingCharges: billingItems.map(({ visit, charge }) => ({
+                              label: visitLabel(visit),
+                              date: visitDateLabel(visit),
+                              amountMinor: charge.amountMinor,
+                            })),
+                            statementDate: formatRxDate(),
+                          });
+                          triggerToast('Billing statement PDF exported.');
+                        } catch (error) {
+                          console.error('[Billing] Export statement PDF failed:', error);
+                          triggerToast('Could not export the billing statement PDF.');
+                        } finally {
+                          setExportingStatement(false);
+                        }
+                      }}
+                    >
+                      {exportingStatement ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Download className="h-4 w-4" aria-hidden="true" />}
+                      Export Statement PDF
+                    </button>
+                  </div>
+                </div>
                 <section aria-labelledby="dossier-pending-title" className="space-y-3 rounded-xl border border-outline-soft bg-panel p-4">
                   <h4 id="dossier-pending-title" className="text-sm font-bold">Pending visit charges</h4>
                   {focusedConsultation?.view === 'Billing' && !billingItems.some(({ visit }) => visit.id === focusVisitId) && focusedVisitStatus}
@@ -1239,7 +1667,7 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                       <h5 id={`${billingVisitTarget(visit)}-title`} className="text-sm font-bold">{visitLabel(visit)}</h5>
                       <p className="text-xs text-content-hint">{visitDateLabel(visit)}</p>
                       <button type="button" className="vc-btn vc-btn-sm mt-2"
-                         onClick={() => openConsultationView('History', visit)}>Open visit</button>
+                         onClick={() => openConsultationView('Medical Details', visit)}>Open visit</button>
                        <ConsultationActions patient={currentDossierPatient} visit={visit} billingOnly
                          onChangeVisit={canEdit ? (entry, change) => onChangeConsultation(currentDossierPatient, entry, change) : undefined} />
                     </div>
@@ -1374,6 +1802,37 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                           Choose Discharged to remove the patient from the active directory and retain their history.
                         </p>
                       </div>
+                      <div>
+                        <label htmlFor="dossier-edit-attending-vet" className="text-[10px] font-bold text-content-faint uppercase block mb-1">Attending Veterinarian</label>
+                        <select
+                          id="dossier-edit-attending-vet"
+                          className="w-full p-2 bg-field-subtle border border-field-outline rounded-lg text-xs font-bold text-content-title outline-none"
+                          value={editForm.attendingVetId || ''}
+                          onChange={e => {
+                            const nextId = e.target.value;
+                            if (!nextId) {
+                              setEditForm(prev => prev ? { ...prev, attendingVetId: undefined, attendingVetName: undefined } : prev);
+                              return;
+                            }
+                            const found = activeVets.find(vet => vet.id === nextId)
+                              ?? (editForm.attendingVetId === nextId && editForm.attendingVetName
+                                ? { id: nextId, name: editForm.attendingVetName } : null);
+                            if (found) {
+                              setEditForm(prev => prev ? { ...prev, attendingVetId: found.id, attendingVetName: found.name } : prev);
+                            }
+                          }}
+                        >
+                          <option value="">Unassigned</option>
+                          {editForm.attendingVetId && !activeVets.some(vet => vet.id === editForm.attendingVetId) && editForm.attendingVetName && (
+                            <option value={editForm.attendingVetId}>{editForm.attendingVetName} (Inactive)</option>
+                          )}
+                          {activeVets.map(vet => (
+                            <option key={vet.id} value={vet.id}>
+                              {vet.name}{vet.position ? ` — ${vet.position}` : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
                     </div>
 
                     <div className="bg-panel rounded-2xl p-6 border border-outline-soft shadow-sm md:col-span-2 space-y-4">
@@ -1418,270 +1877,12 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                     </div>
                   </div>
 
-                  {/* SECTION 1: LAB RESULTS (Image First OCR Approach) */}
-                  <div className="bg-panel rounded-2xl p-6 border border-outline-soft shadow-sm space-y-4">
-                    <div className="flex items-center justify-between border-b border-hairline pb-3">
-                      <h4 className="text-xs font-bold text-content-faint uppercase tracking-wider flex items-center gap-1.5">
-                        <TestTube className="w-4 h-4 text-brand-text" /> 1. Laboratory Printouts & Analytes
-                      </h4>
-                      <button 
-                        type="button"
-                        onClick={() => {
-                          const newPanels = [...(editForm.labResults || []), { 
-                            id: crypto.randomUUID(),
-                            testName: 'New Diagnostic Panel', 
-                            date: localDate(new Date()),
-                            imageUrl: '', 
-                            metrics: {} 
-                          }];
-                          handleEditChange('labResults', newPanels);
-                        }}
-                        className="bg-brand-wash hover:bg-brand-tint text-brand-text-strong font-bold px-3 py-1 rounded-lg text-xs transition-colors border border-brand-stroke"
-                      >
-                        + Add Lab Printout
-                      </button>
-                    </div>
-
-                    {editForm.labResults && editForm.labResults.length > 0 ? (
-                      <div className="space-y-6">
-                        {editForm.labResults.map((result, index) => (
-                          <div key={result.id || index} className="p-5 rounded-2xl border border-outline-soft bg-panel-subtle/50 space-y-4 shadow-sm">
-                            
-                            {/* Panel Header */}
-                            <div className="flex flex-wrap items-center gap-2">
-                              <input 
-                                type="text"
-                                className="min-w-0 flex-1 basis-44 p-2 bg-field-panel border border-field-outline rounded-lg text-sm font-bold text-content-title outline-none focus:ring-2 focus:ring-teal-500"
-                                aria-label={`Lab name ${index + 1}`}
-                                value={result.testName}
-                                onChange={(e) => {
-                                  const updated = [...(editForm.labResults || [])];
-                                  updated[index] = { ...result, testName: e.target.value };
-                                  handleEditChange('labResults', updated);
-                                }}
-                                placeholder="Panel Name (e.g. Complete Blood Count)"
-                              />
-                              <input 
-                                type="text"
-                                className="w-32 max-w-full p-2 bg-field-panel border border-field-outline rounded-lg text-sm font-bold text-content-copy outline-none focus:ring-2 focus:ring-teal-500"
-                                aria-label={`Lab date ${index + 1}`}
-                                value={result.date}
-                                onChange={(e) => {
-                                  const updated = [...(editForm.labResults || [])];
-                                  updated[index] = { ...result, date: e.target.value };
-                                  handleEditChange('labResults', updated);
-                                }}
-                                placeholder="MM/DD/YYYY"
-                              />
-                              <button 
-                                type="button"
-                                aria-label={`Remove lab ${index + 1}`}
-                                onClick={() => {
-                                  const filtered = (editForm.labResults || []).filter((_, i) => i !== index);
-                                  handleEditChange('labResults', filtered);
-                                }}
-                                className="text-content-faint hover:text-danger-mark p-2 bg-panel border border-outline-soft rounded-lg transition-colors"
-                              >
-                                <X className="w-4 h-4" />
-                              </button>
-                            </div>
-
-                            {/* Image Dropzone & Metrics Split */}
-                            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                              
-                              {/* Left: Image Upload Area */}
-                              <div className="col-span-1">
-                                {result.imageUrl ? (
-                                  <div className="relative w-full h-48 bg-slate-900 rounded-xl overflow-hidden group shadow-inner">
-                                    <StoredImage value={result.imageUrl} className="w-full h-full object-cover opacity-80 group-hover:opacity-100 transition-opacity" alt="Lab Printout" />
-                                    
-                                    <button 
-                                      type="button"
-                                      onClick={() => {
-                                        setEditForm(prev => {
-                                          if (!prev) return prev;
-                                          const updated = [...(prev.labResults || [])];
-                                          if (!updated[index]) return prev;
-                                          updated[index] = { ...updated[index], imageUrl: '' };
-                                          return { ...prev, labResults: updated };
-                                        });
-                                      }} 
-                                      className="absolute top-2 right-2 bg-red-500/90 text-white rounded-lg p-1.5 shadow backdrop-blur-sm hover:bg-red-600 transition-colors"
-                                      title="Remove Image"
-                                    >
-                                      <X className="w-4 h-4"/>
-                                    </button>
-
-                                    {/* MOCK AI EXTRACTION BUTTON */}
-                                    {demoLabExtraction && <button
-                                      type="button"
-                                      onClick={() => {
-                                        if (typeof triggerToast === 'function') {
-                                          triggerToast("Demo only: inserting example lab data, not analyzing this image.");
-                                        }
-                                        
-                                        setTimeout(() => {
-                                          const updated = [...(editForm.labResults || [])];
-                                          updated[index].testName = "IDEXX HealthChek Plus (CHEM 25 w/ SDMA)";
-                                          updated[index].metrics = {
-                                            'ALP': '163 H (Ref: 5-160)',
-                                            'BUN': '41 H (Ref: 9-31)',
-                                            'CREA': '0.9 N (Ref: 0.5-1.5)',
-                                            'BUN/CREA': '45.6 H',
-                                            'HEMOLYSIS': '+++ (Gross)',
-                                            'LIPEMIA': 'N (Gross Lipemia Flagged)'
-                                          };
-                                          handleEditChange('labResults', updated);
-                                          
-                                          const advancedAISummary = 
-                                            "CRITICAL CLINICAL SYNTHESIS (AI CLINICAL SYNTHESIS):\n\n" +
-                                            "1. HEPATOBILIARY ASSESSMENT:\n" +
-                                            "   - ALP is mildly elevated at 163 U/L (Reference: 5-160 U/L).\n" +
-                                            "   - CRUCIAL QUALITY FLAG: The sample exhibits severe hemolysis (Hemolysis Index: +++). Per laboratory controls, severe hemolysis can artificially suppress measured ALP by 25-50%. Therefore, the patient's true biological ALP activity is severely underestimated and likely ranges between 200–320 U/L. Clinical investigation for hepatobiliary pathology or drug-induced (steroid) induction is strongly recommended.\n\n" +
-                                            "2. RENAL ARCHITECTURE & FLUID BALANCE:\n" +
-                                            "   - BUN is elevated at 41 mg/dL (Reference: 9-31 mg/dL).\n" +
-                                            "   - Creatinine is completely unremarkable at 0.9 mg/dL (Reference: 0.5-1.5 mg/dL).\n" +
-                                            "   - The resulting BUN/Creatinine ratio is markedly high at 45.6.\n" +
-                                            "   - CLINICAL INTERPRETATION: The lack of concurrent Creatinine elevation rules out primary renal failure. This presentation is strongly indicative of pre-renal azotemia, most commonly secondary to severe dehydration, recent high-protein meal ingestion, or gastrointestinal hemorrhage. This correlates with the Gross Lipemia notification requiring ultracentrifugation.\n\n" +
-                                            "RECOMMENDED ACTION PIPELINE:\n" +
-                                            "   - Initiate proactive fluid therapy to resolve potential pre-renal dehydration components.\n" +
-                                            "   - Schedule a recheck chemistry panel utilizing a strictly fasted, unhemolyzed sample to get a true diagnostic baseline for ALP.";
-
-                                          handleEditChange('aiLabSummary', advancedAISummary);
-                                          
-                                          if (typeof triggerToast === 'function') {
-                                            triggerToast("Demo example inserted. Do not use it for clinical decisions.");
-                                          }
-                                        }, 1500);
-                                      }} 
-                                      className="absolute bottom-2 left-2 right-2 bg-purple-600/95 hover:bg-purple-500 text-white text-xs font-bold px-3 py-2 rounded-lg shadow-lg backdrop-blur-sm transition-colors flex justify-center items-center gap-2 border border-purple-400/50"
-                                    >
-                                      <Sparkles className="w-4 h-4 text-yellow-300"/> Demo extraction (example data)
-                                    </button>}
-                                  </div>
-                                ) : (
-                                  <label className="flex flex-col items-center justify-center w-full h-48 border-2 border-dashed border-outline rounded-xl bg-panel hover:bg-panel-subtle cursor-pointer transition-colors group focus-within:ring-2 focus-within:ring-brand-text">
-                                    <div className="bg-panel-raised p-3 rounded-full mb-2 group-hover:bg-brand-wash transition-colors">
-                                      <FileSpreadsheet className="w-6 h-6 text-content-faint group-hover:text-brand-mark" />
-                                    </div>
-                                    <span className="text-xs font-bold text-content-secondary">Upload Lab Printout</span>
-                                    <span className="text-[10px] text-content-faint mt-1 text-center px-4">Snap a photo of the CBC or Chemistry printout</span>
-                                    <input 
-                                      type="file" 
-                                      className="sr-only"
-                                      accept="image/*" 
-                                      disabled={isSavingPatient || pendingImages > 0}
-                                      onChange={async (e) => {
-                                        const file = e.target.files?.[0];
-                                        if (!file) return;
-
-                                        const input = e.target;
-                                        await handleLabImageUpload(result.id, file);
-                                        input.value = '';
-                                      }} 
-                                    />
-                                  </label>
-                                )}
-                              </div>
-
-                              {/* Right: Metrics Key Values */}
-                              <div className="min-w-0 flex flex-col md:col-span-2">
-                                <div className="flex items-center justify-between mb-2">
-                                  <p className="text-[10px] font-bold text-content-faint uppercase">{demoLabExtraction ? 'Analyte Data (Manual or Demo)' : 'Analyte Data (Manual)'}</p>
-                                  <button 
-                                    type="button"
-                                    onClick={() => {
-                                      const updated = [...(editForm.labResults || [])];
-                                      const newKey = prompt("Enter new metric name (e.g. 'GLU'):");
-                                      if (newKey) {
-                                        updated[index] = { ...result, metrics: { ...result.metrics, [newKey]: '' } };
-                                        handleEditChange('labResults', updated);
-                                      }
-                                    }}
-                                    className="text-[10px] font-bold text-brand-text bg-brand-wash px-2 py-1 rounded"
-                                  >
-                                    + Add Metric Row
-                                  </button>
-                                </div>
-                                
-                                <div className="bg-panel border border-outline-soft rounded-xl p-3 flex-1 overflow-y-auto max-h-48 space-y-2">
-                                  {Object.keys(result.metrics || {}).length === 0 ? (
-                                    <div className="flex h-full items-center justify-center text-xs text-content-faint italic text-center">
-                                      {demoLabExtraction ? 'Use the demo extraction for example data, or manually add metric rows.' : 'Manually add metric rows.'}
-                                    </div>
-                                  ) : (
-                                    Object.entries(result.metrics || {}).map(([key, val], metricIndex) => (
-                                      <div key={key} className="flex items-center bg-panel-subtle border border-hairline rounded-lg overflow-hidden focus-within:ring-1 focus-within:ring-teal-500">
-                                        <label htmlFor={`dossier-lab-${index}-metric-${metricIndex}`} className="bg-panel-pressed/50 px-3 py-2 text-xs font-black text-content-secondary uppercase border-r border-outline-soft min-w-[70px] text-center">
-                                          {key}
-                                        </label>
-                                        <input 
-                                          id={`dossier-lab-${index}-metric-${metricIndex}`}
-                                          type="text"
-                                          className="w-full p-2 text-sm font-bold text-content-heading outline-none bg-transparent"
-                                          value={val as string}
-                                          placeholder="e.g. Normal, High, 12.5"
-                                          onChange={(e) => {
-                                            const updated = [...(editForm.labResults || [])];
-
-                                            updated[index] = {
-                                              ...updated[index],
-                                              metrics: {
-                                                ...(updated[index].metrics || {}),
-                                                [key]: e.target.value
-                                              }
-                                            };
-
-                                            handleEditChange('labResults', updated);
-                                          }}
-                                        />
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            const updated = [...(editForm.labResults || [])];
-
-                                            const nextMetrics = {
-                                              ...(updated[index]?.metrics || {})
-                                            };
-
-                                            delete nextMetrics[key];
-
-                                            updated[index] = {
-                                              ...updated[index],
-                                              metrics: nextMetrics
-                                            };
-
-                                            handleEditChange('labResults', updated);
-                                          }}
-                                          className="px-2 text-slate-300 hover:text-danger-mark"
-                                        >
-                                          <X className="w-3 h-3" />
-                                        </button>
-                                      </div>
-                                    ))
-                                  )}
-                                </div>
-                              </div>
-
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="text-center py-8 bg-panel-subtle/50 rounded-xl border border-outline-soft border-dashed">
-                        <FileSpreadsheet className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-                        <p className="text-sm text-content-hint font-medium">No laboratory records attached.</p>
-                        <p className="text-xs text-content-faint">Add a lab printout to upload CBC or chemistry images.</p>
-                      </div>
-                    )}
-                  </div>
-
                   {/* SECTION 2: AI SUMMARY (Smart Interpretation) */}
                   {aiEnabled && <div className="bg-gradient-to-br from-purple-950/5 via-indigo-950/5 to-panel-subtle rounded-2xl p-6 border border-feature-stroke/80 shadow-sm space-y-3 relative overflow-hidden">
                     <div className="absolute top-0 left-0 w-1.5 h-full bg-purple-600" />
                     <div className="flex items-center justify-between mb-1">
                       <h4 id="dossier-ai-summary-label" className="text-xs font-bold text-feature-text-max uppercase tracking-wider flex items-center gap-1.5">
-                        <Sparkles className="w-4 h-4 text-feature-icon" /> 2. AI Synthesis of Clinical Data
+                        <Sparkles className="w-4 h-4 text-feature-icon" /> AI Synthesis of Clinical Data
                       </h4>
                       <span className="text-[10px] font-black tracking-widest uppercase bg-feature-wash text-feature-text px-2 py-0.5 rounded border border-feature-stroke">Gemini Output Window</span>
                     </div>
@@ -1698,10 +1899,10 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                     />
                   </div>}
 
-                  {/* SECTION 3: VET NOTES (Private Remarks) */}
+                  {/* VET NOTES (Private Remarks) */}
                    <div id="dossier-profile-notes" tabIndex={-1} className="bg-panel rounded-2xl p-6 border border-outline-soft shadow-sm space-y-3">
                     <h4 id="dossier-profile-notes-label" className="text-xs font-bold text-content-faint uppercase tracking-wider flex items-center gap-1.5">
-                      <Stethoscope className="w-4 h-4 text-content-secondary" /> {aiEnabled ? '3.' : '2.'} Vet&apos;s Personal Notes &amp; SOAP
+                      <Stethoscope className="w-4 h-4 text-content-secondary" /> Vet&apos;s Personal Notes &amp; SOAP
                     </h4>
                     <textarea 
                       aria-labelledby="dossier-profile-notes-label"
@@ -1741,6 +1942,22 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                           <span className="inline-block text-[10px] bg-brand-wash text-brand-text-strong px-2 py-0.5 rounded font-bold border border-brand-stroke mt-1">{selectedPatient.status}</span>
                         </div>
                       </div>
+                      <div className="mt-4 w-full text-left border-t border-hairline pt-3">
+                        <span className="text-[10px] text-content-faint font-bold uppercase block">Attending Veterinarian</span>
+                        <p className="mt-0.5 text-xs font-bold text-content-heading">{selectedPatient.attendingVetName || 'Unassigned'}</p>
+                      </div>
+                      {selectedPatient.admissionTypes && selectedPatient.admissionTypes.length > 0 && (
+                        <div className="mt-4 w-full text-left">
+                          <span className="text-[10px] text-content-faint font-bold uppercase block">Tags</span>
+                          <div className="mt-1 flex flex-wrap gap-1.5">
+                            {selectedPatient.admissionTypes.map(tag => (
+                              <span key={tag} className="inline-block rounded-md border border-outline-soft bg-panel-subtle px-2 py-0.5 text-[11px] font-semibold text-content-secondary">
+                                {tag}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                     </div>
 
                     <div className="bg-panel rounded-2xl p-6 border border-outline-soft shadow-sm md:col-span-2 space-y-4 flex flex-col justify-between">
@@ -1777,13 +1994,13 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                     </div>
                   </div>
                   
-                  {/* SECTION 2: AI SUMMARY (Read View) */}
+                  {/* AI SUMMARY (Read View) */}
                   {aiEnabled && <div className="bg-gradient-to-br from-purple-900/5 via-indigo-900/5 to-panel-subtle rounded-2xl p-6 border border-feature-stroke/70 shadow-sm space-y-3 relative overflow-hidden">
                     <div className="absolute top-0 left-0 w-1.5 h-full bg-purple-600" />
                     <div className="flex items-center justify-between border-b border-feature-stroke-soft/80 pb-2">
                       <h4 className="text-sm font-bold text-feature-text-max flex items-center gap-2">
                         <Sparkles className="w-4 h-4 text-feature-icon" />
-                        2. AI Summary of Clinical Data
+                        AI Summary of Clinical Data
                       </h4>
                       <span className="text-[10px] uppercase tracking-widest font-black text-purple-400">Automated Synthesis</span>
                     </div>
@@ -1792,11 +2009,11 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                     </p>
                   </div>}
 
-                  {/* SECTION 3: VET NOTES (Read View) */}
+                  {/* VET NOTES (Read View) */}
                   <div id="dossier-profile-notes" tabIndex={-1} className="bg-panel rounded-2xl p-6 border border-outline-soft shadow-sm space-y-3">
                     <h4 className="text-sm font-bold text-content-heading flex items-center gap-2 border-b border-hairline pb-3">
                       <Stethoscope className="w-5 h-5 text-content-secondary" />
-                      {aiEnabled ? '3.' : '2.'} Vet&apos;s Personal Notes
+                      Vet&apos;s Personal Notes
                     </h4>
                     <div className="bg-panel-subtle p-4 rounded-xl border border-hairline text-sm text-content-copy font-medium min-h-[60px]">
                       {selectedPatient.notes || selectedPatient.reason ? (
@@ -1830,22 +2047,20 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
       disabled={!canEdit || isSavingPatient || pendingImages > 0}
       onClick={async () => {
         if (!editForm) return;
-        const removedLabs = removedLabPanels(selectedPatientSnapshot?.labResults, editForm.labResults);
-        if (removedLabs.length > 0) {
-          const panel = removedLabs.length === 1 ? '1 saved lab panel' : `${removedLabs.length} saved lab panels`;
-          const pronoun = removedLabs.length === 1 ? 'it' : 'them';
-          if (!window.confirm(`Remove ${panel}? Saving permanently deletes ${pronoun} from the patient record.`)) return;
-        }
+        const payload: PatientRecord = {
+          ...editForm,
+          labResults: currentDossierPatient.labResults,
+        };
         setProfileError(null);
         setIsSavingPatient(true);
         let saved: boolean;
         try {
-          saved = await onUpdatePatient(editForm, (message, field) => setProfileError({ message, field }));
+          saved = await onUpdatePatient(payload, (message, field) => setProfileError({ message, field }));
         } finally {
           setIsSavingPatient(false);
         }
         if (!saved) return;
-        setSelectedPatient(editForm);
+        setSelectedPatient(payload);
         setIsEditing(false);
       }}
       className="vc-btn vc-btn-primary flex-1"
@@ -1854,6 +2069,7 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
     </button>
   </div>
 ) : (
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <button 
                     type="button"
                     disabled={!canEdit}
@@ -1862,10 +2078,24 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                   >
                     <PawPrint className="w-4 h-4"/> Edit Dossier Details
                   </button>
+                  <span className="vc-note">Lab records and pictures are in Medical Details.</span>
+                </div>
               )}
             </div>}
           </div>
         </dialog>
+      )}
+      {prescriptionTarget && currentDossierPatient && (
+        <PrescriptionDialog
+          clinicName={clinicName}
+          letterhead={clinicLetterhead}
+          patient={currentDossierPatient}
+          visit={prescriptionTarget.visit}
+          veterinarians={veterinarians}
+          userSignature={userSignature}
+          onClose={() => setPrescriptionTarget(null)}
+          triggerToast={triggerToast}
+        />
       )}
     </div>
   );

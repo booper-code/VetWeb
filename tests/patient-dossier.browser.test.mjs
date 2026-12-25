@@ -14,7 +14,7 @@ const openDobby = async ({ page, go }) => {
   return row;
 };
 
-test('Overview opens source records and History filters preserve the visit draft', { timeout: 30000 }, () =>
+test('Overview opens source records and Medical Details filters preserve the visit draft', { timeout: 30000 }, () =>
   withStaticDemoBrowser(async app => {
     const { page, button } = app;
     await openDobby(app);
@@ -22,16 +22,16 @@ test('Overview opens source records and History filters preserve the visit draft
     const navigation = dossier.getByRole('navigation', { name: 'Patient dossier views' });
     await dossier.getByRole('link', { name: '0917-123-4567' }).waitFor();
     assert.equal(await button(navigation, 'Overview').getAttribute('aria-current'), 'page');
-    await button(dossier, 'Open lab result').click();
+    await dossier.getByRole('button', { name: /^Records and pictures \(/ }).click();
     await dossier.getByRole('heading', { name: 'Complete Blood Count (CBC)', exact: true }).waitFor();
     await dossier.getByText('Logged: 06/22/2026', { exact: true }).waitFor();
-    const filter = dossier.getByLabel('Filter history');
-    assert.equal(await filter.inputValue(), 'all');
-    await filter.selectOption('labs');
-    assert.equal(await view(page, 'History').getByText(/Patient showing leg discomfort/).isVisible(), false);
-    await button(dossier, 'Show all').click();
-    await view(page, 'History').getByText(/Patient showing leg discomfort/).waitFor();
-    assert.equal(await filter.inputValue(), 'all');
+    const filterGroup = dossier.getByRole('group', { name: 'Filter medical details' });
+    assert.equal(await filterGroup.getByRole('button', { name: 'All', exact: true }).getAttribute('aria-pressed'), 'true');
+    await filterGroup.getByRole('button', { name: /^Records and pictures \(/ }).click();
+    assert.equal(await view(page, 'Medical Details').getByText(/Patient showing leg discomfort/).isVisible(), false);
+    await filterGroup.getByRole('button', { name: 'All', exact: true }).click();
+    await view(page, 'Medical Details').getByText(/Patient showing leg discomfort/).waitFor();
+    assert.equal(await filterGroup.getByRole('button', { name: 'All', exact: true }).getAttribute('aria-pressed'), 'true');
 
     await button(dossier, 'Record visit for this patient').click();
     await dossier.getByLabel('Clinical notes').fill('Draft kept while checking another view.');
@@ -46,12 +46,12 @@ test('Overview opens source records and History filters preserve the visit draft
     await button(dossier, 'Open visit').click();
     await dossier.locator('article').filter({ hasText: 'Draft kept while checking another view.' }).waitFor();
 
-    await filter.selectOption('labs');
+    await filterGroup.getByRole('button', { name: /^Records and pictures \(/ }).click();
     await button(dossier, 'Close dossier').click();
     await page.getByRole('row').filter({ hasText: 'Max' }).click();
     assert.equal(await button(navigation, 'Overview').getAttribute('aria-current'), 'page');
-    await button(navigation, 'History').click();
-    assert.equal(await filter.inputValue(), 'all');
+    await button(navigation, 'Medical Details').click();
+    assert.equal(await filterGroup.getByRole('button', { name: 'All', exact: true }).getAttribute('aria-pressed'), 'true');
     await page.keyboard.press('Escape');
     await dossier.waitFor({ state: 'hidden' });
   }));
@@ -124,7 +124,7 @@ test('saved treatment and service names lead the visit card while preserving its
     await verifyVisit();
     await button(page, 'Close dossier').click();
     await row.click();
-    await openView(page, 'History');
+    await openView(page, 'Medical Details');
     await verifyVisit();
 
     await button(page, 'Record visit for this patient').click();
@@ -172,14 +172,15 @@ test('the dossier editor preserves a billing balance and does not offer a direct
     const { page, button } = app;
     await openDobby(app);
     await openView(page, 'Profile');
+    const profile = view(page, 'Profile');
     await button(page, 'Edit Dossier Details').click();
     const balance = 'Unverified opening balance: PHP 1,500.00';
-    const ledger = page.getByText(balance, { exact: true }).locator('..');
+    const ledger = profile.getByText(balance, { exact: true }).locator('..');
     assert.equal(await ledger.locator('input').count(), 0);
     await ledger.waitFor();
     await button(page, 'Save Changes to Dossier').click();
     await button(page, 'Edit Dossier Details').waitFor();
-    await page.getByText(balance, { exact: true }).waitFor();
+    await profile.getByText(balance, { exact: true }).waitFor();
   }));
 
 test('double confirmation records one visit and dispenses stock only once', { timeout: 30000 }, () =>
@@ -236,7 +237,7 @@ test('a pending visit charge does not block another visit and can be deliberatel
     await button(pending, 'Post PHP 500.00 charge').click();
     await billing.getByText('PHP 2,000.00', { exact: true }).waitFor();
     await billing.getByText('From clinical activity').waitFor();
-    await openView(page, 'History');
+    await openView(page, 'Medical Details');
     await visit.getByText(/Charge originally posted.*PHP 500\.00/).waitFor();
   }));
 
@@ -258,14 +259,14 @@ test('staff can defer a ready charge and close it without increasing the balance
     await button(pending, 'Review billing').click();
     await button(pending, 'Close without charging').click();
     await pending.getByLabel('Reason for closing without a charge').fill('Already paid outside the workspace.');
-    await openView(page, 'History');
+    await openView(page, 'Medical Details');
     await openView(page, 'Billing');
     assert.equal(await pending.getByLabel('Reason for closing without a charge').inputValue(), 'Already paid outside the workspace.');
     await button(pending, 'Confirm no charge').click();
     const billing = page.getByRole('region', { name: 'Patient billing' });
     await billing.getByText('PHP 0.00', { exact: true }).waitFor();
     assert.equal(await billing.getByText('From clinical activity').count(), 0);
-    await openView(page, 'History');
+    await openView(page, 'Medical Details');
     await visit.getByText(/Closed without charging.*Already paid/).waitFor();
   }));
 
@@ -282,8 +283,9 @@ test('an authorized clinical correction shows Modified and keeps the original vi
     await button(visit, 'Save correction').click();
     await visit.getByRole('alert').getByText(/Enter a reason/).waitFor();
     await visit.getByLabel('Reason for correction').fill('Selected the wrong visit type.');
-    await view(page, 'History').getByLabel('Filter history').selectOption('labs');
-    await button(view(page, 'History'), 'Show all').click();
+    const filterGroup = view(page, 'Medical Details').getByRole('group', { name: 'Filter medical details' });
+    await filterGroup.getByRole('button', { name: /^Records and pictures \(/ }).click();
+    await filterGroup.getByRole('button', { name: 'All', exact: true }).click();
     assert.equal(await visit.getByLabel('Reason for correction').inputValue(), 'Selected the wrong visit type.');
     await button(visit, 'Save correction').click();
     await visit.getByText('Modified', { exact: true }).waitFor();
@@ -314,7 +316,7 @@ test('demo sign-out clears the ledger without leaving a posted label on a retain
     await page.getByPlaceholder('Enter your password').fill('admin123');
     await button(page, 'Sign In').click();
     await openMax();
-    await openView(page, 'History');
+    await openView(page, 'Medical Details');
     await visit.getByText(/Billing pending.*PHP 15\.00/).waitFor();
     await openView(page, 'Billing');
     await page.getByRole('region', { name: 'Patient billing' }).getByText('PHP 0.00', { exact: true }).waitFor();
@@ -342,21 +344,25 @@ test('dossier edits can be canceled, and saved contact, notes and manual lab res
     await openView(page, 'Overview');
     await openView(page, 'Profile');
     assert.equal(await notes.inputValue(), 'Fictional saved patient notes.');
-    await button(page, '+ Add Lab Printout').click();
-    await page.getByPlaceholder('Panel Name (e.g. Complete Blood Count)').last().fill('Fictional lab panel');
-    page.once('dialog', dialog => dialog.accept('QA-MARKER'));
-    await button(page, '+ Add Metric Row').last().click();
-    await page.getByPlaceholder('e.g. Normal, High, 12.5').last().fill('Fictional result');
     await button(page, 'Save Changes to Dossier').click();
+
+    await openView(page, 'Medical Details');
+    await button(page, '+ Add record').click();
+    await page.getByPlaceholder('Panel Name (e.g. Complete Blood Count)').fill('Fictional lab panel');
+    page.once('dialog', dialog => dialog.accept('QA-MARKER'));
+    await button(page, '+ Add Metric Row').click();
+    await page.getByPlaceholder('e.g. Normal, High, 12.5').last().fill('Fictional result');
+    await button(page, 'Save record').click();
 
     const verify = async () => {
       await openView(page, 'Profile');
       for (const text of ['dossier-test@example.com', 'Fictional saved patient notes.']) {
         await view(page, 'Profile').getByText(text, { exact: true }).waitFor();
       }
-      await openView(page, 'History');
+      assert.equal(await view(page, 'Profile').getByText('Fictional lab panel', { exact: true }).count(), 0);
+      await openView(page, 'Medical Details');
       for (const text of ['Fictional lab panel', 'QA-MARKER', 'Fictional result']) {
-        await view(page, 'History').getByText(text, { exact: true }).waitFor();
+        await view(page, 'Medical Details').getByText(text, { exact: true }).waitFor();
       }
     };
     await verify();
@@ -400,13 +406,19 @@ test('inline profile and lab images persist, and the lab thumbnail opens at full
     await button(page, 'Edit Dossier Details').click();
     await page.locator('#editPatientProfilePictureUpload').setInputFiles(image);
     await page.waitForFunction(() => document.querySelector('img[alt="Dobby profile"]')?.naturalWidth > 0);
+    await button(page, 'Save Changes to Dossier').click();
+
+    await openView(page, 'Medical Details');
+    const cbcCard = view(page, 'Medical Details').locator('article').filter({ hasText: 'Complete Blood Count (CBC)' });
+    await button(cbcCard, 'Edit').click();
     await page.getByText('Upload Lab Printout', { exact: true }).locator('..').locator('input[type=file]').setInputFiles(image);
     await page.waitForFunction(() => document.querySelector('img[alt="Lab Printout"]')?.naturalWidth > 0);
-    await button(page, 'Save Changes to Dossier').click();
+    await button(page, 'Save record').click();
+
     await button(page, 'Close dossier').click();
     await row.click();
     await page.waitForFunction(() => document.querySelector('img[alt="Dobby"]')?.naturalWidth > 0);
-    await openView(page, 'History');
+    await openView(page, 'Medical Details');
     const thumbnail = button(page, 'Enlarge Complete Blood Count (CBC)');
     await thumbnail.waitFor();
     const newTab = page.context().waitForEvent('page', { timeout: 5000 });
@@ -456,4 +468,102 @@ test('Escape and Close dossier confirm discarding an unsaved visit at desktop an
       await button(dossier, 'Close dossier').click();
       await dossier.waitFor({ state: 'hidden' });
     }
+  }));
+
+test('restructured dossier fits all four tabs on mobile, edits records in Medical Details, and shows Tags in Profile', { timeout: 30000 }, () =>
+  withStaticDemoBrowser(async app => {
+    const { page, button } = app;
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openDobby(app);
+    const dossier = page.getByRole('dialog', { name: 'Patient Clinical Dossier' });
+    const navigation = dossier.getByRole('navigation', { name: 'Patient dossier views' });
+
+    const tabNames = await navigation.getByRole('button').allTextContents();
+    assert.deepEqual(tabNames, ['Overview', 'Medical Details', 'Billing', 'Profile']);
+    const tabsFit = await navigation.evaluate(nav => {
+      const dialog = nav.closest('dialog');
+      const dialogRight = dialog.getBoundingClientRect().right;
+      return [...nav.querySelectorAll('button')].every(btn => btn.getBoundingClientRect().right <= dialogRight + 1)
+        && nav.scrollWidth <= nav.clientWidth + 1;
+    });
+    assert.equal(tabsFit, true, 'all four dossier tabs should fit inside 390px mobile viewport');
+
+    // Jump link from Overview resets Medical Details filter
+    await openView(page, 'Medical Details');
+    const filterGroup = view(page, 'Medical Details').getByRole('group', { name: 'Filter medical details' });
+    await filterGroup.getByRole('button', { name: /^Visits and treatments \(/ }).click();
+    await openView(page, 'Overview');
+    await view(page, 'Overview').getByRole('button', { name: /^Records and pictures \(/ }).click();
+    assert.equal(await filterGroup.getByRole('button', { name: 'All', exact: true }).getAttribute('aria-pressed'), 'true');
+
+    // Full record editing in Medical Details (card hides while editing, returns on save)
+    const cbcCard = view(page, 'Medical Details').locator('article').filter({ hasText: 'Complete Blood Count (CBC)' });
+    await button(cbcCard, 'Edit').click();
+    assert.equal(await cbcCard.count(), 0, 'record card should temporarily disappear while being edited');
+    await view(page, 'Medical Details').getByLabel('Findings Summary').fill('Updated clinical finding.');
+    await button(view(page, 'Medical Details'), 'Save record').click();
+    await cbcCard.getByText('Updated clinical finding.', { exact: true }).waitFor();
+
+    // Reversing a visit billing charge shows a blue Reversed badge left of Completed in Medical Details
+    await openView(page, 'Billing');
+    const billing = view(page, 'Billing');
+    await button(billing, 'Verify opening balance').click();
+    const opening = page.getByRole('dialog', { name: 'Verify opening balance' });
+    await button(opening, 'Yes, it matches').click();
+    await opening.getByLabel('Checked against').selectOption('Paper ledger');
+    await opening.getByLabel('Balance as of (Asia/Manila)').fill('2026-11-19T00:00');
+    await button(opening, 'Review update').click();
+    await button(opening, 'Confirm PHP 1,500.00').click();
+    await opening.waitFor({ state: 'hidden' });
+
+    await button(dossier, 'Record visit for this patient').click();
+    await dossier.getByLabel('Clinical notes').fill('Follow-up vaccination check.');
+    await dossier.getByLabel('Add item or service').selectOption('SRV-00101');
+    await button(dossier, 'Save visit').click();
+    const visitCard = view(page, 'Medical Details').locator('article').filter({ hasText: 'Follow-up vaccination check.' });
+    await visitCard.waitFor();
+    assert.equal(await visitCard.locator('.vc-badge-blue', { hasText: 'Reversed' }).count(), 0);
+
+    await openView(page, 'Billing');
+    await billing.getByRole('button', { name: 'Reverse entry' }).first().click();
+    const reversalDialog = page.getByRole('dialog', { name: 'Reverse entry' });
+    await reversalDialog.getByLabel('Reason for reversal').fill('Billed in error');
+    await button(reversalDialog, 'Review update').click();
+    await button(reversalDialog, 'Confirm reversal').click();
+    await reversalDialog.waitFor({ state: 'hidden' });
+
+    await openView(page, 'Medical Details');
+    const reversedBadge = visitCard.locator('.vc-badge-blue', { hasText: 'Reversed' });
+    await reversedBadge.waitFor();
+    const badgeOrder = await visitCard.locator('.vc-badge').allTextContents();
+    assert.ok(badgeOrder.indexOf('Reversed') < badgeOrder.indexOf('Completed'),
+      `expected Reversed badge left of Completed, got ${JSON.stringify(badgeOrder)}`);
+
+    // Dedicated Print / Export Rx dialog opens from visit card with prefilled vet & Rx fields
+    await button(visitCard, 'Print / Export Rx').click();
+    const rxDialog = page.getByRole('dialog', { name: /Review & Print Prescription/ });
+    await rxDialog.waitFor();
+    await rxDialog.getByRole('button', { name: 'Print Rx' }).waitFor();
+    await rxDialog.getByRole('button', { name: 'Export Rx PDF' }).waitFor();
+    await button(rxDialog, 'Close').click();
+    await rxDialog.waitFor({ state: 'hidden' });
+
+    // Dedicated Billing Statement Print / Export buttons exist in Billing tab
+    await openView(page, 'Billing');
+    await billing.getByRole('button', { name: 'Print Statement' }).waitFor();
+    await billing.getByRole('button', { name: 'Export Statement PDF' }).waitFor();
+
+    // Profile shows Tags and zero lab printouts
+    await openView(page, 'Profile');
+    const profile = view(page, 'Profile');
+    await profile.getByText('Tags', { exact: true }).waitFor();
+    assert.equal(await profile.getByText('Complete Blood Count (CBC)', { exact: true }).count(), 0);
+
+    // Attending veterinarian can be assigned in Profile and shows in Overview
+    await button(page.locator('#patient-dossier'), 'Edit Dossier Details').click();
+    await profile.getByLabel('Attending Veterinarian').selectOption('demo-vet-1');
+    await button(page.locator('#patient-dossier'), 'Save Changes to Dossier').click();
+    await profile.getByText('Dr. Ana Reyes', { exact: true }).waitFor();
+    await openView(page, 'Overview');
+    await view(page, 'Overview').getByText('Dr. Ana Reyes', { exact: true }).waitFor();
   }));

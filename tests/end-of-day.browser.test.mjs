@@ -93,7 +93,7 @@ test('exported demo close separates paid-in-full settlements, visit links, and l
     await page.getByLabel('Add item or service').selectOption('SRV-00101');
     await page.getByLabel('Review billing later').check();
     await button(page, 'Save visit').click();
-    await region('History').getByText('Fictional completed treatment', { exact: true }).waitFor();
+    await region('Medical Details').getByText('Fictional completed treatment', { exact: true }).waitFor();
     await dismissDossier();
 
     const billing = await openDobby();

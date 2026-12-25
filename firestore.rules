@@ -165,6 +165,15 @@ service cloud.firestore {
           ) || (
             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['imageUploadsEnabled'])
             && request.resource.data.imageUploadsEnabled is bool
+          ) || (
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['address', 'phone', 'email'])
+            && request.resource.data.diff(resource.data).affectedKeys().size() > 0
+            && (!('address' in request.resource.data)
+              || (request.resource.data.address is string && request.resource.data.address.size() <= 200))
+            && (!('phone' in request.resource.data)
+              || (request.resource.data.phone is string && request.resource.data.phone.size() <= 120))
+            && (!('email' in request.resource.data)
+              || (request.resource.data.email is string && request.resource.data.email.size() <= 120))
           )
         );
       allow delete: if false;
@@ -938,13 +947,24 @@ service cloud.firestore {
         allow read: if isClinicMember(clinicId);
         allow create, update: if canEditClinic(clinicId)
           && request.resource.data.keys().hasAll(['name', 'kind', 'position', 'email', 'phone', 'active', 'hiredAt', 'notes'])
-          && request.resource.data.keys().hasOnly(['name', 'kind', 'position', 'email', 'phone', 'active', 'hiredAt', 'notes', 'revision'])
+          && request.resource.data.keys().hasOnly([
+            'name', 'kind', 'position', 'email', 'phone', 'active', 'hiredAt', 'notes', 'revision',
+            'prcLicense', 'ptrNumber', 'tinNumber', 's2Number'
+          ])
           && request.resource.data.name is string
           && request.resource.data.name.size() > 0
           && request.resource.data.name.size() <= 100
           && request.resource.data.kind in ['veterinarian', 'employee']
           && request.resource.data.position is string
           && request.resource.data.active is bool
+          && (!('prcLicense' in request.resource.data)
+            || (request.resource.data.prcLicense is string && request.resource.data.prcLicense.size() <= 60))
+          && (!('ptrNumber' in request.resource.data)
+            || (request.resource.data.ptrNumber is string && request.resource.data.ptrNumber.size() <= 60))
+          && (!('tinNumber' in request.resource.data)
+            || (request.resource.data.tinNumber is string && request.resource.data.tinNumber.size() <= 60))
+          && (!('s2Number' in request.resource.data)
+            || (request.resource.data.s2Number is string && request.resource.data.s2Number.size() <= 60))
           && auditedMutation('staff', staffId);
         allow delete: if auditedMutation('staff', staffId);
       }
@@ -1058,6 +1078,28 @@ service cloud.firestore {
         allow delete: if isClinicOwner(clinicId)
           && uid != request.auth.uid
           && !existsAfter(memberPath(clinicId, uid));
+      }
+
+      function validUserAccountProfile(data) {
+        return data.keys().hasOnly(['signatureDataUrl', 'updatedAt'])
+          && data.keys().hasAll(['signatureDataUrl', 'updatedAt'])
+          && data.signatureDataUrl is string
+          && data.signatureDataUrl.size() >= 30
+          && data.signatureDataUrl.size() <= 150000
+          && data.signatureDataUrl.matches('^data:image/png;base64,[A-Za-z0-9+/=]+$')
+          && data.updatedAt == request.time;
+      }
+
+      // A user's personal account profile (e.g. e-signature) is private to
+      // that signed-in user and restricted to the single 'account' document.
+      match /profile/{profileId} {
+        allow get: if signedIn() && request.auth.uid == uid && profileId == 'account';
+        allow list: if false;
+        allow create, update: if signedIn()
+          && request.auth.uid == uid
+          && profileId == 'account'
+          && validUserAccountProfile(request.resource.data);
+        allow delete: if signedIn() && request.auth.uid == uid && profileId == 'account';
       }
     }
 

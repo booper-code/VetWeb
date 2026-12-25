@@ -49,7 +49,11 @@ const staffFromData = (id: string, data: DocumentData): StaffMember => ({
   phone: typeof data.phone === 'string' ? data.phone : '',
   active: data.active !== false,
   hiredAt: typeof data.hiredAt === 'string' ? data.hiredAt : '',
-  notes: typeof data.notes === 'string' ? data.notes : ''
+  notes: typeof data.notes === 'string' ? data.notes : '',
+  prcLicense: typeof data.prcLicense === 'string' ? data.prcLicense : '',
+  ptrNumber: typeof data.ptrNumber === 'string' ? data.ptrNumber : '',
+  tinNumber: typeof data.tinNumber === 'string' ? data.tinNumber : '',
+  s2Number: typeof data.s2Number === 'string' ? data.s2Number : ''
 });
 
 /** Strictly parse the owner-only frozen compensation. Missing, null, or empty
@@ -117,6 +121,14 @@ export const saveStaffMember = async (
   if (!name) throw new Error('Enter the staff member’s name.');
   if (profile && (!Number.isFinite(profile.rate) || profile.rate < 0)) throw new Error('Enter a valid pay rate.');
 
+  const prcLicense = staff.prcLicense?.trim() ?? '';
+  const ptrNumber = staff.ptrNumber?.trim() ?? '';
+  const tinNumber = staff.tinNumber?.trim() ?? '';
+  const s2Number = staff.s2Number?.trim() ?? '';
+  if (prcLicense.length > 60 || ptrNumber.length > 60 || tinNumber.length > 60 || s2Number.length > 60) {
+    throw new Error('License credentials are limited to 60 characters each.');
+  }
+
   const { db, fs, uid } = await getWriteHandles(actor);
   const payload = {
     name,
@@ -126,7 +138,11 @@ export const saveStaffMember = async (
     phone: staff.phone?.trim() ?? '',
     active: staff.active,
     hiredAt: staff.hiredAt ?? '',
-    notes: staff.notes?.trim() ?? ''
+    notes: staff.notes?.trim() ?? '',
+    ...(prcLicense || staff.prcLicense !== undefined ? { prcLicense } : {}),
+    ...(ptrNumber || staff.ptrNumber !== undefined ? { ptrNumber } : {}),
+    ...(tinNumber || staff.tinNumber !== undefined ? { tinNumber } : {}),
+    ...(s2Number || staff.s2Number !== undefined ? { s2Number } : {})
   };
 
   const id = staff.id ?? fs.doc(fs.collection(db, 'clinics', clinicId, 'staff')).id;

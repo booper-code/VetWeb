@@ -34,25 +34,20 @@ test('saving removal of a previously saved lab panel asks for confirmation', { t
   withStaticDemoBrowser(async app => {
     const { page, button } = app;
     const row = await openDobby(app);
-    await openView(page, 'Profile');
-    await button(page, 'Edit Dossier Details').click();
-    await button(page, 'Remove lab 1').click();
+    await openView(page, 'Medical Details');
+    const cbcCard = view(page, 'Medical Details').locator('article').filter({ hasText: 'Complete Blood Count (CBC)' });
+    await cbcCard.waitFor();
 
-    await nextDialog(page, () => button(page, 'Save Changes to Dossier').click(), /saved lab panel/i, false);
-    await button(page, 'Save Changes to Dossier').waitFor();
-    await openView(page, 'History');
-    await view(page, 'History').getByText('Complete Blood Count (CBC)', { exact: true }).waitFor();
+    await nextDialog(page, () => button(cbcCard, 'Delete').click(), /saved lab panel/i, false);
+    await view(page, 'Medical Details').getByText('Complete Blood Count (CBC)', { exact: true }).waitFor();
 
-    await openView(page, 'Profile');
-    await nextDialog(page, () => button(page, 'Save Changes to Dossier').click(), /saved lab panel/i, true);
-    await button(page, 'Edit Dossier Details').waitFor();
-    await openView(page, 'History');
-    assert.equal(await view(page, 'History').getByText('Complete Blood Count (CBC)', { exact: true }).count(), 0);
+    await nextDialog(page, () => button(cbcCard, 'Delete').click(), /saved lab panel/i, true);
+    assert.equal(await view(page, 'Medical Details').getByText('Complete Blood Count (CBC)', { exact: true }).count(), 0);
 
     await button(page, 'Close dossier').click();
     await row.click();
-    await openView(page, 'History');
-    assert.equal(await view(page, 'History').getByText('Complete Blood Count (CBC)', { exact: true }).count(), 0);
+    await openView(page, 'Medical Details');
+    assert.equal(await view(page, 'Medical Details').getByText('Complete Blood Count (CBC)', { exact: true }).count(), 0);
   }));
 
 test('canceling a visit and closing edited dossier details protect unsaved drafts', { timeout: 40000 }, () =>

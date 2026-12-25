@@ -13,8 +13,8 @@ function accountHarness() {
     '@/lib/firebase': {
       initializeFirebase: async () => { initialized.push(true); return { auth: {} }; },
     },
-    '@/lib/backup': {
-      exportClinicBackup: async () => ({ documentCount: 0, collectionCount: 0 }),
+    '@/components/SignatureManager': {
+      SignatureManager: () => null,
     },
     'firebase/auth': {
       sendPasswordResetEmail: async (_auth, email) => { sent.push(email); },
@@ -41,9 +41,9 @@ function invokeClick(button) {
 test('offline demo account settings disable password reset before Firebase initialization', async () => {
   const app = accountHarness();
   const props = {
-    clinicId: 'demo-clinic', clinicName: 'Demo Clinic', role: null,
+    role: null,
     email: 'admin@binanvet.com', displayName: 'Demo Clinic', isDemo: true,
-    onRenameClinic: async () => {}, triggerToast: message => app.toasts.push(message),
+    triggerToast: message => app.toasts.push(message),
   };
   try {
     await act(async () => app.root.render(React.createElement(app.AccountSettingsView, props)));

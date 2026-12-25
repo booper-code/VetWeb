@@ -310,7 +310,40 @@ export function PatientBilling({ patient, inventory, canEdit, billing, catalogPa
   };
 
   const balanceDisplay = patientBalanceDisplay(patient);
-  return <section aria-labelledby={heading} className="bg-panel rounded-2xl p-4 sm:p-6 border border-outline-soft shadow-sm space-y-4 min-w-0">
+  const liveTotal = (kinds: BillingEntry['kind'][]) => billing.entries
+    .filter(entry => kinds.includes(entry.kind) && !reversed.has(entry.id))
+    .reduce((sum, entry) => sum + Math.abs(entry.amountMinor), 0);
+  const openingTotal = liveTotal(['opening']);
+  const settledTotal = liveTotal(['unitemized-settlement']);
+  const billedTotal = liveTotal(['charge', 'opening']);
+  const paidTotal = liveTotal(['payment', 'unitemized-settlement']);
+  return <div className="space-y-4 min-w-0">
+    {patient.billing && (
+      <div aria-label="Billing summary" className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+        <div className="rounded-xl border border-outline-soft bg-panel p-3.5 shadow-sm">
+          <span className="block text-[11px] font-bold uppercase tracking-wider text-content-faint">Total billed</span>
+          <p className="text-lg font-black text-content-title">{formatBillingAmount(billedTotal)}</p>
+          <p className="text-xs text-content-hint">
+            {openingTotal ? `Includes opening balance ${formatBillingAmount(openingTotal)}` : 'Excludes reversed charges'}
+            {billing.hasMore ? ' (loaded entries)' : ''}
+          </p>
+        </div>
+        <div className="rounded-xl border border-outline-soft bg-panel p-3.5 shadow-sm">
+          <span className="block text-[11px] font-bold uppercase tracking-wider text-content-faint">Total paid</span>
+          <p className="text-lg font-black text-content-title">{formatBillingAmount(paidTotal)}</p>
+          <p className="text-xs text-content-hint">
+            {settledTotal ? `Includes unitemized ${formatBillingAmount(settledTotal)}` : 'Excludes reversed payments'}
+            {billing.hasMore ? ' (loaded entries)' : ''}
+          </p>
+        </div>
+        <div className="rounded-xl border border-outline-soft bg-panel p-3.5 shadow-sm">
+          <span className="block text-[11px] font-bold uppercase tracking-wider text-content-faint">Outstanding balance</span>
+          <p className="text-lg font-black text-content-title">{balanceDisplay.amount ?? formatBillingAmount(patient.billing.balanceMinor)}</p>
+          <p className="text-xs text-content-hint">{balanceDisplay.label}</p>
+        </div>
+      </div>
+    )}
+    <section aria-labelledby={heading} className="bg-panel rounded-2xl p-4 sm:p-6 border border-outline-soft shadow-sm space-y-4 min-w-0">
     <div className="flex flex-wrap justify-between gap-3">
       <div><h4 id={heading} tabIndex={-1} className="font-bold text-content-heading">Patient billing</h4>
         <p className="text-sm text-content-hint">{balanceDisplay.label}</p>
@@ -472,5 +505,6 @@ export function PatientBilling({ patient, inventory, canEdit, billing, catalogPa
         </div>
       </form>
     </dialog>}
-  </section>;
+  </section>
+  </div>;
 }

@@ -63,6 +63,8 @@ export type PatientRecord = {
   admissionTypes: string[];
   reason: string;
   status: 'Waiting' | 'In Treatment' | 'Confined' | 'Ready for Pickup' | 'Discharged';
+  attendingVetId?: string;
+  attendingVetName?: string;
   balance: number;
   billing?: import('@/lib/billing-values').BillingState;
   /** Raw legacy numeric amount, or null when the cloud record needs manual review. */
@@ -196,6 +198,12 @@ export type ClinicMembership = {
   role: ClinicRole;
 };
 
+export type ClinicLetterhead = {
+  address: string;
+  phone: string;
+  email: string;
+};
+
 export type ClinicMember = {
   uid: string;
   email: string;
@@ -229,6 +237,10 @@ export type StaffMember = {
   active: boolean;
   hiredAt?: string;
   notes?: string;
+  prcLicense?: string;
+  ptrNumber?: string;
+  tinNumber?: string;
+  s2Number?: string;
 };
 
 /** Pay rates live in a separate collection from the staff roster. */

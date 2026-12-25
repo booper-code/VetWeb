@@ -2,7 +2,8 @@
 
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, useSyncExternalStore } from 'react';
 import { Sparkles } from 'lucide-react';
-import type { InventoryItem, PatientRecord, Consultation, ConsultationDraft, ConsultationChange } from '@/types';
+import type { ClinicLetterhead, InventoryItem, PatientRecord, Consultation, ConsultationDraft, ConsultationChange, StaffMember } from '@/types';
+import { listStaff } from '@/lib/payroll';
 import { initializeFirebase, dbRef, firestore, restoreFirebaseSession } from '@/lib/firebase';
 import { nextPatientId } from '@/lib/patients';
 import { useClinicPages } from '@/lib/useClinicPages';
@@ -58,15 +59,17 @@ import { DashboardHome, type DaybookPatientReviewItem } from '@/components/Dashb
 import { WorkspaceEndOfDayClose } from '@/components/EndOfDayClose';
 import { AIClerkDemo } from '@/components/AIClerkDemo';
 import { PatientRecordsView } from '@/components/PatientRecordsView';
+import { ConsultationHistory } from '@/components/ConsultationHistory';
 import { InventoryControlView } from '@/components/InventoryControlView';
 import { StockAlerts } from '@/components/StockAlerts';
 import { AILaboratoryView } from '@/components/AILaboratoryView';
+import { loadUserSignature, saveUserSignature, deleteUserSignature } from '@/lib/user-profile';
 import { SystemSettingsView, type InventoryImportStatus } from '@/components/SystemSettingsView';
 import { AccountSettingsView } from '@/components/AccountSettingsView';
 import { StaffPayrollView } from '@/components/StaffPayrollView';
 import { ClinicWorkspaceScreen } from '@/components/ClinicWorkspaceScreen';
 import { ClinicTeamView } from '@/components/ClinicTeamView';
-import { confirmClinicMembership, renameClinic, setClinicAIEnabled, subscribeClinicAI, subscribeClinicMembership } from '@/lib/clinics';
+import { confirmClinicMembership, renameClinic, setClinicAIEnabled, setClinicLetterhead, subscribeClinicAI, subscribeClinicLetterhead, subscribeClinicMembership } from '@/lib/clinics';
 import { captureClinicRevocation, isClinicAccessRevoked, markClinicAccessRevoked } from '@/lib/clinic-revocation';
 import { clearClinicStockReceiptRecovery } from '@/lib/inventory-receipt-recovery';
 import { commitStockBilling, createStockCatalogItem, readInventoryLots, returnBilledStock, returnVisitStock, saveStockVisit, usesTrustedInventory } from '@/lib/inventory-lot-client';
@@ -157,7 +160,7 @@ export default function App() {
   const [listReplaced, setListReplaced] = useState(false);
   const [shortcut, setShortcut] = useState<{ scope: string; action: WorkspaceShortcut } | null>(null);
   const [patientToOpen, setPatientToOpen] = useState<PatientRecord | null>(null);
-  const [patientDossierView, setPatientDossierView] = useState<'Overview' | 'History' | 'Billing' | 'Profile' | null>(null);
+  const [patientDossierView, setPatientDossierView] = useState<'Overview' | 'Medical Details' | 'Billing' | 'Profile' | null>(null);
   const [treatmentLink, setTreatmentLink] = useState<{
     patientId: string; appointmentId: string; occurredAt: string;
   } | null>(null);
@@ -182,6 +185,14 @@ export default function App() {
     partial: boolean;
   }>({ scope: '', items: [], busy: false, error: '', partial: false });
   const [demoAIEnabled, setDemoAIEnabled] = useState(false);
+  const [demoLetterhead, setDemoLetterhead] = useState<ClinicLetterhead>({
+    address: 'Macaria Ave, Pacita Complex 3B',
+    phone: '09152425619 and 09338742479',
+    email: 'binananimalclinicagc@gmail.com',
+  });
+  const [loadedLetterhead, setLoadedLetterhead] = useState<{ clinicId: string; letterhead: ClinicLetterhead } | null>(null);
+  const [demoSignature, setDemoSignature] = useState<string | null>(null);
+  const [loadedUserSignature, setLoadedUserSignature] = useState<{ uid: string; signature: string | null } | null>(null);
   const demoBilling = useRef<ReturnType<typeof createDemoBilling> | null>(null);
   const pendingBilling = useRef(new Map<string, BillingOperation>());
   const [online, setOnline] = useState(true);
@@ -254,6 +265,63 @@ export default function App() {
     }).catch(() => publish(null));
     return () => { active = false; assistantAccessRef.current = null; stop?.(); };
   }, [shouldWatchAssistant, currentClinicId, assistantUid, assistantWorkspace, workspaceGeneration, mutationScope]);
+
+  const [loadedClinicVets, setLoadedClinicVets] = useState<{ clinicId: string; vets: StaffMember[] }>({ clinicId: '', vets: [] });
+  useEffect(() => {
+    if (!currentClinicId || !canReadClinic || currentClinicId === 'demo-clinic' || !online) return;
+    let active = true;
+    const captured = mutationScope.capture();
+    void listStaff(currentClinicId)
+      .then(roster => {
+        if (!active || !mutationScope.isCurrent(captured)) return;
+        setLoadedClinicVets({ clinicId: currentClinicId, vets: roster.filter(member => member.kind === 'veterinarian') });
+      })
+      .catch(() => { /* Keep last loaded roster if offline or unavailable */ });
+    return () => { active = false; };
+  }, [currentClinicId, canReadClinic, online, activeTab, workspaceGeneration, mutationScope]);
+  const clinicVets: StaffMember[] = !currentClinicId || !canReadClinic
+    ? []
+    : currentClinicId === 'demo-clinic'
+      ? [
+        { id: 'demo-vet-1', name: 'Dr. Ana Reyes', kind: 'veterinarian', position: 'Senior Veterinarian', active: true, prcLicense: '4604' },
+        { id: 'demo-vet-2', name: 'Dr. Marco Lim', kind: 'veterinarian', position: 'Associate Veterinarian', active: true, prcLicense: '5198' },
+      ]
+      : loadedClinicVets.clinicId === currentClinicId ? loadedClinicVets.vets : [];
+  const clinicLetterhead: ClinicLetterhead = currentClinicId === 'demo-clinic'
+    ? demoLetterhead
+    : loadedLetterhead?.clinicId === currentClinicId
+      ? loadedLetterhead.letterhead
+      : { address: '', phone: '', email: '' };
+  const userSignature: string | null = sessionUser?.isDemo
+    ? demoSignature
+    : sessionUser?.uid && loadedUserSignature?.uid === sessionUser.uid
+      ? loadedUserSignature.signature
+      : null;
+
+  useEffect(() => {
+    if (!isAuthenticated || !sessionUser?.uid || sessionUser.isDemo || !online) return;
+    let cancelled = false;
+    const uid = sessionUser.uid;
+    loadUserSignature(uid)
+      .then(signature => { if (!cancelled) setLoadedUserSignature({ uid, signature }); })
+      .catch(error => console.error('[Account] Could not load user e-signature:', error));
+    return () => { cancelled = true; };
+  }, [isAuthenticated, sessionUser?.uid, sessionUser?.isDemo, online]);
+
+  useEffect(() => {
+    if (!isAuthenticated || !currentClinicId || currentClinicId === 'demo-clinic' || !online) return;
+    let cancelled = false;
+    let unsubscribe: (() => void) | undefined;
+    subscribeClinicLetterhead(
+      currentClinicId,
+      letterhead => { if (!cancelled) setLoadedLetterhead({ clinicId: currentClinicId, letterhead }); },
+      error => console.error('[Clinic] Could not listen to clinic letterhead:', error),
+    ).then(stop => {
+      if (cancelled) stop();
+      else unsubscribe = stop;
+    }).catch(error => console.error('[Clinic] Could not load clinic letterhead:', error));
+    return () => { cancelled = true; unsubscribe?.(); };
+  }, [isAuthenticated, currentClinicId, online]);
 
   // A different workspace/account must not inherit the previous chat context.
   useEffect(() => { resetWorkspaceAIContext(); }, [assistantScopeKey]);
@@ -666,7 +734,8 @@ export default function App() {
     weight: number,
     admissionTypes: string[],
     reason: string,
-    pictures: string[] = []
+    pictures: string[] = [],
+    attendingVet?: { id: string; name: string }
   ) => {
     if (leaving.current || !mutationScope.isCurrent(workspaceGeneration)) return false;
     const captured = mutationScope.capture();
@@ -690,6 +759,7 @@ export default function App() {
       admissionTypes, 
       reason, 
       status: 'Waiting',
+      ...(attendingVet?.id && attendingVet.name ? { attendingVetId: attendingVet.id, attendingVetName: attendingVet.name } : {}),
       pictures,
       labResults: []
     };
@@ -1519,7 +1589,7 @@ export default function App() {
         /> : null;
       case 'patients':
         return (
-          <PatientRecordsView 
+          <><PatientRecordsView 
             key={JSON.stringify([workspaceKey, patientToOpen?.id, patientDossierView])}
             initialPatientId={patientToOpen?.id}
             initialPatient={patientToOpen ?? undefined}
@@ -1537,6 +1607,8 @@ export default function App() {
             inventory={inventory.filter(item => !item.inventoryRetired)}
             clinicId={currentClinicId}
             clinicName={currentClinicName}
+            clinicLetterhead={clinicLetterhead}
+            userSignature={userSignature}
             aiEnabled={aiEnabled}
             searchQuery={searchQuery}
             onCreatePatient={createQuickPatient}
@@ -1572,9 +1644,14 @@ export default function App() {
             catalogPageStatus={currentClinicId === 'demo-clinic' ? undefined : clinicPages.state.inventory}
             onLoadCatalog={() => void clinicPages.load('inventory')}
             canEdit={canChangeRecords}
+            veterinarians={clinicVets}
             staffUid={sessionUser?.uid ?? 'demo-user'}
             staffName={sessionUser?.displayName || 'Clinic staff'}
           />
+          <ConsultationHistory rows={consultations}
+            status={currentClinicId === 'demo-clinic' ? undefined : clinicPages.state.consultations}
+            onLoad={() => void clinicPages.load('consultations')}
+            canEdit={canChangeRecords} onToggleStatus={toggleConsultationStatus} /></>
         );
       case 'inventory':
         if (clinicPages.state.inventory?.accessDenied) {
@@ -1631,6 +1708,10 @@ export default function App() {
         return (
           <SystemSettingsView
             key={JSON.stringify([currentClinicId, sessionUser?.uid, workspaceGeneration])}
+            clinicId={currentClinicId}
+            clinicName={currentClinicName}
+            role={currentClinicRole}
+            onRenameClinic={handleRenameClinic}
             inventory={inventory}
             onAddInventoryItem={createInventoryItem}
             importStatus={canReadClinic && inventoryImport?.scope === workspaceKey ? inventoryImport : undefined}
@@ -1645,6 +1726,17 @@ export default function App() {
               else if (currentClinicId) await setClinicAIEnabled(currentClinicId, enabled);
               else throw new Error('No clinic is selected.');
             }}
+            clinicLetterhead={clinicLetterhead}
+            onSaveClinicLetterhead={async next => {
+              if (currentClinicId === 'demo-clinic') {
+                setDemoLetterhead(next);
+              } else if (currentClinicId) {
+                const saved = await setClinicLetterhead(currentClinicId, next);
+                setLoadedLetterhead({ clinicId: currentClinicId, letterhead: saved });
+              } else {
+                throw new Error('No clinic is selected.');
+              }
+            }}
             triggerToast={notifyCurrentWorkspace}
           />
         );
@@ -1655,13 +1747,33 @@ export default function App() {
               ? <p>Account management requires a connection. No changes are queued offline.</p>
               : <AccountSettingsView
                   key={`${currentClinicId}:${sessionUser?.uid}`}
-                  clinicId={currentClinicId}
-                  clinicName={currentClinicName}
                   role={currentClinicRole}
                   email={sessionUser?.email ?? ''}
                   displayName={sessionUser?.displayName ?? ''}
                   isDemo={sessionUser?.isDemo ?? false}
-                  onRenameClinic={handleRenameClinic}
+                  savedSignature={userSignature}
+                  onSaveSignature={async dataUrl => {
+                    if (sessionUser?.isDemo) {
+                      setDemoSignature(dataUrl);
+                    } else if (sessionUser?.uid) {
+                      const uid = sessionUser.uid;
+                      const saved = await saveUserSignature(uid, dataUrl);
+                      setLoadedUserSignature({ uid, signature: saved });
+                    } else {
+                      throw new Error('Sign in before saving your e-signature.');
+                    }
+                  }}
+                  onRemoveSignature={async () => {
+                    if (sessionUser?.isDemo) {
+                      setDemoSignature(null);
+                    } else if (sessionUser?.uid) {
+                      const uid = sessionUser.uid;
+                      await deleteUserSignature(uid);
+                      setLoadedUserSignature({ uid, signature: null });
+                    } else {
+                      throw new Error('Sign in before removing your e-signature.');
+                    }
+                  }}
                   triggerToast={notifyCurrentWorkspace}
                 />}
             <div className="mt-6">

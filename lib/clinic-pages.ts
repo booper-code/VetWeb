@@ -25,7 +25,9 @@ export const patientFromDocument = (id: string, data: DocumentData): PatientReco
   legacyBillingBalance: Number.isFinite(data.balance) ? data.balance : null,
   admissionTypes: Array.isArray(data.admissionTypes) ? data.admissionTypes : [],
   reason: typeof data.reason === 'string' ? data.reason : '',
-  status: [...ACTIVE_PATIENT_STATUSES, 'Discharged'].includes(data.status) ? data.status : 'Waiting'
+  status: [...ACTIVE_PATIENT_STATUSES, 'Discharged'].includes(data.status) ? data.status : 'Waiting',
+  attendingVetId: typeof data.attendingVetId === 'string' && data.attendingVetId.trim() ? data.attendingVetId.trim() : undefined,
+  attendingVetName: typeof data.attendingVetName === 'string' && data.attendingVetName.trim() ? data.attendingVetName.trim() : undefined,
 });
 
 export const inventoryFromDocument = (itemCode: string, data: DocumentData): InventoryItem => {

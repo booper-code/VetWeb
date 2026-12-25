@@ -39,6 +39,7 @@ firebase-debug.log
 firestore-debug.log
 
 # agent scratch state
+/.agents/HANDOFF.md
 /.opencode/HANDOFF.md
 /.opencode/HANDOFF-END-OF-DAY-CLOSE.md
 /.opencode/HANDOFF-FRESHNESS-AUDIT.md

@@ -406,7 +406,7 @@ test('visit and checkout drafts survive real catalog pagination across 51 fictio
   };
   try {
     const visit = await openPatient();
-    await openDossierView(visit, 'History');
+    await openDossierView(visit, 'Medical Details');
     await visit.getByRole('button', { name: 'Record visit for this patient' }).click();
     const notes = visit.getByLabel('Clinical notes');
     const picker = visit.getByRole('combobox', { name: 'Add item or service' });
@@ -530,7 +530,7 @@ test('staff can receive, dispense, bill and physically return persistent lots', 
     await page.getByText('1 unit · Existing stock warning 2000-01-01', { exact: true }).waitFor();
     await button('Patients').click();
     await page.getByRole('row').filter({ hasText: 'Fictional Patient' }).click();
-    await openDossierView(page, 'History');
+    await openDossierView(page, 'Medical Details');
     await button('Record visit for this patient').click();
     await page.getByLabel('Clinical notes').fill('Lot-backed dispense');
     await page.getByRole('combobox', { name: 'Add item or service' }).selectOption('fixture-stock');
@@ -549,7 +549,7 @@ test('staff can receive, dispense, bill and physically return persistent lots', 
     const [charge] = await app.rows('billingEntries');
     assert.deepEqual(charge.fields.stockMoves.arrayValue.values ?? [], []);
 
-    await openDossierView(page, 'History');
+    await openDossierView(page, 'Medical Details');
     await recorded.getByRole('button', { name: 'Return visit stock' }).click();
     await recorded.getByRole('button', { name: 'Confirm physical return' }).click();
     await recorded.getByText('Physical stock return recorded.').waitFor();
@@ -635,7 +635,7 @@ test('an ahead-of-clinic device can save a default visit and correct an explicit
     await app.signIn(page, 'owner');
     await page.getByRole('button', { name: 'Patients', exact: true }).click();
     await page.getByRole('row').filter({ hasText: 'Fictional Patient' }).click();
-    await openDossierView(page, 'History');
+    await openDossierView(page, 'Medical Details');
     const button = name => page.getByRole('button', { name, exact: true });
     const notes = page.getByLabel('Clinical notes');
     const time = page.getByLabel('Actual visit time');
@@ -760,7 +760,7 @@ test('patient billing finds an older pending charge outside the loaded consultat
     await page.getByRole('row').filter({ hasText: 'Fictional Milo' }).click();
     const overview = page.getByRole('region', { name: 'Overview', exact: true });
     const billing = page.getByRole('region', { name: 'Billing', exact: true });
-    const history = page.getByRole('region', { name: 'History', exact: true });
+    const history = page.getByRole('region', { name: 'Medical Details', exact: true });
     await overview.getByText(/Unlinked legacy notes are available/).waitFor();
     assert.equal(await overview.getByText('Fictional Milo’s unlinked legacy note', { exact: true }).count(), 0);
     await overview.getByRole('button', { name: /Older pending service.*PHP 751\.00 pending/ }).click({ timeout: 6000 });
@@ -782,14 +782,13 @@ test('patient billing finds an older pending charge outside the loaded consultat
     await charge.getByRole('button', { name: 'Confirm no charge' }).click();
     await billing.getByText('No pending visit charges.', { exact: true }).waitFor({ timeout: 6000 })
       .catch(async error => { throw new Error(`${error.message}\n${await billing.innerText()}`); });
-    await openDossierView(page, 'History');
+    await openDossierView(page, 'Medical Details');
     await history.getByText('Closed without charging · Already included in verified records').waitFor();
     assert.equal((await app.rows('billingEntries')).length, 0);
 
     await history.getByText(/Unlinked legacy notes are available/).waitFor();
     assert.equal(await history.getByText('Fictional Milo’s unlinked legacy note', { exact: true }).count(), 0);
     await page.getByRole('button', { name: 'Close dossier', exact: true }).click();
-    await page.getByRole('navigation', { name: 'Everyday work' }).getByRole('button', { name: 'Overview', exact: true }).click();
     await page.getByText('Consultation history', { exact: true }).click();
     const legacy = page.getByRole('listitem').filter({ hasText: 'legacy-milo' });
     await legacy.getByText('View unlinked note', { exact: true }).click();
@@ -1473,7 +1472,7 @@ test('clinic work is audited, scoped, and fresh across open Owner and Member vie
     }
 
     const consultationHistory = async page => {
-      await page.getByRole('navigation').getByRole('button', { name: 'Overview', exact: true }).click();
+      await page.getByRole('navigation').getByRole('button', { name: 'Patients', exact: true }).click();
       const panel = page.locator('details').filter({ has: page.getByText('Consultation history', { exact: true }) });
       await panel.getByText('Consultation history', { exact: true }).click();
       return panel;
@@ -1549,18 +1548,16 @@ test('clinic work is audited, scoped, and fresh across open Owner and Member vie
     await remote.page.getByLabel('Actual visit time').fill('2025-05-03T09:30');
     await remote.page.getByLabel('Clinical notes').fill('Synthetic notes-only visit saved in another session');
     await remote.page.getByRole('button', { name: 'Save visit', exact: true }).click();
-    await openDossierView(viewer.page, 'History');
+    await openDossierView(viewer.page, 'Medical Details');
     await viewer.page.locator('article').filter({ hasText: 'Synthetic notes-only visit saved in another session' }).waitFor();
-    await openDossierView(remote.page, 'Profile');
-    await remote.page.getByRole('button', { name: 'Edit Dossier Details' }).click();
-    await remote.page.getByRole('button', { name: '+ Add Lab Printout', exact: true }).click();
+    await openDossierView(remote.page, 'Medical Details');
+    await remote.page.getByRole('button', { name: '+ Add record', exact: true }).click();
     const labPixels = await remote.page.evaluate(() => document.createElement('canvas').toDataURL().split(',')[1]);
     await remote.page.getByText('Upload Lab Printout', { exact: true }).locator('..').locator('input[type=file]')
       .setInputFiles({ name: 'fixture.png', mimeType: 'image/png', buffer: Buffer.from(labPixels, 'base64') });
     await remote.page.getByRole('img', { name: 'Lab Printout', exact: true }).waitFor();
     assert.equal(await remote.page.getByRole('button', { name: 'Demo extraction (example data)' }).count(), 0);
-    remote.page.once('dialog', dialog => dialog.accept());
-    await remote.page.getByRole('button', { name: 'Cancel Editing' }).click();
+    await remote.page.getByRole('button', { name: 'Cancel', exact: true }).click();
     await remote.page.getByRole('button', { name: 'Close dossier', exact: true }).click();
     await commitFixtures([{
       ...write(`${clinic}/patients/synthetic-milo`, { name: 'Fictional Milo updated', status: 'Discharged' }),
@@ -1735,7 +1732,6 @@ test('clinic work is audited, scoped, and fresh across open Owner and Member vie
     assert.deepEqual((await offlineRows.json()).documents ?? [], []);
     const everyday = other.page.getByRole('navigation', { name: 'Everyday work' });
     await everyday.getByRole('button', { name: 'Patients', exact: true }).click();
-    assert.equal(await other.page.getByRole('button', { name: 'Record visit', exact: true }).isDisabled(), true);
     assert.equal(await other.page.getByRole('button', { name: 'Add patient', exact: true }).isDisabled(), true);
     await other.page.getByRole('searchbox', { name: 'Filter loaded records' }).waitFor();
     await other.page.getByText(/Offline: use Filter loaded records/).waitFor();
