@@ -3,8 +3,10 @@
 import React, { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PawPrint, Activity, User, Sparkles, FileSpreadsheet, PlusCircle, X, Stethoscope, Trash2, Download, Loader2, Printer, AlertTriangle, FileText } from 'lucide-react';
 import type { Appointment, ClinicLetterhead, InventoryItem, LabResult, PatientRecord, Consultation, ConsultationDraft, ConsultationChange, UserAccountProfile } from '@/types';
-import { compressImageFileToBlob, PROFILE_IMAGE_OPTIONS, DOCUMENT_IMAGE_OPTIONS } from '@/lib/images';
-import { imageStorageConfigured, uploadPatientImage } from '@/lib/imageStore';
+import { compressImageFileToBlob, prepareLabImageForAI, PROFILE_IMAGE_OPTIONS, DOCUMENT_IMAGE_OPTIONS } from '@/lib/images';
+import { imageStorageConfigured, isDataUrl, isStoredImageKey, resolveStoredImageUrl, uploadPatientImage } from '@/lib/imageStore';
+import { initializeFirebase } from '@/lib/firebase';
+import { LabPrintoutAIAssist } from '@/components/LabPrintoutAIAssist';
 import { StoredImage } from '@/components/StoredImage';
 import { exportPatientsPdf } from '@/lib/pdf';
 import { patientBalanceDisplay } from '@/lib/end-of-day-values';
@@ -205,6 +207,8 @@ export const PatientRecordsView = ({
   const [dossierView, setDossierView] = useState<DossierView>(initialTreatmentLink ? 'Medical Details' : initialDossierView ?? 'Overview');
   const [medicalFilter, setMedicalFilter] = useState<'all' | 'visits' | 'labs'>('all');
   const [labDraft, setLabDraft] = useState<{ index: number; lab: LabResult } | null>(null);
+  const [aiExtracting, setAiExtracting] = useState(false);
+  const labDraftImageBlobRef = useRef<Blob | null>(null);
   const [prescriptionTarget, setPrescriptionTarget] = useState<{ visit?: Consultation } | null>(null);
   const [dischargeTarget, setDischargeTarget] = useState<{ visit?: Consultation } | null>(null);
   const [exportingStatement, setExportingStatement] = useState(false);
@@ -513,6 +517,7 @@ export const PatientRecordsView = ({
 
     try {
       const image = await compressImageFileToBlob(file, DOCUMENT_IMAGE_OPTIONS);
+      labDraftImageBlobRef.current = image.blob;
       const key = await uploadPatientImage({
         clinicId,
         patientId: currentDossierPatient.id,
@@ -528,7 +533,36 @@ export const PatientRecordsView = ({
     }
   };
 
+  const prepareCurrentLabImageForAI = async (options: { rotateDegrees: 0 | 90 | 180 | 270; cropTopPercent: number }) => {
+    let sourceBlob = labDraftImageBlobRef.current;
+    const imageUrl = labDraft?.lab.imageUrl ?? '';
+    if (!sourceBlob && imageUrl) {
+      if (isDataUrl(imageUrl)) {
+        const res = await fetch(imageUrl);
+        sourceBlob = await res.blob();
+      } else if (isStoredImageKey(imageUrl)) {
+        const signed = await resolveStoredImageUrl(imageUrl);
+        if (!signed) throw new Error('Could not load the stored lab photo. Re-upload the image to read it with AI.');
+        const res = await fetch(signed);
+        if (!res.ok) throw new Error('Could not fetch the stored lab photo.');
+        sourceBlob = await res.blob();
+      }
+    }
+    if (!sourceBlob) {
+      throw new Error('Attach a lab printout photo first.');
+    }
+    return prepareLabImageForAI(sourceBlob, options);
+  };
+
+  const getFirebaseIdTokenForAI = async (): Promise<string> => {
+    const { auth } = await initializeFirebase();
+    const user = auth?.currentUser;
+    if (!user) throw new Error('Sign in again to use clinic AI.');
+    return user.getIdToken();
+  };
+
   const openNewLabDraft = () => {
+    labDraftImageBlobRef.current = null;
     setLabDraft({
       index: -1,
       lab: {
@@ -545,6 +579,7 @@ export const PatientRecordsView = ({
   const openEditLabDraft = (index: number) => {
     const target = currentDossierPatient?.labResults?.[index];
     if (!target) return;
+    labDraftImageBlobRef.current = null;
     const cloned = JSON.parse(JSON.stringify(target)) as LabResult;
     setLabDraft({
       index,
@@ -559,10 +594,11 @@ export const PatientRecordsView = ({
   };
 
   const saveLabDraft = async () => {
-    if (!canEdit || !currentDossierPatient || !labDraft || isSavingPatient || pendingImages > 0) return;
+    if (!canEdit || !currentDossierPatient || !labDraft || isSavingPatient || pendingImages > 0 || aiExtracting) return;
     const nextLab: LabResult = {
       ...labDraft.lab,
       testName: labDraft.lab.testName.trim() || 'Untitled record',
+      ...(labDraft.lab.aiSummary?.trim() || labDraft.lab.aiSource ? { aiReviewed: true } : {}),
     };
     const nextLabs = [...(currentDossierPatient.labResults ?? [])];
     if (labDraft.index < 0) nextLabs.push(nextLab);
@@ -578,6 +614,7 @@ export const PatientRecordsView = ({
     }
     if (!saved) return;
     if (!isEditing) setSelectedPatient(updated);
+    labDraftImageBlobRef.current = null;
     setLabDraft(null);
     triggerToast('Clinical record saved.');
   };
@@ -1439,7 +1476,10 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                                 <div className="relative h-44 w-full overflow-hidden rounded-xl bg-slate-900">
                                   <StoredImage value={labDraft.lab.imageUrl} className="h-full w-full object-contain" alt="Lab Printout" />
                                   <button type="button"
-                                    onClick={() => setLabDraft(prev => prev ? { ...prev, lab: { ...prev.lab, imageUrl: '' } } : prev)}
+                                    onClick={() => {
+                                      labDraftImageBlobRef.current = null;
+                                      setLabDraft(prev => prev ? { ...prev, lab: { ...prev.lab, imageUrl: '' } } : prev);
+                                    }}
                                     className="absolute top-2 right-2 rounded-lg bg-red-600/90 px-2 py-1 text-xs font-bold text-white hover:bg-red-700">
                                     Remove
                                   </button>
@@ -1467,8 +1507,24 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                             </div>
 
                             <div className="min-w-0 space-y-3 md:col-span-2">
+                              {currentDossierPatient && (
+                                <LabPrintoutAIAssist
+                                  clinicId={clinicId ?? ''}
+                                  patientId={currentDossierPatient.id}
+                                  species={currentDossierPatient.species}
+                                  aiEnabled={aiEnabled}
+                                  online={online}
+                                  hasImage={Boolean(labDraft.lab.imageUrl)}
+                                  lab={labDraft.lab}
+                                  prepareImage={prepareCurrentLabImageForAI}
+                                  getIdToken={getFirebaseIdTokenForAI}
+                                  onApplyDraft={updater => setLabDraft(prev => prev ? { ...prev, lab: updater(prev.lab) } : prev)}
+                                  onBusyChange={setAiExtracting}
+                                />
+                              )}
+
                               <div className="flex items-center justify-between gap-2">
-                                <span className="text-[11px] font-bold uppercase tracking-wider text-content-faint">Analyte Data (Manual)</span>
+                                <span className="text-[11px] font-bold uppercase tracking-wider text-content-faint">Analyte Data (Optional)</span>
                                 <button type="button" className="vc-btn vc-btn-sm"
                                   onClick={() => {
                                     const newKey = prompt("Enter metric name (e.g. GLU, ALP, BUN):");
@@ -1484,11 +1540,13 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                               </div>
 
                               {Object.keys(labDraft.lab.metrics ?? {}).length === 0 ? (
-                                <p className="vc-note">No analyte rows yet.</p>
+                                <p className="vc-note">Optional — add analyte rows manually or read them from the uploaded printout.</p>
                               ) : (
                                 <div className="space-y-2">
-                                  {Object.entries(labDraft.lab.metrics ?? {}).map(([key, val], metricIndex) => (
-                                    <div key={key} className="flex items-center gap-2">
+                                  {Object.entries(labDraft.lab.metrics ?? {}).map(([key, val], metricIndex) => {
+                                    const needsCheck = /⚠|check photo/i.test(val);
+                                    return (
+                                    <div key={key} className={`flex items-center gap-2 ${needsCheck ? 'rounded-lg border border-warning-stroke bg-warning-wash/40 p-1' : ''}`}>
                                       <label htmlFor={`dossier-lab-draft-metric-${metricIndex}`}
                                         className="min-w-[80px] rounded-md border border-outline-soft bg-panel-subtle px-2 py-1.5 text-center text-xs font-bold text-content-secondary">
                                         {key}
@@ -1514,7 +1572,8 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                                         ×
                                       </button>
                                     </div>
-                                  ))}
+                                    );
+                                  })}
                                 </div>
                               )}
 
@@ -1532,8 +1591,8 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
 
                           <div className="flex flex-wrap gap-2">
                             <button type="button" className="vc-btn" disabled={isSavingPatient || pendingImages > 0}
-                              onClick={() => setLabDraft(null)}>Cancel</button>
-                            <button type="button" className="vc-btn vc-btn-primary" disabled={!canEdit || isSavingPatient || pendingImages > 0}
+                              onClick={() => { labDraftImageBlobRef.current = null; setLabDraft(null); }}>Cancel</button>
+                            <button type="button" className="vc-btn vc-btn-primary" disabled={!canEdit || isSavingPatient || pendingImages > 0 || aiExtracting}
                               onClick={() => void saveLabDraft()}>Save record</button>
                           </div>
                         </fieldset>

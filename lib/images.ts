@@ -143,3 +143,97 @@ export const compressImageFileToBlob = async (
     height: encoded.height
   };
 };
+
+export type LabImagePrepOptions = {
+  rotateDegrees?: 0 | 90 | 180 | 270;
+  cropTopPercent?: number;
+};
+
+export type PreparedLabImage = {
+  base64: string;
+  mimeType: 'image/jpeg';
+  bytes: number;
+};
+
+const VALID_ROTATIONS = new Set([0, 90, 180, 270]);
+
+/**
+ * Prepare a lab printout image for vision extraction: applies optional 90-degree
+ * rotation and top-header PII crop, scales to DOCUMENT_IMAGE_OPTIONS, and returns
+ * raw base64 JPEG bytes (without data URL prefix).
+ */
+export const prepareLabImageForAI = async (
+  source: File | Blob,
+  options: LabImagePrepOptions = {}
+): Promise<PreparedLabImage> => {
+  const rotate = options.rotateDegrees ?? 0;
+  const cropTopPercent = options.cropTopPercent ?? 0;
+
+  if (!VALID_ROTATIONS.has(rotate)) {
+    throw new Error('Rotation must be 0, 90, 180, or 270 degrees.');
+  }
+  if (!Number.isFinite(cropTopPercent) || cropTopPercent < 0 || cropTopPercent >= 50) {
+    throw new Error('Top header crop percentage must be between 0 and 49.');
+  }
+
+  const file = source instanceof File ? source : new File([source], 'lab-printout.jpg', { type: source.type || 'image/jpeg' });
+  const bitmap = await loadBitmap(file);
+  const srcW = bitmap.width;
+  const srcH = bitmap.height;
+
+  if (!srcW || !srcH) {
+    if ('close' in bitmap && typeof bitmap.close === 'function') bitmap.close();
+    throw new Error('Lab image has no readable dimensions.');
+  }
+
+  const rotatedSwapped = rotate === 90 || rotate === 270;
+  const fullW = rotatedSwapped ? srcH : srcW;
+  const fullH = rotatedSwapped ? srcW : srcH;
+
+  const cropY = Math.floor((fullH * cropTopPercent) / 100);
+  const croppedH = Math.max(1, fullH - cropY);
+  const scale = Math.min(1, DOCUMENT_IMAGE_OPTIONS.maxDimension / Math.max(fullW, croppedH));
+  const outW = Math.max(1, Math.round(fullW * scale));
+  const outH = Math.max(1, Math.round(croppedH * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = outW;
+  canvas.height = outH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    if ('close' in bitmap && typeof bitmap.close === 'function') bitmap.close();
+    throw new Error('Canvas is unavailable in this browser.');
+  }
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, outW, outH);
+  ctx.save();
+  ctx.scale(scale, scale);
+  ctx.translate(0, -cropY);
+  if (rotate === 90) {
+    ctx.translate(srcH, 0);
+    ctx.rotate(Math.PI / 2);
+  } else if (rotate === 180) {
+    ctx.translate(srcW, srcH);
+    ctx.rotate(Math.PI);
+  } else if (rotate === 270) {
+    ctx.translate(0, srcW);
+    ctx.rotate((3 * Math.PI) / 2);
+  }
+  ctx.drawImage(bitmap, 0, 0, srcW, srcH);
+  ctx.restore();
+
+  if ('close' in bitmap && typeof bitmap.close === 'function') {
+    bitmap.close();
+  }
+
+  const dataUrl = canvas.toDataURL('image/jpeg', DOCUMENT_IMAGE_OPTIONS.quality);
+  const comma = dataUrl.indexOf(',');
+  if (comma === -1) throw new Error('Could not encode lab image for AI.');
+  const base64 = dataUrl.slice(comma + 1);
+  return {
+    base64,
+    mimeType: 'image/jpeg',
+    bytes: dataUrlBytes(dataUrl),
+  };
+};

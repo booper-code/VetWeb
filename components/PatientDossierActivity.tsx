@@ -95,6 +95,15 @@ export function DossierLabCard({ lab, id, triggerToast, canEdit, editing, onEdit
             ))}
           </dl>
         )}
+        {lab.aiSummary && (
+          <div className="rounded-lg border border-feature-stroke bg-feature-wash/40 p-2.5 text-xs space-y-1">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-feature-text-max">
+              {lab.aiReviewed ? 'AI-assisted readout · Staff verified' : 'AI-assisted readout'}
+              {typeof lab.aiFlaggedCount === 'number' && lab.aiFlaggedCount > 0 ? ` · ${lab.aiFlaggedCount} flagged` : ''}
+            </p>
+            <p className="whitespace-pre-wrap leading-relaxed text-content-copy">{lab.aiSummary}</p>
+          </div>
+        )}
         {lab.findings && <p className="whitespace-pre-wrap text-xs leading-relaxed text-content-copy">{lab.findings}</p>}
       </div>
       {canEdit && !editing && onEdit && onDelete && (
