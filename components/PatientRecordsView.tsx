@@ -15,6 +15,7 @@ import { compareConsultationHistory } from '@/lib/consultation-values';
 import { useDossierConsultations } from '@/lib/useDossierConsultations';
 import { useUnsavedDraftGuard } from '@/lib/useUnsavedDraft';
 import { normalizeLabPanels } from '@/lib/lab-values';
+import { countFlaggedMetrics } from '@/lib/lab-summary';
 import { PageControls } from '@/components/PageControls';
 import { VisitHistoryCard, VisitRecorder, visitDateLabel, visitLabel } from '@/components/ClinicalActivity';
 import { ConsultationActions } from '@/components/ConsultationActions';
@@ -368,6 +369,7 @@ export const PatientRecordsView = ({
     setSelectedPatient(patient);
     setIsEditing(false);
     setEditForm(null);
+    labDraftImageBlobRef.current = null;
     setLabDraft(null);
     setPrescriptionTarget(null);
     setDischargeTarget(null);
@@ -390,6 +392,7 @@ export const PatientRecordsView = ({
     pendingDossierFocus.current = '';
     setIsEditing(false);
     setEditForm(null);
+    labDraftImageBlobRef.current = null;
     setLabDraft(null);
     setPrescriptionTarget(null);
     setDischargeTarget(null);
@@ -513,18 +516,22 @@ export const PatientRecordsView = ({
   };
   const handleLabDraftImageUpload = async (file: File) => {
     if (!currentDossierPatient || !labDraft) return;
+    const expectedDraftId = labDraft.lab.id;
     setPendingImages(count => count + 1);
 
     try {
       const image = await compressImageFileToBlob(file, DOCUMENT_IMAGE_OPTIONS);
-      labDraftImageBlobRef.current = image.blob;
       const key = await uploadPatientImage({
         clinicId,
         patientId: currentDossierPatient.id,
         blob: image.blob
       });
 
-      setLabDraft(prev => prev ? { ...prev, lab: { ...prev.lab, imageUrl: key } } : prev);
+      setLabDraft(prev => {
+        if (!prev || prev.lab.id !== expectedDraftId) return prev;
+        labDraftImageBlobRef.current = image.blob;
+        return { ...prev, lab: { ...prev.lab, imageUrl: key } };
+      });
     } catch (err) {
       console.error('[Images] Failed to upload lab printout', err);
       triggerToast(err instanceof Error ? err.message : "Could not read that image. Try a JPG or PNG file.");
@@ -595,10 +602,18 @@ export const PatientRecordsView = ({
 
   const saveLabDraft = async () => {
     if (!canEdit || !currentDossierPatient || !labDraft || isSavingPatient || pendingImages > 0 || aiExtracting) return;
+    const hasAiMetadata = labDraft.lab.aiSummary !== undefined || Boolean(labDraft.lab.aiSource);
+    const trimmedAiSummary = labDraft.lab.aiSummary?.trim();
     const nextLab: LabResult = {
       ...labDraft.lab,
       testName: labDraft.lab.testName.trim() || 'Untitled record',
-      ...(labDraft.lab.aiSummary?.trim() || labDraft.lab.aiSource ? { aiReviewed: true } : {}),
+      ...(hasAiMetadata
+        ? {
+            aiSummary: trimmedAiSummary || undefined,
+            aiReviewed: true,
+            aiFlaggedCount: countFlaggedMetrics(labDraft.lab.metrics),
+          }
+        : {}),
     };
     const nextLabs = [...(currentDossierPatient.labResults ?? [])];
     if (labDraft.index < 0) nextLabs.push(nextLab);
@@ -1476,11 +1491,12 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                                 <div className="relative h-44 w-full overflow-hidden rounded-xl bg-slate-900">
                                   <StoredImage value={labDraft.lab.imageUrl} className="h-full w-full object-contain" alt="Lab Printout" />
                                   <button type="button"
+                                    disabled={aiExtracting}
                                     onClick={() => {
                                       labDraftImageBlobRef.current = null;
                                       setLabDraft(prev => prev ? { ...prev, lab: { ...prev.lab, imageUrl: '' } } : prev);
                                     }}
-                                    className="absolute top-2 right-2 rounded-lg bg-red-600/90 px-2 py-1 text-xs font-bold text-white hover:bg-red-700">
+                                    className="absolute top-2 right-2 rounded-lg bg-red-600/90 px-2 py-1 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50">
                                     Remove
                                   </button>
                                 </div>
@@ -1493,7 +1509,7 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                                     type="file"
                                     className="sr-only"
                                     accept="image/*"
-                                    disabled={isSavingPatient || pendingImages > 0}
+                                    disabled={isSavingPatient || pendingImages > 0 || aiExtracting}
                                     onChange={async e => {
                                       const file = e.target.files?.[0];
                                       if (!file) return;
@@ -1509,6 +1525,7 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                             <div className="min-w-0 space-y-3 md:col-span-2">
                               {currentDossierPatient && (
                                 <LabPrintoutAIAssist
+                                  key={`${clinicId ?? ''}::${currentDossierPatient.id}::${labDraft.lab.id}`}
                                   clinicId={clinicId ?? ''}
                                   patientId={currentDossierPatient.id}
                                   species={currentDossierPatient.species}

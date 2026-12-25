@@ -115,6 +115,42 @@ export function buildLabSummary(verified: VerifiedLabExtraction): string {
   return lines.join('\n');
 }
 
+function classifyMetricCell(rawValue: string): { effective: VerifiedFlag; hasCheck: boolean } {
+  const trimmed = rawValue.trim();
+  const hasCheck = /⚠|check photo/i.test(trimmed);
+  const bracketFlag = /\[(High|Low|Normal)\]/i.exec(trimmed)?.[1]?.toLowerCase();
+  const rangeMatch = /\(Ref\s*([0-9]+(?:\.[0-9]+)?)\s*[–-]\s*([0-9]+(?:\.[0-9]+)?)\)/i.exec(trimmed);
+  const leadingNumber = /^([0-9]+(?:\.[0-9]+)?)/.exec(trimmed)?.[1];
+
+  let effective: VerifiedFlag = 'unknown';
+  if (rangeMatch && leadingNumber) {
+    const val = Number(leadingNumber);
+    const low = Number(rangeMatch[1]);
+    const high = Number(rangeMatch[2]);
+    if (Number.isFinite(val) && Number.isFinite(low) && Number.isFinite(high) && low <= high) {
+      effective = val > high ? 'H' : val < low ? 'L' : 'N';
+    }
+  }
+  if (effective === 'unknown') {
+    if (bracketFlag === 'high' || /\bhigh\b/i.test(trimmed)) effective = 'H';
+    else if (bracketFlag === 'low' || /\blow\b/i.test(trimmed)) effective = 'L';
+    else if (bracketFlag === 'normal' || /\bnormal\b/i.test(trimmed)) effective = 'N';
+  }
+  return { effective, hasCheck };
+}
+
+/** Count High/Low parameters from a `LabResult.metrics` map consistently with `rebuildSummaryFromMetrics`. */
+export function countFlaggedMetrics(metrics: Record<string, string> | undefined): number {
+  if (!metrics) return 0;
+  let count = 0;
+  for (const [key, rawValue] of Object.entries(metrics)) {
+    if (!key.trim() || !rawValue.trim()) continue;
+    const { effective } = classifyMetricCell(rawValue);
+    if (effective === 'H' || effective === 'L') count++;
+  }
+  return count;
+}
+
 /**
  * Rebuild the Option B summary deterministically from edited `LabResult.metrics`
  * strings so manual row fixes refresh the summary offline immediately.
@@ -133,33 +169,18 @@ export function rebuildSummaryFromMetrics(
   for (const [key, rawValue] of entries) {
     const trimmed = rawValue.trim();
     const { canonicalCode } = normalizeAnalyteCode(key);
-    const hasCheck = /⚠|check photo/i.test(trimmed);
+    const { effective, hasCheck } = classifyMetricCell(trimmed);
     if (hasCheck) needsCheck.push(`• ${key}: marked to verify against photo`);
-
-    const bracketFlag = /\[(High|Low|Normal)\]/i.exec(trimmed)?.[1]?.toLowerCase();
-    const rangeMatch = /\(Ref\s*([0-9]+(?:\.[0-9]+)?)\s*[–-]\s*([0-9]+(?:\.[0-9]+)?)\)/i.exec(trimmed);
-    const leadingNumber = /^([0-9]+(?:\.[0-9]+)?)/.exec(trimmed)?.[1];
-
-    let effective: VerifiedFlag = 'unknown';
-    if (rangeMatch && leadingNumber) {
-      const val = Number(leadingNumber);
-      const low = Number(rangeMatch[1]);
-      const high = Number(rangeMatch[2]);
-      if (Number.isFinite(val) && Number.isFinite(low) && Number.isFinite(high) && low <= high) {
-        effective = val > high ? 'H' : val < low ? 'L' : 'N';
-      }
-    }
-    if (effective === 'unknown') {
-      if (bracketFlag === 'high' || /\bhigh\b/i.test(trimmed)) effective = 'H';
-      else if (bracketFlag === 'low' || /\blow\b/i.test(trimmed)) effective = 'L';
-      else if (bracketFlag === 'normal' || /\bnormal\b/i.test(trimmed)) effective = 'N';
-    }
 
     if (effective === 'H' || effective === 'L') {
       const info = lookupAnalyteInfo(canonicalCode);
       const context = info ? info.neutralContext : `flagged ${effective === 'H' ? 'high' : 'low'} vs. printed range`;
-      const cleanVal = trimmed.replace(/\s*⚠\s*Check photo/gi, '').trim();
-      flagged.push(`• ${key}: ${cleanVal} — ${context}`);
+      const baseVal = trimmed
+        .replace(/\s*⚠\s*Check photo/gi, '')
+        .replace(/\s*\[(High|Low|Normal)\]/gi, '')
+        .trim();
+      const flagLabel = effective === 'H' ? 'High' : 'Low';
+      flagged.push(`• ${key}: ${baseVal} [${flagLabel}] — ${context}`);
     } else if (effective === 'N') {
       normal.push(key);
     } else {

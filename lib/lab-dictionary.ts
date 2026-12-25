@@ -25,6 +25,7 @@ export const VET_ANALYTE_DICTIONARY: Record<string, AnalyteInfo> = {
   MONO: entry('MONO', 'Monocytes', 'CBC', 'white blood cell differential marker'),
   EOS: entry('EOS', 'Eosinophils', 'CBC', 'white blood cell differential marker'),
   BASO: entry('BASO', 'Basophils', 'CBC', 'white blood cell differential marker'),
+  MID: entry('MID', 'Mid-sized white blood cells', 'CBC', 'white blood cell differential marker'),
 
   // CBC — Red blood cells
   RBC: entry('RBC', 'Red blood cell count', 'CBC', 'red blood cell / oxygen-carrying marker'),

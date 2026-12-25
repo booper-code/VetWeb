@@ -81,3 +81,30 @@ test('handles identical duplicate displayKey by numbering and marking needsRevie
   assert.equal(result.rows[0].needsReview, true);
   assert.equal(result.rows[1].needsReview, true);
 });
+
+test('preserves % vs # on MON, BAS, GRA, MID, RETIC and keeps PCT intact (Review Finding #5)', () => {
+  assert.equal(normalizeAnalyteCode('PCT').displayKey, 'PCT');
+  assert.equal(normalizeAnalyteCode('MON%').displayKey, 'MONO%');
+  assert.equal(normalizeAnalyteCode('MON#').displayKey, 'MONO#');
+  assert.equal(normalizeAnalyteCode('BAS%').displayKey, 'BASO%');
+  assert.equal(normalizeAnalyteCode('BAS#').displayKey, 'BASO#');
+  assert.equal(normalizeAnalyteCode('MID%').displayKey, 'MID%');
+  assert.equal(normalizeAnalyteCode('MID#').displayKey, 'MID#');
+  assert.equal(normalizeAnalyteCode('RETIC', '%').displayKey, 'RETIC%');
+  assert.equal(normalizeAnalyteCode('RETIC', 'K/uL').displayKey, 'RETIC#');
+
+  const result = verifyLabExtraction({
+    panelType: 'CBC',
+    suggestedPanelName: 'CBC',
+    printedDate: null,
+    unreadableNotes: [],
+    rows: [
+      { code: 'MID%', valueRaw: '5.2', numericValue: 5.2, unit: '%', refLow: 2, refHigh: 9, printedFlag: 'N', confidence: 'high' },
+      { code: 'MID#', valueRaw: '0.6', numericValue: 0.6, unit: '10^9/L', refLow: 0.2, refHigh: 1.5, printedFlag: 'N', confidence: 'high' },
+      { code: 'RETIC%', valueRaw: '1.1', numericValue: 1.1, unit: '%', refLow: 0.5, refHigh: 1.5, printedFlag: 'N', confidence: 'high' },
+      { code: 'RETIC#', valueRaw: '70', numericValue: 70, unit: 'K/uL', refLow: 10, refHigh: 110, printedFlag: 'N', confidence: 'high' },
+    ],
+  });
+  assert.deepEqual(Array.from(result.rows, r => r.displayKey), ['MID%', 'MID#', 'RETIC%', 'RETIC#']);
+  assert.equal(result.reviewCount, 0);
+});

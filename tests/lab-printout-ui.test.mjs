@@ -240,3 +240,129 @@ test('DossierLabCard renders saved aiSummary with AI-assisted verified label', a
     await harness.close();
   }
 });
+
+test('removing or replacing image mid-flight aborts extraction and clears busy state on scope change (Review Findings #1 & #2)', async () => {
+  const harness = domHarness();
+  try {
+    const pending = deferred();
+    let aborted = false;
+    let applied = 0;
+
+    const { LabPrintoutAIAssist } = loadSource('../../components/LabPrintoutAIAssist.tsx', {
+      '@/lib/lab-ai-client': {
+        hasSavedLabAIConfig: () => true,
+        extractLabPrintoutWithAI: async ({ signal }) => {
+          signal.addEventListener('abort', () => { aborted = true; });
+          return pending.promise;
+        },
+      },
+      '@/lib/lab-summary': loadSource('../../lib/lab-summary.ts'),
+    }, { window: harness.window, document: harness.window.document, AbortController });
+
+    const renderWithImage = (imageUrl) => harness.root.render(React.createElement(LabPrintoutAIAssist, {
+      clinicId: 'clinic-1',
+      patientId: 'pat-1',
+      species: 'Canine',
+      aiEnabled: true,
+      online: true,
+      hasImage: Boolean(imageUrl),
+      lab: { id: 'lab-1', date: '12/25/2026', testName: 'New Diagnostic Panel', imageUrl, metrics: {} },
+      prepareImage: async () => ({ base64: 'AA==', mimeType: 'image/jpeg', bytes: 2 }),
+      getIdToken: async () => 'tok',
+      onApplyDraft: () => { applied++; },
+      onBusyChange: () => {},
+    }));
+
+    await act(() => { renderWithImage('clinics/c1/wrong-photo.jpg'); });
+    const readBtn = harness.window.document.querySelector('button[data-action="read-printout"]');
+    await act(async () => { readBtn.click(); });
+
+    // User removes wrong photo and uploads right photo while first request is still in-flight
+    await act(() => { renderWithImage('clinics/c1/right-photo.jpg'); });
+    assert.equal(aborted, true);
+    // Busy spinner must NOT stay stuck on the new photo
+    assert.ok(harness.window.document.querySelector('button[data-action="read-printout"]'));
+
+    await act(async () => {
+      pending.resolve({
+        kind: 'ok',
+        source: 'deepseek',
+        verified: { panelType: 'CBC', suggestedPanelName: 'Wrong Pet CBC', printedDate: null, rows: [], unreadableNotes: [], flaggedCount: 1, reviewCount: 0 },
+        metrics: { WBC: '99 [High]' },
+        summary: 'Wrong pet summary',
+      });
+    });
+    assert.equal(applied, 0);
+  } finally {
+    await harness.close();
+  }
+});
+
+test('clearing AI summary keeps editor + Refresh visible, updates aiFlaggedCount, and protects previously saved aiReviewed summaries (Review Findings #3, #4, #6)', async () => {
+  const harness = domHarness();
+  try {
+    const { LabPrintoutAIAssist } = loadSource('../../components/LabPrintoutAIAssist.tsx', {
+      '@/lib/lab-ai-client': {
+        hasSavedLabAIConfig: () => true,
+        extractLabPrintoutWithAI: async () => { throw new Error('should not call network'); },
+      },
+      '@/lib/lab-summary': loadSource('../../lib/lab-summary.ts'),
+    }, { window: harness.window, document: harness.window.document, AbortController });
+
+    // Start with a previously saved, staff-verified lab record
+    let currentLab = {
+      id: 'lab-saved',
+      date: '12/25/2026',
+      testName: 'CBC',
+      imageUrl: 'clinics/c1/saved.jpg',
+      metrics: { WBC: '22.4 10^9/L (Ref 6–17) [High]' },
+      aiSummary: 'Saved vet-verified summary',
+      aiSource: 'deepseek',
+      aiReviewed: true,
+      aiFlaggedCount: 1,
+    };
+
+    const renderAssist = () => harness.root.render(React.createElement(LabPrintoutAIAssist, {
+      clinicId: 'clinic-1',
+      patientId: 'pat-1',
+      species: 'Canine',
+      aiEnabled: true,
+      online: true,
+      hasImage: true,
+      lab: currentLab,
+      prepareImage: async () => ({ base64: 'AA==', mimeType: 'image/jpeg', bytes: 2 }),
+      getIdToken: async () => 'tok',
+      onApplyDraft: (updater) => {
+        currentLab = updater(currentLab);
+        renderAssist();
+      },
+      onBusyChange: () => {},
+    }));
+
+    await act(() => { renderAssist(); });
+
+    // Editing a metric row on an already-reviewed record must NOT clobber its saved summary
+    currentLab = { ...currentLab, metrics: { WBC: '10.0 10^9/L (Ref 6–17) [Normal]' } };
+    await act(() => { renderAssist(); });
+    assert.equal(currentLab.aiSummary, 'Saved vet-verified summary');
+    assert.ok(harness.window.document.querySelector('button[data-action="refresh-summary"]'));
+
+    // Clearing the textarea to '' must NOT unmount the textarea or Refresh button (Finding #3)
+    const textarea = harness.window.document.querySelector('textarea[aria-label="AI Printout Summary"]');
+    const nativeSetter = Object.getOwnPropertyDescriptor(harness.window.HTMLTextAreaElement.prototype, 'value').set;
+    await act(() => {
+      nativeSetter.call(textarea, '');
+      textarea.dispatchEvent(new harness.window.Event('input', { bubbles: true }));
+    });
+    assert.ok(harness.window.document.querySelector('textarea[aria-label="AI Printout Summary"]'));
+
+    // Clicking Refresh rebuilds summary AND recomputes aiFlaggedCount to 0 (Finding #4)
+    const refreshBtn = harness.window.document.querySelector('button[data-action="refresh-summary"]');
+    assert.ok(refreshBtn);
+    await act(() => { refreshBtn.click(); });
+    assert.equal(currentLab.aiFlaggedCount, 0);
+    assert.match(currentLab.aiSummary, /Within printed range: 1 parameter \(WBC\)/);
+  } finally {
+    await harness.close();
+  }
+});

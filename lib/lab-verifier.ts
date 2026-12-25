@@ -45,8 +45,11 @@ const ALIAS_MAP: Record<string, string> = {
   NEUT: 'NEU',
   NEUTS: 'NEU',
   GRAN: 'NEU',
+  GRA: 'NEU',
   EOSIN: 'EOS',
+  MON: 'MONO',
   MONOS: 'MONO',
+  BAS: 'BASO',
   BASOS: 'BASO',
   HB: 'HGB',
   TPROT: 'TP',
@@ -59,7 +62,7 @@ const ALIAS_MAP: Record<string, string> = {
   CHOLESTEROL: 'CHOL',
 };
 
-const DIFFERENTIAL_CODES = new Set(['NEU', 'LYM', 'MONO', 'EOS', 'BASO']);
+const DIFFERENTIAL_CODES = new Set(['NEU', 'LYM', 'MONO', 'EOS', 'BASO', 'MID', 'RETIC']);
 
 const isPercentUnit = (unit?: string): boolean => {
   if (!unit) return false;
@@ -85,10 +88,10 @@ export function normalizeAnalyteCode(
   } else if (base.endsWith('#')) {
     suffix = '#';
     base = base.slice(0, -1);
-  } else if (base.endsWith('PCT')) {
+  } else if (base.length > 3 && base.endsWith('PCT')) {
     suffix = '%';
     base = base.slice(0, -3);
-  } else if (base.endsWith('ABS')) {
+  } else if (base.length > 3 && base.endsWith('ABS')) {
     suffix = '#';
     base = base.slice(0, -3);
   }
@@ -96,15 +99,12 @@ export function normalizeAnalyteCode(
   const cleanBase = base.replace(/[^A-Z0-9/]/g, '');
   const canonicalCode = ALIAS_MAP[cleanBase] ?? (cleanBase || trimmed);
 
-  if (DIFFERENTIAL_CODES.has(canonicalCode)) {
-    if (!suffix) {
-      if (isPercentUnit(unit)) suffix = '%';
-      else if (isAbsoluteCountUnit(unit)) suffix = '#';
-    }
-    return { canonicalCode, displayKey: `${canonicalCode}${suffix}` };
+  if (DIFFERENTIAL_CODES.has(canonicalCode) && !suffix) {
+    if (isPercentUnit(unit)) suffix = '%';
+    else if (isAbsoluteCountUnit(unit)) suffix = '#';
   }
 
-  return { canonicalCode, displayKey: canonicalCode };
+  return { canonicalCode, displayKey: suffix ? `${canonicalCode}${suffix}` : canonicalCode };
 }
 
 function computeRangeFlag(value: number | null, refLow: number | null, refHigh: number | null): VerifiedFlag {

@@ -8,6 +8,7 @@ const {
   LAB_SUMMARY_FOOTER,
   buildLabSummary,
   buildMetricsMap,
+  countFlaggedMetrics,
   formatMetricCell,
   rebuildSummaryFromMetrics,
 } = loadSource('../../lib/lab-summary.ts');
@@ -87,4 +88,15 @@ test('buildLabSummary handles Unreadable image with zero rows cleanly', () => {
   assert.match(summary, /No readable parameters extracted/i);
   assert.match(summary, /Image is too dark and blurry/);
   assert.ok(summary.includes(LAB_SUMMARY_FOOTER));
+});
+
+test('rebuildSummaryFromMetrics replaces stale [Normal] tag when edited number exceeds range and countFlaggedMetrics stays exact (Review Findings #4 & #8)', () => {
+  const editedMetrics = {
+    WBC: '22.4 10^9/L (Ref 6–17) [Normal]',
+    RBC: '6.8 10^12/L (Ref 5.5–8.5) [Normal]',
+  };
+  assert.equal(countFlaggedMetrics(editedMetrics), 1);
+  const summary = rebuildSummaryFromMetrics('CBC', editedMetrics);
+  assert.match(summary, /• WBC: 22\.4 10\^9\/L \(Ref 6–17\) \[High\] — white blood cell marker/);
+  assert.doesNotMatch(summary, /WBC:.*\[Normal\]/);
 });
