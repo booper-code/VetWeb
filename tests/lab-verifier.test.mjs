@@ -108,3 +108,20 @@ test('preserves % vs # on MON, BAS, GRA, MID, RETIC and keeps PCT intact (Review
   assert.deepEqual(Array.from(result.rows, r => r.displayKey), ['MID%', 'MID#', 'RETIC%', 'RETIC#']);
   assert.equal(result.reviewCount, 0);
 });
+
+test('flags numericValue === 0 as plausibility warning when refLow > 0, while allowing legitimate zero when refLow === 0', () => {
+  const result = verifyLabExtraction({
+    panelType: 'CBC',
+    suggestedPanelName: 'CBC',
+    printedDate: null,
+    unreadableNotes: [],
+    rows: [
+      { code: 'WBC', valueRaw: '0', numericValue: 0, unit: '10^9/L', refLow: 6.0, refHigh: 17.0, printedFlag: 'L', confidence: 'high' },
+      { code: 'BASO#', valueRaw: '0.0', numericValue: 0, unit: '10^9/L', refLow: 0.0, refHigh: 0.1, printedFlag: 'N', confidence: 'high' },
+    ],
+  });
+  assert.equal(result.rows[0].needsReview, true);
+  assert.match(result.rows[0].reviewReasons.join(' '), /zero value/i);
+  assert.equal(result.rows[1].needsReview, false);
+  assert.equal(result.reviewCount, 1);
+});

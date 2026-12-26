@@ -85,16 +85,6 @@ export function DossierLabCard({ lab, id, triggerToast, canEdit, editing, onEdit
           <h4 id={`${id}-title`} className="text-sm font-bold text-content-title">{lab.testName}</h4>
           <p className="text-xs text-content-hint">{lab.date?.trim() ? `Logged: ${lab.date}` : 'Date not recorded'}</p>
         </div>
-        {Object.entries(lab.metrics ?? {}).some(([, value]) => value) && (
-          <dl className="flex flex-wrap gap-2">
-            {Object.entries(lab.metrics ?? {}).filter(([, value]) => value).map(([key, value]) => (
-              <div key={key} className="flex flex-wrap gap-2 rounded-md border border-outline-soft bg-panel-subtle px-2 py-1 text-xs">
-                <dt className="font-semibold text-content-hint">{key}</dt>
-                <dd className="font-bold text-content-heading">{value}</dd>
-              </div>
-            ))}
-          </dl>
-        )}
         {lab.aiSummary && (
           <div className="rounded-lg border border-feature-stroke bg-feature-wash/40 p-2.5 text-xs space-y-1">
             <p className="text-[10px] font-bold uppercase tracking-wider text-feature-text-max">

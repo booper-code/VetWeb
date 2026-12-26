@@ -6,7 +6,7 @@ import type { Appointment, ClinicLetterhead, InventoryItem, LabResult, PatientRe
 import { compressImageFileToBlob, prepareLabImageForAI, PROFILE_IMAGE_OPTIONS, DOCUMENT_IMAGE_OPTIONS } from '@/lib/images';
 import { imageStorageConfigured, isDataUrl, isStoredImageKey, resolveStoredImageUrl, uploadPatientImage } from '@/lib/imageStore';
 import { initializeFirebase } from '@/lib/firebase';
-import { LabPrintoutAIAssist } from '@/components/LabPrintoutAIAssist';
+import { LabPrintoutAIAssist, type LabImagePrepArgs } from '@/components/LabPrintoutAIAssist';
 import { StoredImage } from '@/components/StoredImage';
 import { exportPatientsPdf } from '@/lib/pdf';
 import { patientBalanceDisplay } from '@/lib/end-of-day-values';
@@ -15,7 +15,7 @@ import { compareConsultationHistory } from '@/lib/consultation-values';
 import { useDossierConsultations } from '@/lib/useDossierConsultations';
 import { useUnsavedDraftGuard } from '@/lib/useUnsavedDraft';
 import { normalizeLabPanels } from '@/lib/lab-values';
-import { countFlaggedMetrics } from '@/lib/lab-summary';
+import { syncSummaryPanelName } from '@/lib/lab-summary';
 import { PageControls } from '@/components/PageControls';
 import { VisitHistoryCard, VisitRecorder, visitDateLabel, visitLabel } from '@/components/ClinicalActivity';
 import { ConsultationActions } from '@/components/ConsultationActions';
@@ -209,7 +209,10 @@ export const PatientRecordsView = ({
   const [medicalFilter, setMedicalFilter] = useState<'all' | 'visits' | 'labs'>('all');
   const [labDraft, setLabDraft] = useState<{ index: number; lab: LabResult } | null>(null);
   const [aiExtracting, setAiExtracting] = useState(false);
+  const [labImagePrep, setLabImagePrep] = useState<LabImagePrepArgs>({ rotateDegrees: 0, cropTopPercent: 0 });
+  const [labPrepPreview, setLabPrepPreview] = useState<{ key: string; dataUrl: string } | null>(null);
   const labDraftImageBlobRef = useRef<Blob | null>(null);
+  const labHeaderPanelRef = useRef<string>('');
   const [prescriptionTarget, setPrescriptionTarget] = useState<{ visit?: Consultation } | null>(null);
   const [dischargeTarget, setDischargeTarget] = useState<{ visit?: Consultation } | null>(null);
   const [exportingStatement, setExportingStatement] = useState(false);
@@ -530,6 +533,7 @@ export const PatientRecordsView = ({
       setLabDraft(prev => {
         if (!prev || prev.lab.id !== expectedDraftId) return prev;
         labDraftImageBlobRef.current = image.blob;
+        setLabPrepPreview(null);
         return { ...prev, lab: { ...prev.lab, imageUrl: key } };
       });
     } catch (err) {
@@ -568,8 +572,37 @@ export const PatientRecordsView = ({
     return user.getIdToken();
   };
 
+  const prepareLabPreview = useEffectEvent(async (options: LabImagePrepArgs, previewKey: string) => {
+    const prepared = await prepareCurrentLabImageForAI(options);
+    return { key: previewKey, dataUrl: `data:${prepared.mimeType};base64,${prepared.base64}` };
+  });
+
+  const labPrepPreviewKey = labDraft?.lab.imageUrl
+    ? `${labDraft.lab.id}::${labDraft.lab.imageUrl}::${labImagePrep.rotateDegrees}::${labImagePrep.cropTopPercent}`
+    : '';
+  const activeLabPrepPreview = (labImagePrep.rotateDegrees !== 0 || labImagePrep.cropTopPercent > 0)
+    && labPrepPreview?.key === labPrepPreviewKey
+    ? labPrepPreview.dataUrl
+    : null;
+
+  useEffect(() => {
+    if (!labPrepPreviewKey || (labImagePrep.rotateDegrees === 0 && labImagePrep.cropTopPercent === 0)) return;
+    let cancelled = false;
+    void prepareLabPreview(labImagePrep, labPrepPreviewKey)
+      .then(result => {
+        if (!cancelled) setLabPrepPreview(result);
+      })
+      .catch(() => {
+        // Keep the original preview with CSS rotation/crop overlay fallback.
+      });
+    return () => { cancelled = true; };
+  }, [labPrepPreviewKey, labImagePrep]);
+
   const openNewLabDraft = () => {
     labDraftImageBlobRef.current = null;
+    labHeaderPanelRef.current = 'New Diagnostic Panel';
+    setLabImagePrep({ rotateDegrees: 0, cropTopPercent: 0 });
+    setLabPrepPreview(null);
     setLabDraft({
       index: -1,
       lab: {
@@ -578,7 +611,6 @@ export const PatientRecordsView = ({
         date: localDate(new Date()),
         findings: '',
         imageUrl: '',
-        metrics: {},
       },
     });
   };
@@ -588,12 +620,14 @@ export const PatientRecordsView = ({
     if (!target) return;
     labDraftImageBlobRef.current = null;
     const cloned = JSON.parse(JSON.stringify(target)) as LabResult;
+    labHeaderPanelRef.current = cloned.testName?.trim() || '';
+    setLabImagePrep({ rotateDegrees: 0, cropTopPercent: 0 });
+    setLabPrepPreview(null);
     setLabDraft({
       index,
       lab: {
         ...cloned,
         id: cloned.id || crypto.randomUUID(),
-        metrics: cloned.metrics ?? {},
         findings: cloned.findings ?? '',
         imageUrl: cloned.imageUrl ?? '',
       },
@@ -603,18 +637,19 @@ export const PatientRecordsView = ({
   const saveLabDraft = async () => {
     if (!canEdit || !currentDossierPatient || !labDraft || isSavingPatient || pendingImages > 0 || aiExtracting) return;
     const hasAiMetadata = labDraft.lab.aiSummary !== undefined || Boolean(labDraft.lab.aiSource);
-    const trimmedAiSummary = labDraft.lab.aiSummary?.trim();
+    const trimmedAiSummary = labDraft.lab.aiSummary?.trim() ?? '';
     const nextLab: LabResult = {
       ...labDraft.lab,
       testName: labDraft.lab.testName.trim() || 'Untitled record',
-      ...(hasAiMetadata
-        ? {
-            aiSummary: trimmedAiSummary || undefined,
-            aiReviewed: true,
-            aiFlaggedCount: countFlaggedMetrics(labDraft.lab.metrics),
-          }
-        : {}),
     };
+    if (hasAiMetadata) {
+      nextLab.aiReviewed = true;
+      if (trimmedAiSummary) {
+        nextLab.aiSummary = trimmedAiSummary;
+      } else {
+        delete nextLab.aiSummary;
+      }
+    }
     const nextLabs = [...(currentDossierPatient.labResults ?? [])];
     if (labDraft.index < 0) nextLabs.push(nextLab);
     else nextLabs[labDraft.index] = nextLab;
@@ -630,6 +665,8 @@ export const PatientRecordsView = ({
     if (!saved) return;
     if (!isEditing) setSelectedPatient(updated);
     labDraftImageBlobRef.current = null;
+    setLabImagePrep({ rotateDegrees: 0, cropTopPercent: 0 });
+    setLabPrepPreview(null);
     setLabDraft(null);
     triggerToast('Clinical record saved.');
   };
@@ -1472,7 +1509,27 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                               aria-label="Record panel name"
                               className="vc-input min-w-0 flex-1 basis-44"
                               value={labDraft.lab.testName}
-                              onChange={e => setLabDraft(prev => prev ? { ...prev, lab: { ...prev.lab, testName: e.target.value } } : prev)}
+                              onChange={e => {
+                                const nextName = e.target.value;
+                                const prevSynced = labHeaderPanelRef.current;
+                                setLabDraft(prev => {
+                                  if (!prev) return prev;
+                                  const nextSummary = prev.lab.aiSummary !== undefined
+                                    ? syncSummaryPanelName(prev.lab.aiSummary, prevSynced || prev.lab.testName, nextName)
+                                    : prev.lab.aiSummary;
+                                  if (nextName.trim() && nextSummary !== prev.lab.aiSummary) {
+                                    labHeaderPanelRef.current = nextName.trim();
+                                  }
+                                  return {
+                                    ...prev,
+                                    lab: {
+                                      ...prev.lab,
+                                      testName: nextName,
+                                      ...(prev.lab.aiSummary !== undefined ? { aiSummary: nextSummary } : {}),
+                                    },
+                                  };
+                                });
+                              }}
                               placeholder="Panel Name (e.g. Complete Blood Count)"
                             />
                             <input
@@ -1489,11 +1546,39 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                             <div>
                               {labDraft.lab.imageUrl ? (
                                 <div className="relative h-44 w-full overflow-hidden rounded-xl bg-slate-900">
-                                  <StoredImage value={labDraft.lab.imageUrl} className="h-full w-full object-contain" alt="Lab Printout" />
+                                  <div
+                                    className="h-full w-full transition-transform duration-150"
+                                    style={!activeLabPrepPreview && labImagePrep.rotateDegrees
+                                      ? { transform: `rotate(${labImagePrep.rotateDegrees}deg)` }
+                                      : undefined}
+                                  >
+                                    <StoredImage
+                                      value={activeLabPrepPreview ?? labDraft.lab.imageUrl}
+                                      className="h-full w-full object-contain"
+                                      alt="Lab Printout"
+                                    />
+                                  </div>
+                                  {!activeLabPrepPreview && labImagePrep.cropTopPercent > 0 && (
+                                    <div
+                                      aria-hidden="true"
+                                      className="pointer-events-none absolute inset-x-0 top-0 border-b-2 border-dashed border-amber-400 bg-black/60"
+                                      style={{ height: `${labImagePrep.cropTopPercent}%` }}
+                                    />
+                                  )}
+                                  {(labImagePrep.rotateDegrees !== 0 || labImagePrep.cropTopPercent > 0) && (
+                                    <span className="pointer-events-none absolute bottom-2 left-2 rounded-md bg-slate-950/80 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+                                      {[
+                                        labImagePrep.rotateDegrees ? `Rotated ${labImagePrep.rotateDegrees}°` : '',
+                                        labImagePrep.cropTopPercent ? `Top ${labImagePrep.cropTopPercent}% trimmed` : '',
+                                      ].filter(Boolean).join(' · ')}
+                                    </span>
+                                  )}
                                   <button type="button"
                                     disabled={aiExtracting}
                                     onClick={() => {
                                       labDraftImageBlobRef.current = null;
+                                      setLabImagePrep({ rotateDegrees: 0, cropTopPercent: 0 });
+                                      setLabPrepPreview(null);
                                       setLabDraft(prev => prev ? { ...prev, lab: { ...prev.lab, imageUrl: '' } } : prev);
                                     }}
                                     className="absolute top-2 right-2 rounded-lg bg-red-600/90 px-2 py-1 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50">
@@ -1535,63 +1620,17 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                                   lab={labDraft.lab}
                                   prepareImage={prepareCurrentLabImageForAI}
                                   getIdToken={getFirebaseIdTokenForAI}
-                                  onApplyDraft={updater => setLabDraft(prev => prev ? { ...prev, lab: updater(prev.lab) } : prev)}
-                                  onBusyChange={setAiExtracting}
-                                />
-                              )}
-
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-[11px] font-bold uppercase tracking-wider text-content-faint">Analyte Data (Optional)</span>
-                                <button type="button" className="vc-btn vc-btn-sm"
-                                  onClick={() => {
-                                    const newKey = prompt("Enter metric name (e.g. GLU, ALP, BUN):");
-                                    if (!newKey || !newKey.trim()) return;
-                                    const trimmed = newKey.trim();
-                                    setLabDraft(prev => prev ? {
-                                      ...prev,
-                                      lab: { ...prev.lab, metrics: { ...(prev.lab.metrics ?? {}), [trimmed]: '' } },
-                                    } : prev);
-                                  }}>
-                                  + Add Metric Row
-                                </button>
-                              </div>
-
-                              {Object.keys(labDraft.lab.metrics ?? {}).length === 0 ? (
-                                <p className="vc-note">Optional — add analyte rows manually or read them from the uploaded printout.</p>
-                              ) : (
-                                <div className="space-y-2">
-                                  {Object.entries(labDraft.lab.metrics ?? {}).map(([key, val], metricIndex) => {
-                                    const needsCheck = /⚠|check photo/i.test(val);
-                                    return (
-                                    <div key={key} className={`flex items-center gap-2 ${needsCheck ? 'rounded-lg border border-warning-stroke bg-warning-wash/40 p-1' : ''}`}>
-                                      <label htmlFor={`dossier-lab-draft-metric-${metricIndex}`}
-                                        className="min-w-[80px] rounded-md border border-outline-soft bg-panel-subtle px-2 py-1.5 text-center text-xs font-bold text-content-secondary">
-                                        {key}
-                                      </label>
-                                      <input
-                                        id={`dossier-lab-draft-metric-${metricIndex}`}
-                                        type="text"
-                                        className="vc-input flex-1"
-                                        value={val}
-                                        placeholder="e.g. Normal, High, 12.5"
-                                        onChange={e => setLabDraft(prev => prev ? {
-                                          ...prev,
-                                          lab: { ...prev.lab, metrics: { ...(prev.lab.metrics ?? {}), [key]: e.target.value } },
-                                        } : prev)}
-                                      />
-                                      <button type="button" aria-label={`Remove metric ${key}`} className="vc-btn vc-btn-sm"
-                                        onClick={() => setLabDraft(prev => {
-                                          if (!prev) return prev;
-                                          const nextMetrics = { ...(prev.lab.metrics ?? {}) };
-                                          delete nextMetrics[key];
-                                          return { ...prev, lab: { ...prev.lab, metrics: nextMetrics } };
-                                        })}>
-                                        ×
-                                      </button>
-                                    </div>
-                                    );
+                                  onApplyDraft={updater => setLabDraft(prev => {
+                                    if (!prev) return prev;
+                                    const nextLab = updater(prev.lab);
+                                    if (nextLab.testName.trim()) {
+                                      labHeaderPanelRef.current = nextLab.testName.trim();
+                                    }
+                                    return { ...prev, lab: nextLab };
                                   })}
-                                </div>
+                                  onBusyChange={setAiExtracting}
+                                  onImagePrepChange={setLabImagePrep}
+                                />
                               )}
 
                               <label className="vc-label">Findings Summary
@@ -1608,7 +1647,12 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
 
                           <div className="flex flex-wrap gap-2">
                             <button type="button" className="vc-btn" disabled={isSavingPatient || pendingImages > 0}
-                              onClick={() => { labDraftImageBlobRef.current = null; setLabDraft(null); }}>Cancel</button>
+                              onClick={() => {
+                                labDraftImageBlobRef.current = null;
+                                setLabImagePrep({ rotateDegrees: 0, cropTopPercent: 0 });
+                                setLabPrepPreview(null);
+                                setLabDraft(null);
+                              }}>Cancel</button>
                             <button type="button" className="vc-btn vc-btn-primary" disabled={!canEdit || isSavingPatient || pendingImages > 0 || aiExtracting}
                               onClick={() => void saveLabDraft()}>Save record</button>
                           </div>
@@ -1944,7 +1988,13 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                           onChange={e => {
                             const nextId = e.target.value;
                             if (!nextId) {
-                              setEditForm(prev => prev ? { ...prev, attendingVetId: undefined, attendingVetName: undefined } : prev);
+                              setEditForm(prev => {
+                                if (!prev) return prev;
+                                const next = { ...prev };
+                                delete next.attendingVetId;
+                                delete next.attendingVetName;
+                                return next;
+                              });
                               return;
                             }
                             const found = activeVets.find(vet => vet.id === nextId)

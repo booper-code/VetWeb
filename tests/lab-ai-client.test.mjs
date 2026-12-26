@@ -51,7 +51,8 @@ test('demo-clinic returns deterministic offline fixture with zero network or aut
   assert.equal(result.kind, 'ok');
   assert.equal(result.source, 'demo');
   assert.ok(result.verified.rows.length > 0);
-  assert.match(result.summary, /Vet review required/);
+  assert.equal('metrics' in result, false);
+  assert.match(result.summary, /Confirm highlighted values against the photo before saving/);
 });
 
 test('DeepSeek BYOK routes through relayUrl with Firebase token and X-AI-Provider-Key', async () => {
@@ -85,7 +86,8 @@ test('DeepSeek BYOK routes through relayUrl with Firebase token and X-AI-Provide
   assert.equal(requests[0].body.provider, 'deepseek');
   assert.equal(requests[0].body.model, 'deepseek-flash');
   assert.equal(result.verified.flaggedCount, 1);
-  assert.match(result.metrics.WBC, /22\.4.*High/);
+  assert.equal('metrics' in result, false);
+  assert.match(result.summary, /• HIGH — WBC: 22\.4 10\^9\/L \(ref 6–17\)/);
 });
 
 test('Ollama bypasses cloud relay and sends directly to localhost:11434', async () => {
@@ -222,4 +224,10 @@ test('maps relay 401/403/413/429/504 errors cleanly without leaking API key (Rev
     assert.equal(result.code, expectedCode);
     assert.doesNotMatch(result.message, new RegExp(secretKey));
   }
+});
+
+test('Gemini default model is gemini-2.5-flash', () => {
+  const { defaultAIConfig, getProvider } = loadSource('../../lib/ai.ts');
+  assert.equal(getProvider('gemini').model, 'gemini-2.5-flash');
+  assert.equal(defaultAIConfig('gemini').model, 'gemini-2.5-flash');
 });

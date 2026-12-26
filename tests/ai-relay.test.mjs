@@ -27,6 +27,7 @@ const firebaseToken = `fake.${Buffer.from(JSON.stringify({
   sub: 'member-uid-1',
   aud: env.FIREBASE_PROJECT_ID,
   iss: `https://securetoken.google.com/${env.FIREBASE_PROJECT_ID}`,
+  exp: Math.floor(Date.now() / 1000) + 3600,
 })).toString('base64url')}.fake`;
 
 const json = (value, status = 200) => Response.json(value, { status });
@@ -183,4 +184,46 @@ test('maps upstream 401/429/502 HTML errors cleanly without echoing API key (Rev
     assert.doesNotMatch(text, new RegExp(secretKey));
     assert.equal(JSON.parse(text).error, expectedCode);
   }
+});
+
+test('rejects expired or missing-exp Firebase JWTs immediately before Firestore reads', async () => {
+  let fetchCalled = false;
+  const expiredToken = `fake.${Buffer.from(JSON.stringify({
+    sub: 'member-uid-1',
+    aud: env.FIREBASE_PROJECT_ID,
+    iss: `https://securetoken.google.com/${env.FIREBASE_PROJECT_ID}`,
+    exp: Math.floor(Date.now() / 1000) - 60,
+  })).toString('base64url')}.fake`;
+  const missingExpToken = `fake.${Buffer.from(JSON.stringify({
+    sub: 'member-uid-1',
+    aud: env.FIREBASE_PROJECT_ID,
+    iss: `https://securetoken.google.com/${env.FIREBASE_PROJECT_ID}`,
+  })).toString('base64url')}.fake`;
+
+  for (const token of [expiredToken, missingExpToken]) {
+    const res = await handleAIRelay(
+      makeRequest({ auth: `Bearer ${token}` }),
+      env,
+      async () => {
+        fetchCalled = true;
+        return json({});
+      },
+    );
+    assert.equal(res.status, 403);
+    assert.equal((await res.json()).error, 'access-denied');
+  }
+  assert.equal(fetchCalled, false);
+});
+
+test('returns 400 invalid-request for invalid UTF-8 request body', async () => {
+  const invalidUtf8 = new Uint8Array([0x7b, 0xff, 0xfe, 0x7d]);
+  const res = await handleAIRelay(
+    makeRequest({ body: invalidUtf8 }),
+    env,
+    async () => {
+      throw new Error('should not call fetch');
+    },
+  );
+  assert.equal(res.status, 400);
+  assert.equal((await res.json()).error, 'invalid-request');
 });

@@ -12,7 +12,7 @@ import {
   type LabExtractionResult,
 } from '@/lib/lab-extraction-schema';
 import { verifyLabExtraction, type VerifiedLabExtraction } from '@/lib/lab-verifier';
-import { buildLabSummary, buildMetricsMap } from '@/lib/lab-summary';
+import { buildLabSummary } from '@/lib/lab-summary';
 
 export type LabAIErrorCode =
   | 'not-configured'
@@ -39,7 +39,6 @@ export type LabAIExtractOutcome =
   | {
       kind: 'ok';
       verified: VerifiedLabExtraction;
-      metrics: Record<string, string>;
       summary: string;
       source: 'deepseek' | 'other-byok' | 'demo';
     }
@@ -308,7 +307,6 @@ export async function extractLabPrintoutWithAI(input: LabAIExtractInput): Promis
     return {
       kind: 'ok',
       verified,
-      metrics: buildMetricsMap(verified.rows),
       summary: buildLabSummary(verified),
       source: 'demo',
     };
@@ -391,7 +389,6 @@ export async function extractLabPrintoutWithAI(input: LabAIExtractInput): Promis
   return {
     kind: 'ok',
     verified,
-    metrics: buildMetricsMap(verified.rows),
     summary: buildLabSummary(verified),
     source: provider.id === 'deepseek' ? 'deepseek' : 'other-byok',
   };

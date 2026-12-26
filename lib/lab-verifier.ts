@@ -167,6 +167,8 @@ export function verifyLabExtraction(extracted: LabExtractionResult): VerifiedLab
       const val = row.numericValue!;
       if (row.refHigh! > 0 && val > row.refHigh! * 10) {
         reviewReasons.push('Possible decimal error (value >10× upper range) — check photo');
+      } else if (row.refLow! > 0 && val === 0) {
+        reviewReasons.push('Zero value below positive reference range — check photo');
       } else if (row.refLow! > 0 && val > 0 && val < row.refLow! / 10) {
         reviewReasons.push('Possible decimal error (value <0.1× lower range) — check photo');
       } else if (val < 0) {

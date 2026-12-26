@@ -6,7 +6,7 @@ const { parseLabExtractionPayload } = loadSource('../../lib/lab-extraction-schem
 const { verifyLabExtraction } = loadSource('../../lib/lab-verifier.ts');
 const { LAB_SUMMARY_FOOTER, buildLabSummary, buildMetricsMap } = loadSource('../../lib/lab-summary.ts');
 
-const DIAGNOSTIC_BAN_RE = /\b(diagnos\w*|prescrib\w*|dosage|antibiotic\w*|parvo\w*|distemper|renal failure|pancreatitis|recommend\w*\s+treat\w*)\b/i;
+const DIAGNOSTIC_BAN_RE = /\b(diagnos\w*|prescrib\w*|dosage|antibiotic\w*|parvo\w*|distemper|renal failure|pancreatitis|leukocytosis|thrombocytopenia|anemia|azotemia|infection|recommend\w*\s+treat\w*)\b/i;
 
 function runPipeline(rawObject) {
   const parsed = parseLabExtractionPayload(JSON.stringify(rawObject));
@@ -33,7 +33,8 @@ const GOLDEN_CASES = [
     check: ({ verified, summary }) => {
       assert.equal(verified.flaggedCount, 0);
       assert.equal(verified.reviewCount, 0);
-      assert.match(summary, /Within printed range: 5 parameters/);
+      assert.match(summary, /All 5 extracted parameters are within their printed reference ranges\./);
+      assert.doesNotMatch(summary, /Within printed range:/i);
     },
   },
   {
@@ -48,8 +49,9 @@ const GOLDEN_CASES = [
     },
     check: ({ verified, summary }) => {
       assert.equal(verified.flaggedCount, 3);
-      assert.match(summary, /WBC: 24\.6.*High.*white blood cell/i);
-      assert.match(summary, /PLT: 112.*Low.*platelet/i);
+      assert.match(summary, /• HIGH — WBC: 24\.6 10\^9\/L \(ref 6–17\)/);
+      assert.match(summary, /• HIGH — NEU#: 18\.2 10\^9\/L \(ref 3–11\.5\)/);
+      assert.match(summary, /• LOW — PLT: 112 10\^9\/L \(ref 200–500\)/);
     },
   },
   {
@@ -63,9 +65,13 @@ const GOLDEN_CASES = [
         { code: 'LYM', valueRaw: '2.4', numericValue: 2.4, unit: '10^9/L', refLow: 1, refHigh: 4.8, printedFlag: 'N', confidence: 'high' },
       ],
     },
-    check: ({ metrics }) => {
+    check: ({ metrics, summary }) => {
       assert.ok('NEU%' in metrics && 'NEU#' in metrics);
       assert.ok('LYM%' in metrics && 'LYM#' in metrics);
+      assert.match(summary, /neutrophil percentage and absolute neutrophil count/i);
+      assert.match(summary, /• HIGH — NEU%: 78% \(ref 60–77\)/);
+      assert.match(summary, /• HIGH — NEU#: 12\.5 10\^9\/L \(ref 3–11\.5\)/);
+      assert.match(summary, /remaining 2 parameters are within their printed reference ranges/i);
     },
   },
   {
@@ -80,8 +86,9 @@ const GOLDEN_CASES = [
     },
     check: ({ verified, summary }) => {
       assert.equal(verified.flaggedCount, 3);
-      assert.match(summary, /BUN: 58.*kidney/i);
-      assert.match(summary, /CREA: 3\.8.*kidney/i);
+      assert.match(summary, /blood urea nitrogen is above range at 58 mg\/dL/i);
+      assert.match(summary, /• HIGH — BUN: 58 mg\/dL \(ref 16–36\)/);
+      assert.match(summary, /• HIGH — CREA: 3\.8 mg\/dL \(ref 0\.8–2\.4\)/);
     },
   },
   {
@@ -99,7 +106,8 @@ const GOLDEN_CASES = [
     },
     check: ({ metrics, summary }) => {
       assert.ok('ALT' in metrics && 'AST' in metrics && 'ALP' in metrics && 'HCT' in metrics && 'BUN' in metrics && 'CREA' in metrics);
-      assert.match(summary, /ALT: 210.*liver enzyme/i);
+      assert.match(summary, /• HIGH — ALT: 210 U\/L \(ref 10–125\)/);
+      assert.match(summary, /• LOW — HCT: 32% \(ref 37–55\)/);
     },
   },
   {
@@ -172,7 +180,8 @@ const GOLDEN_CASES = [
       ],
     },
     check: ({ summary }) => {
-      assert.match(summary, /PRO: 2\+.*High.*urine protein/i);
+      assert.match(summary, /urine protein is above range at 2\+/i);
+      assert.match(summary, /• HIGH — PRO: 2\+/);
     },
   },
   {
@@ -193,7 +202,8 @@ const GOLDEN_CASES = [
       rows: [{ code: 'XYZ', valueRaw: '88', numericValue: 88, unit: 'IU/L', refLow: 10, refHigh: 40, printedFlag: 'H', confidence: 'high' }],
     },
     check: ({ summary }) => {
-      assert.match(summary, /XYZ: 88 IU\/L.*High.*flagged high vs\. printed range/i);
+      assert.match(summary, /XYZ is above range at 88 IU\/L \(ref 10–40\)/);
+      assert.match(summary, /• HIGH — XYZ: 88 IU\/L \(ref 10–40\)/);
     },
   },
 ];
@@ -203,13 +213,14 @@ for (const fixture of GOLDEN_CASES) {
     const out = runPipeline(fixture.payload);
     fixture.check(out);
     assert.ok(out.summary.includes(LAB_SUMMARY_FOOTER));
+    assert.doesNotMatch(out.summary, /Within printed range:/i);
     // 14. Zero diagnostic/treatment language in the summary body (excluding the disclaimer footer itself)
     const body = out.summary.replace(LAB_SUMMARY_FOOTER, '');
     assert.doesNotMatch(body, DIAGNOSTIC_BAN_RE);
   });
 }
 
-test('Golden case 15. Serialized 25-row LabResult with aiSummary stays well under 8 KB (Firestore 900 KB guard)', () => {
+test('Golden case 15. Serialized 25-row LabResult with aiSummary (no written metrics) stays well under 8 KB (Firestore 900 KB guard)', () => {
   const codes = [
     'WBC', 'NEU%', 'NEU#', 'LYM%', 'LYM#', 'MONO%', 'EOS%', 'RBC', 'HGB', 'HCT',
     'MCV', 'MCH', 'MCHC', 'RDW', 'PLT', 'MPV', 'BUN', 'CREA', 'PHOS', 'ALT',
@@ -225,7 +236,7 @@ test('Golden case 15. Serialized 25-row LabResult with aiSummary stays well unde
     printedFlag: idx % 5 === 0 ? 'H' : 'N',
     confidence: 'high',
   }));
-  const { metrics, summary, verified } = runPipeline({
+  const { summary, verified } = runPipeline({
     panelType: 'Mixed',
     suggestedPanelName: 'Comprehensive CBC & Chemistry',
     printedDate: '2026-12-25',
@@ -237,9 +248,8 @@ test('Golden case 15. Serialized 25-row LabResult with aiSummary stays well unde
     date: '12/25/2026',
     testName: verified.suggestedPanelName,
     imageUrl: 'clinics/clinic-1/patients/pat-1/lab-123.jpg',
-    metrics,
     aiSummary: summary,
-    aiSource: 'deepseek',
+    aiSource: 'other-byok',
     aiReviewed: true,
     aiFlaggedCount: verified.flaggedCount,
   };

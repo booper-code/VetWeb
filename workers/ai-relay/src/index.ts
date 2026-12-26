@@ -70,10 +70,19 @@ async function readBoundedJson(request: Request, signal: AbortSignal): Promise<u
         cancel();
         throw tooLarge();
       }
-      text += decoder.decode(value, { stream: true });
+      try {
+        text += decoder.decode(value, { stream: true });
+      } catch {
+        cancel();
+        throw bad();
+      }
     }
     if (signal.aborted) throw bad();
-    text += decoder.decode();
+    try {
+      text += decoder.decode();
+    } catch {
+      throw bad();
+    }
     try {
       return JSON.parse(text) as unknown;
     } catch {
@@ -96,6 +105,9 @@ function bearerSubject(token: string, project: string): string {
       && RESOURCE_ID_RE.test(payload.sub)
       && payload.aud === project
       && payload.iss === `https://securetoken.google.com/${project}`
+      && typeof payload.exp === 'number'
+      && Number.isFinite(payload.exp)
+      && payload.exp > Math.floor(Date.now() / 1000)
     ) {
       return payload.sub;
     }

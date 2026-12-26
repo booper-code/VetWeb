@@ -171,7 +171,13 @@ export async function discoverAIModels(
       const body = await readList(await request('models', { pageToken }), 'models');
       const next = body?.nextPageToken;
       if (next === undefined || next === '') {
-        return { keyStatus: 'accepted', source: 'authenticated', models: [...models.values()] };
+        const list = [...models.values()];
+        const preferredIdx = list.findIndex(item => item.id === 'gemini-2.5-flash');
+        if (preferredIdx > 0) {
+          const [preferred] = list.splice(preferredIdx, 1);
+          list.unshift(preferred);
+        }
+        return { keyStatus: 'accepted', source: 'authenticated', models: list };
       }
       if (typeof next !== 'string' || next.length > 4096 || seenTokens.has(next) || containsKey(next, apiKey)) break;
       seenTokens.add(next);

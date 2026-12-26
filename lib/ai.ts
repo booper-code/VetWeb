@@ -47,7 +47,7 @@ export const AI_PROVIDERS: AIProvider[] = [
     label: 'Google Gemini',
     wire: 'gemini',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
-    model: 'gemini-2.0-flash',
+    model: 'gemini-2.5-flash',
     keyHint: 'aistudio.google.com/apikey — free tier available',
     keyRequired: true
   },

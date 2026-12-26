@@ -75,20 +75,25 @@ test('a complete patient PDF omits unlinked visits even when the current name is
   assert.doesNotMatch(third, /Exact ID note/);
 });
 
-test('patient PDF exports cleanly when a patient includes AI-extracted lab metrics and aiSummary', async () => {
+test('patient PDF exports cleanly when a patient includes legacy lab metrics or new AI-extracted aiSummary without metrics', async () => {
   const labPatient = {
     ...pat,
     labResults: [
       {
-        id: 'lab-ai-1',
+        id: 'lab-legacy-1',
         date: '12/25/2026',
-        testName: 'Complete Blood Count (CBC)',
+        testName: 'Complete Blood Count (Legacy)',
         metrics: {
           WBC: '22.4 10^9/L (Ref 6–17) [High]',
           RBC: '6.9 10^12/L (Ref 5.5–8.5) [Normal]',
         },
-        aiSummary: 'Complete Blood Count (CBC) · 2 parameters extracted\nFlagged vs. printed range:\n• WBC: 22.4 10^9/L (Ref 6–17, High) — white blood cell marker',
-        aiSource: 'deepseek',
+      },
+      {
+        id: 'lab-ai-1',
+        date: '12/26/2026',
+        testName: 'Complete Blood Count (CBC)',
+        aiSummary: 'Complete Blood Count (CBC) — printed 12/26/2026 — 2 parameters extracted.\n\nThis CBC has 1 of 2 parameters outside the printed reference ranges.\n\nFlagged vs. printed range:\n• HIGH — WBC: 22.4 10^9/L (ref 6–17)',
+        aiSource: 'other-byok',
         aiReviewed: true,
         aiFlaggedCount: 1,
       },

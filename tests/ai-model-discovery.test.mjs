@@ -214,3 +214,14 @@ test('aborting discovery suppresses a late response', async t => {
   await assert.rejects(discoverAIModels(config('openai'), controller.signal), { name: 'AbortError' });
   assert.equal(routes.length, 1);
 });
+
+test('Gemini discovery promotes gemini-2.5-flash to the top of the list when present', async t => {
+  intercept(t, () => json({
+    models: [
+      { ...model('gemini-3.8-flash'), displayName: 'Gemini 3.8 Flash' },
+      { ...model('gemini-2.5-flash'), displayName: 'Gemini 2.5 Flash' },
+    ],
+  }));
+  const result = await discoverAIModels(config('gemini'));
+  assert.deepEqual(result.models.map(item => item.id), ['gemini-2.5-flash', 'gemini-3.8-flash']);
+});

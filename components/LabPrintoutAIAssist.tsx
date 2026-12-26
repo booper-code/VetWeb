@@ -1,12 +1,12 @@
 'use client';
 
-import { useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Loader2, RefreshCw, RotateCw, Sparkles } from 'lucide-react';
+import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
+import { AlertTriangle, Loader2, RotateCw, Sparkles } from 'lucide-react';
 import type { LabResult } from '@/types';
 import { extractLabPrintoutWithAI, hasSavedLabAIConfig } from '@/lib/lab-ai-client';
-import { countFlaggedMetrics, rebuildSummaryFromMetrics } from '@/lib/lab-summary';
+import { syncSummaryPanelName } from '@/lib/lab-summary';
 
-type LabImagePrepArgs = {
+export type LabImagePrepArgs = {
   rotateDegrees: 0 | 90 | 180 | 270;
   cropTopPercent: number;
 };
@@ -23,6 +23,7 @@ export type LabPrintoutAIAssistProps = {
   getIdToken: () => Promise<string>;
   onApplyDraft: (updater: (prev: LabResult) => LabResult) => void;
   onBusyChange?: (busy: boolean) => void;
+  onImagePrepChange?: (options: LabImagePrepArgs) => void;
 };
 
 const CROP_OPTIONS = [
@@ -44,6 +45,7 @@ export function LabPrintoutAIAssist({
   getIdToken,
   onApplyDraft,
   onBusyChange,
+  onImagePrepChange,
 }: LabPrintoutAIAssistProps) {
   const id = useId();
   const isDemo = clinicId === 'demo-clinic';
@@ -52,42 +54,25 @@ export function LabPrintoutAIAssist({
   // Scope covers clinic, patient, lab record, current photo, and AI toggle so
   // removing/replacing a photo or toggling AI mid-flight immediately aborts.
   const scopeKey = `${clinicId}::${patientId}::${lab.id}::${lab.imageUrl ?? ''}::${aiEnabled ? '1' : '0'}`;
-  const draftKey = `${clinicId}::${patientId}::${lab.id}`;
-  const metricsKey = useMemo(() => JSON.stringify(lab.metrics ?? {}), [lab.metrics]);
 
-  // Scope transient state to scopeKey/draftKey so switching scope without unmount never leaks stale UI.
+  // Scope transient state to scopeKey so switching scope without unmount never leaks stale UI.
   const [busyScope, setBusyScope] = useState<string | null>(null);
   const [errorState, setErrorState] = useState<{ scope: string; message: string } | null>(null);
   const [rotateDegrees, setRotateDegrees] = useState<0 | 90 | 180 | 270>(0);
   const [cropTopPercent, setCropTopPercent] = useState<number>(0);
-  const [notesState, setNotesState] = useState<{ draft: string; notes: string[] }>({ draft: draftKey, notes: [] });
-  const [manualLock, setManualLock] = useState<{ draft: string; metricsKey: string } | null>(() =>
-    lab.aiReviewed ? { draft: draftKey, metricsKey } : null,
-  );
 
   const busy = busyScope === scopeKey;
   const error = errorState?.scope === scopeKey ? errorState.message : '';
-  const unreadableNotes = useMemo(
-    () => (notesState.draft === draftKey ? notesState.notes : []),
-    [notesState, draftKey],
-  );
-  const activeManualLockKey = manualLock?.draft === draftKey
-    ? manualLock.metricsKey
-    : (lab.aiReviewed ? metricsKey : null);
-  const summaryStale = activeManualLockKey !== null && (
-    activeManualLockKey !== metricsKey || !(lab.aiSummary ?? '').trim()
-  );
 
   const abortRef = useRef<AbortController | null>(null);
   const scopeRef = useRef(scopeKey);
-  const lastSyncRef = useRef<{ draft: string; metricsKey: string }>({ draft: draftKey, metricsKey });
 
   const notifyBusy = useEffectEvent((nextBusy: boolean) => {
     onBusyChange?.(nextBusy);
   });
 
-  const syncSummaryFromRows = useEffectEvent((nextSummary: string, flaggedCount: number) => {
-    onApplyDraft(prev => ({ ...prev, aiSummary: nextSummary, aiFlaggedCount: flaggedCount }));
+  const notifyImagePrep = useEffectEvent((next: LabImagePrepArgs) => {
+    onImagePrepChange?.(next);
   });
 
   // Abort any in-flight request whenever scope changes (including photo swap or aiEnabled flip) or on unmount.
@@ -100,23 +85,9 @@ export function LabPrintoutAIAssist({
     };
   }, [scopeKey]);
 
-  // Live-sync summary & flagged count offline when staff edit rows, while protecting manual or saved-reviewed summaries.
   useEffect(() => {
-    if (lastSyncRef.current.draft !== draftKey) {
-      lastSyncRef.current = { draft: draftKey, metricsKey };
-      return;
-    }
-    if (metricsKey === lastSyncRef.current.metricsKey) return;
-    lastSyncRef.current = { draft: draftKey, metricsKey };
-    if (lab.aiSummary === undefined && !lab.aiSource) return;
-    if (activeManualLockKey !== null) return;
-
-    const nextSummary = rebuildSummaryFromMetrics(lab.testName, lab.metrics ?? {}, unreadableNotes);
-    const nextFlagged = countFlaggedMetrics(lab.metrics);
-    if (nextSummary !== lab.aiSummary || nextFlagged !== lab.aiFlaggedCount) {
-      syncSummaryFromRows(nextSummary, nextFlagged);
-    }
-  }, [draftKey, metricsKey, lab.aiSummary, lab.aiSource, lab.aiFlaggedCount, lab.metrics, lab.testName, activeManualLockKey, unreadableNotes]);
+    notifyImagePrep({ rotateDegrees, cropTopPercent });
+  }, [rotateDegrees, cropTopPercent]);
 
   if (!aiEnabled) return null;
 
@@ -128,7 +99,7 @@ export function LabPrintoutAIAssist({
           AI Printout Reader available
         </p>
         <p className="mt-1">
-          Save your DeepSeek (or other provider) API key in <strong>Clinic Setup</strong> to read uploaded lab printouts into draft rows and summaries. Manual entry works as usual.
+          Save your Gemini, DeepSeek, or other provider API key in <strong>Clinic Setup</strong> to read uploaded lab printouts into an editable summary. Manual entry works as usual.
         </p>
       </div>
     );
@@ -169,15 +140,14 @@ export function LabPrintoutAIAssist({
         return;
       }
 
-      setNotesState({ draft: draftKey, notes: outcome.verified.unreadableNotes });
-      setManualLock(null);
-      lastSyncRef.current = { draft: draftKey, metricsKey: JSON.stringify(outcome.metrics) };
-
       onApplyDraft(prev => {
         const isDefaultName = !prev.testName.trim() || prev.testName.trim() === 'New Diagnostic Panel';
         const nextName = isDefaultName && outcome.verified.suggestedPanelName
           ? outcome.verified.suggestedPanelName
           : prev.testName;
+        const nextSummary = !isDefaultName && outcome.verified.suggestedPanelName
+          ? syncSummaryPanelName(outcome.summary, outcome.verified.suggestedPanelName, nextName)
+          : outcome.summary;
         const nextDate = !prev.date.trim() && outcome.verified.printedDate
           ? outcome.verified.printedDate
           : prev.date;
@@ -185,8 +155,7 @@ export function LabPrintoutAIAssist({
           ...prev,
           testName: nextName,
           date: nextDate,
-          metrics: outcome.metrics,
-          aiSummary: outcome.summary,
+          aiSummary: nextSummary,
           aiSource: outcome.source,
           aiReviewed: false,
           aiFlaggedCount: outcome.verified.flaggedCount,
@@ -213,14 +182,6 @@ export function LabPrintoutAIAssist({
     abortRef.current = null;
     setBusyScope(null);
     onBusyChange?.(false);
-  }
-
-  function refreshSummaryFromRows() {
-    const nextSummary = rebuildSummaryFromMetrics(lab.testName, lab.metrics ?? {}, unreadableNotes);
-    const nextFlagged = countFlaggedMetrics(lab.metrics);
-    setManualLock(null);
-    lastSyncRef.current = { draft: draftKey, metricsKey };
-    onApplyDraft(prev => ({ ...prev, aiSummary: nextSummary, aiFlaggedCount: nextFlagged }));
   }
 
   const showSummaryPanel = lab.aiSummary !== undefined || Boolean(lab.aiSource);
@@ -284,7 +245,7 @@ export function LabPrintoutAIAssist({
       <p className="text-[11px] text-content-secondary">
         {isDemo
           ? 'Offline demo mode: inserts a fictional CBC sample only. No image leaves your browser.'
-          : 'Sends only this lab image and pet species to your configured AI provider. Owner contact details are not sent.'}
+          : 'Sends only the selected image crop and pet species to your configured AI provider. Details printed on the photo (such as owner or patient names in the header) will still be sent unless cropped — use "Trim top header PII" before reading.'}
       </p>
 
       {offlineBlocked && (
@@ -313,28 +274,16 @@ export function LabPrintoutAIAssist({
             <span className="inline-flex items-center gap-1 rounded-md border border-warning-stroke bg-warning-wash px-2 py-0.5 text-[11px] font-bold text-warning-text-deep">
               {lab.aiReviewed ? 'Staff-verified AI readout' : 'AI Draft — verify highlighted values against the photo before saving'}
             </span>
-            {summaryStale && (
-              <button
-                type="button"
-                data-action="refresh-summary"
-                className="vc-btn vc-btn-sm"
-                onClick={refreshSummaryFromRows}
-              >
-                <RefreshCw className="h-3 w-3" aria-hidden="true" />
-                Refresh summary from rows
-              </button>
-            )}
           </div>
 
           <label className="vc-label">
             AI Printout Summary (Editable · Non-Diagnostic)
             <textarea
               aria-label="AI Printout Summary"
-              rows={5}
+              rows={8}
               className="vc-input w-full font-mono text-xs leading-relaxed"
               value={lab.aiSummary ?? ''}
               onChange={e => {
-                setManualLock({ draft: draftKey, metricsKey });
                 const next = e.target.value;
                 onApplyDraft(prev => ({ ...prev, aiSummary: next }));
               }}

@@ -167,6 +167,13 @@ export function AIProviderSettings({ triggerToast }: { triggerToast: (message: s
           setConfig(prev => ({ ...prev, model }));
         }} />
       <p className="vc-note">Select a listed model or enter its ID manually.</p>
+      {config.provider === 'gemini' && /^(gemini-2\.0-flash|gemini-3\.[78]-flash|gemini-flash-latest)$/i.test(config.model.trim()) && (
+        <p role="status" className="text-xs font-medium text-warning-text-deep">
+          {/^gemini-2\.0-flash$/i.test(config.model.trim())
+            ? 'gemini-2.0-flash is no longer available from Google. Use gemini-2.5-flash instead.'
+            : `${config.model.trim()} may time out on lab printout reads. Recommended model: gemini-2.5-flash.`}
+        </p>
+      )}
     </div>
     <div className="flex flex-wrap items-center gap-2">
       <button type="button" className="vc-btn" onClick={save}>Save AI Settings</button>

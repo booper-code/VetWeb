@@ -349,9 +349,8 @@ test('dossier edits can be canceled, and saved contact, notes and manual lab res
     await openView(page, 'Medical Details');
     await button(page, '+ Add record').click();
     await page.getByPlaceholder('Panel Name (e.g. Complete Blood Count)').fill('Fictional lab panel');
-    page.once('dialog', dialog => dialog.accept('QA-MARKER'));
-    await button(page, '+ Add Metric Row').click();
-    await page.getByPlaceholder('e.g. Normal, High, 12.5').last().fill('Fictional result');
+    assert.equal(await view(page, 'Medical Details').getByRole('button', { name: '+ Add Metric Row' }).count(), 0);
+    await view(page, 'Medical Details').getByLabel('Findings Summary').fill('Fictional result');
     await button(page, 'Save record').click();
 
     const verify = async () => {
@@ -361,7 +360,7 @@ test('dossier edits can be canceled, and saved contact, notes and manual lab res
       }
       assert.equal(await view(page, 'Profile').getByText('Fictional lab panel', { exact: true }).count(), 0);
       await openView(page, 'Medical Details');
-      for (const text of ['Fictional lab panel', 'QA-MARKER', 'Fictional result']) {
+      for (const text of ['Fictional lab panel', 'Fictional result']) {
         await view(page, 'Medical Details').getByText(text, { exact: true }).waitFor();
       }
     };
