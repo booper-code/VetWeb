@@ -49,6 +49,9 @@ demo login is always offline and needs no configuration.
 | `npm run test:offline` | Service-worker cache policy and consent defaults |
 | `npm run test:offline:browser` | Real Chromium + emulators + IndexedDB |
 | `npm run test:records` | Record validation |
+| `npm run test:safeguards` | Record validation, lab-value checks, and unsaved-draft guards |
+| `npm run test:safeguards:browser` | Daily-use safeguards in a fresh static export |
+| `npm run test:lab-ai` | Lab Printout AI harness (schema, verifier, summary, `ai-relay`, client, UI, golden suite) |
 | `npm run test:theme` | Theme and contrast checks against a fresh static export |
 | `npm run test:prototype` | Standalone HTML mockup checks |
 | `npm run test:appointments:browser` | Appointment flow in a fresh static export |
@@ -78,6 +81,7 @@ commands](verification-v1.md) and the [formal acceptance gates](acceptance.md).
 | Billing / payments | `npm run test:billing:browser`, `npm run test:rules`, billing workflow/reconciliation tests |
 | Payroll | `npm run test:rules`, payroll suites, service build, isolated rehearsal |
 | Images / Worker | `npm run test:images`, `npm run test:backup`, Worker build |
+| Lab AI / `ai-relay` | `npm run test:lab-ai`, `node --test tests/ai-model-discovery.test.mjs`, `npm run test:production` |
 | Offline / PWA | `npm run test:offline`, `npm run test:offline:banner`, `npm run test:offline:browser` |
 | Production artifact | `npm run build:production`, `npm run test:production`, production browser test |
 | Before release | Full sequence in [`TESTING.md`](../TESTING.md) and the cutover checklist |

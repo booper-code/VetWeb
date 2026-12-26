@@ -36,7 +36,11 @@ Browser
   |     clinic membership check, idempotent operation IDs
   |
   |-- Cloudflare Worker: assistant-tools (read-only, activation-gated)
-        no model key, no admin credential, no billing route
+  |     no model key, no admin credential, no billing route
+  |
+  |-- Cloudflare Worker: ai-relay (stateless BYOK proxy, activation-gated)
+        zero key custody, membership + aiEnabled check via caller token,
+        allowlisted provider origins only, disabled in production builds
 ```
 
 Frontend hosting is a **static export** served by Cloudflare Workers Static
@@ -76,6 +80,7 @@ development. The staging and production profiles set `output: 'export'`.
 | `server/` | Trusted Node service: inventory-lot, treatment, billing, and payroll transactions |
 | `workers/image-service/` | Patient image Worker, R2 binding, signing, authorization |
 | `workers/assistant-tools/` | Read-only assistant lookup Worker; not activated in production |
+| `workers/ai-relay/` | Stateless BYOK AI proxy Worker for browser CORS-blocked providers (e.g. DeepSeek); activation-gated and forced off in production builds |
 | `deploy/` | Cloud Run manifest and container definition |
 | `scripts/` | Static build, backups/restores, migration, audit checkpoints, assistant evaluation |
 | `tests/` | Unit, React, emulator, and browser suites |
@@ -131,8 +136,8 @@ All clinic data is under `clinics/{clinicId}`. The main collections are:
 
 | Area | Collections / paths |
 | --- | --- |
-| Tenancy | `clinics/{clinicId}`, `members/{uid}`, `invitations/{inviteId}`, `users/{uid}/clinics/{clinicId}` |
-| Patients | `patients/{patientId}` (owner contact fields are snapshots inside the patient) |
+| Tenancy | `clinics/{clinicId}`, `members/{uid}`, `invitations/{inviteId}`, `users/{uid}/clinics/{clinicId}`, `users/{uid}/profile/account` (private per-user e-signature and vet license metadata) |
+| Patients | `patients/{patientId}` (owner contact snapshots, optional `birthDate`/`birthDateEstimated` and `clinicalAlerts`) |
 | Clinical | `consultations/{consultationId}`, `consultationCorrections/{correctionId}` |
 | Scheduling | `appointments/{appointmentId}` |
 | Inventory | `inventory/{itemId}`, `inventory/{itemId}/lots/{lotId}`, `inventoryLotOperations/{operationId}`, `inventoryImportReceipts/{itemId}` |
@@ -142,7 +147,10 @@ All clinic data is under `clinics/{clinicId}`. The main collections are:
 | Workspace config | `workspaceConfig/consultationHistory` |
 
 Clinic-level flags include `inventoryLotsEnabled`, AI enable/disable, and image
-upload pause. Exact field names live in `types.ts` and the rules.
+upload pause, plus owner-editable letterhead/contact fields (`address`, `phone`,
+`email`, `logoDataUrl`). Staff roster records also support optional license
+fields (`prcLicense`, `ptrNumber`, `tinNumber`, `s2Number`). Exact field names
+live in `types.ts` and the rules.
 
 `firestore.indexes.json` defines indexes for consultation history, completed
 clinical visits by status and actual visit time (`occurredAt`), billing by
@@ -218,9 +226,10 @@ The demo workspace is always session-only and makes no Firebase or R2 requests.
 
 `build:production` requires `VETCLOUD_PRODUCTION_NODE_ORIGIN` and
 `VETCLOUD_PRODUCTION_IMAGE_ORIGIN` as bare HTTPS origins. It derives the two
-service endpoints, locks the image Worker URL, disables AI, clears the assistant
-tools URL, and forces `NEXT_PUBLIC_CSV_IMPORT_RECEIPTS=0`. Do not publish the
-assistant-tools Worker or provision provider keys for the pilot.
+service endpoints, locks the image Worker URL, disables AI and scheduling,
+clears `NEXT_PUBLIC_ASSISTANT_TOOLS_URL` and `NEXT_PUBLIC_AI_RELAY_URL`, and
+forces `NEXT_PUBLIC_CSV_IMPORT_RECEIPTS=0`. Do not publish the assistant-tools
+or ai-relay Workers or provision provider keys for the pilot.
 
 Both static profiles write `_headers` with `noindex`, `nosniff`, frame denial,
 referrer policy, permissions policy, and no-cache rules for the shell and service
@@ -231,7 +240,8 @@ worker.
 | Variable | Purpose | Notes |
 | --- | --- | --- |
 | `NEXT_PUBLIC_IMAGE_WORKER_URL` | Patient image Worker origin | Public, inlined at build; empty keeps legacy base64 |
-| `NEXT_PUBLIC_ASSISTANT_TOOLS_URL` | Read-only assistant lookup Worker origin | Leave empty unless separately approved |
+| `NEXT_PUBLIC_ASSISTANT_TOOLS_URL` | Read-only assistant lookup Worker origin | Leave empty unless separately approved; production forces empty |
+| `NEXT_PUBLIC_AI_RELAY_URL` | Stateless BYOK AI relay Worker origin (`workers/ai-relay`) | Leave empty unless separately approved; production forces empty |
 | `NEXT_PUBLIC_CSV_IMPORT_RECEIPTS` | Optional import-receipt collection | Must match deployed rules; production forces `0` |
 | `NEXT_PUBLIC_PAYROLL_ENDPOINT` | Trusted `/payroll` URL | Production derived by `build:production` |
 | `NEXT_PUBLIC_INVENTORY_LOT_ENDPOINT` | Trusted `/inventory-lots` URL | Production derived by `build:production` |
