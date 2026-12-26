@@ -1581,7 +1581,7 @@ const otherTabHasMatches = (otherTab === 'Active' ? activePatients : dischargedP
                                       setLabPrepPreview(null);
                                       setLabDraft(prev => prev ? { ...prev, lab: { ...prev.lab, imageUrl: '' } } : prev);
                                     }}
-                                    className="absolute top-2 right-2 rounded-lg bg-red-600/90 px-2 py-1 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50">
+                                    className="absolute top-2 right-2 inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg bg-red-600/90 px-3 py-2 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50">
                                     Remove
                                   </button>
                                 </div>
