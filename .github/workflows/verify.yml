@@ -40,6 +40,8 @@ jobs:
       - run: npm run test:offline
       - run: npm run test:records
       - run: npm run test:safeguards
+      - run: npm run test:lab-ai
+      - run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test tests/ai-model-discovery.test.mjs tests/signature.test.mjs tests/phase2-helpers.test.mjs
       - run: npm run test:consultations
       - run: npm run test:inventory-expiry
       - run: npm run test:workflows
@@ -63,7 +65,7 @@ jobs:
       - run: npm run test:theme
       - run: npm run test:safeguards:browser
       - run: npm run test:billing:browser
-      - run: node --test tests/offline-banner.browser.test.mjs tests/patient-search.browser.test.mjs tests/daybook.browser.test.mjs tests/clinic-ux-batch-b.browser.test.mjs
+      - run: node --test tests/offline-banner.browser.test.mjs tests/patient-search.browser.test.mjs tests/daybook.browser.test.mjs tests/clinic-ux-batch-b.browser.test.mjs tests/patient-dossier.browser.test.mjs tests/patient-admission.browser.test.mjs
       - run: npm run build:production
         env:
           VETCLOUD_PRODUCTION_NODE_ORIGIN: https://trusted-service.example.invalid
