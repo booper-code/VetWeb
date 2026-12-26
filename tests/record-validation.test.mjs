@@ -64,3 +64,76 @@ test('only stocked categories may have a real expiry date', () => {
   assert.match(inventoryValidationError({ ...item, expiryDate: '2026-02-29' }), /expiry date/i);
   assert.match(inventoryValidationError({ ...item, expiryDate: '2028-02-29', category: 'Service' }), /expiry date/i);
 });
+
+test('patientFromDocument omits undefined attending vet keys and preserves assigned vets', () => {
+  const { patientFromDocument } = loadSource('../../lib/clinic-pages.ts', {
+    '@/lib/firebase': { initializeFirebase: async () => { throw new Error('unused'); } },
+    '@/lib/stock-alert-values': loadSource('../../lib/stock-alert-values.ts'),
+  });
+
+  const withoutVet = patientFromDocument('x', {});
+  assert.equal('attendingVetId' in withoutVet, false);
+  assert.equal('attendingVetName' in withoutVet, false);
+  assert.equal(Object.values(withoutVet).some(value => value === undefined), false);
+
+  const blankVet = patientFromDocument('y', { attendingVetId: '   ', attendingVetName: undefined });
+  assert.equal('attendingVetId' in blankVet, false);
+  assert.equal('attendingVetName' in blankVet, false);
+
+  const withVet = patientFromDocument('z', { attendingVetId: ' vet-1 ', attendingVetName: ' Dr. Reyes ' });
+  assert.equal(withVet.attendingVetId, 'vet-1');
+  assert.equal(withVet.attendingVetName, 'Dr. Reyes');
+});
+
+test('prepareClinicalWrites strips undefined fields before calling tx.set', async () => {
+  const { prepareClinicalWrites } = loadSource('../../lib/clinical-mutations.ts', {
+    '@/lib/firebase': { initializeFirebase: async () => { throw new Error('unused'); } },
+  });
+
+  const writes = [];
+  const fs = {
+    doc: (_db, ...parts) => ({ path: parts.join('/'), id: parts.at(-1) }),
+    collection: (_db, ...parts) => ({ path: parts.join('/') }),
+    serverTimestamp: () => ({ __sentinel: 'serverTimestamp' }),
+  };
+  const tx = {
+    get: async (ref) => ({
+      exists: () => ref.path.includes('/patients/PAT-1') || ref.path.includes('/auditHeads/'),
+      data: () => (ref.path.includes('/auditHeads/') ? { seq: 1 } : { revision: 1, balance: 0 }),
+    }),
+    set: (ref, data) => { writes.push({ path: ref.path, data }); },
+    delete: () => {},
+  };
+
+  const commit = await prepareClinicalWrites({}, fs, tx, [{
+    clinicId: 'clinic-1',
+    collection: 'patients',
+    id: 'PAT-1',
+    expectedRevision: 1,
+    action: 'save',
+    preservePatientBilling: true,
+    data: {
+      id: 'PAT-1',
+      name: 'Bantay QA Canine',
+      attendingVetId: undefined,
+      attendingVetName: undefined,
+      labResults: [
+        { id: 'lab-1', date: '12/26/2026', testName: 'CBC', aiSummary: undefined, aiReviewed: true },
+      ],
+    },
+  }]);
+  commit('uid-1');
+
+  const patientWrite = writes.find(entry => entry.path === 'clinics/clinic-1/patients/PAT-1');
+  assert.ok(patientWrite);
+  assert.equal('attendingVetId' in patientWrite.data, false);
+  assert.equal('attendingVetName' in patientWrite.data, false);
+  assert.equal('aiSummary' in patientWrite.data.labResults[0], false);
+  const hasUndefined = (value) => {
+    if (value === undefined) return true;
+    if (Array.isArray(value)) return value.some(hasUndefined);
+    if (value && typeof value === 'object') return Object.values(value).some(hasUndefined);
+    return false;
+  };
+  assert.equal(hasUndefined(patientWrite.data), false);
+});

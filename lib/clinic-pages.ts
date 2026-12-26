@@ -10,25 +10,30 @@ export type ClinicCursor = QueryDocumentSnapshot<DocumentData> | null;
 export const ACTIVE_PATIENT_STATUSES = ['Waiting', 'In Treatment', 'Confined', 'Ready for Pickup'];
 export type ClinicPage = { records: (PatientRecord | InventoryItem | Consultation)[]; cursor: ClinicCursor; hasMore: boolean };
 
-export const patientFromDocument = (id: string, data: DocumentData): PatientRecord => ({
-  ...data,
-  id,
-  name: typeof data.name === 'string' ? data.name : 'Unnamed patient',
-  ownerName: typeof data.ownerName === 'string' ? data.ownerName : '',
-  ownerContact: typeof data.ownerContact === 'string' ? data.ownerContact : '',
-  species: typeof data.species === 'string' ? data.species : '',
-  breed: typeof data.breed === 'string' ? data.breed : '',
-  gender: ['Male', 'Female', 'Unknown'].includes(data.gender) ? data.gender : 'Unknown',
-  weight: Number.isFinite(data.weight) ? data.weight : 0,
-  balance: Number.isSafeInteger(data.billing?.balanceMinor) && data.billing.balanceMinor >= 0
-    ? data.billing.balanceMinor / 100 : Number.isFinite(data.balance) && data.balance >= 0 ? data.balance : 0,
-  legacyBillingBalance: Number.isFinite(data.balance) ? data.balance : null,
-  admissionTypes: Array.isArray(data.admissionTypes) ? data.admissionTypes : [],
-  reason: typeof data.reason === 'string' ? data.reason : '',
-  status: [...ACTIVE_PATIENT_STATUSES, 'Discharged'].includes(data.status) ? data.status : 'Waiting',
-  attendingVetId: typeof data.attendingVetId === 'string' && data.attendingVetId.trim() ? data.attendingVetId.trim() : undefined,
-  attendingVetName: typeof data.attendingVetName === 'string' && data.attendingVetName.trim() ? data.attendingVetName.trim() : undefined,
-});
+export const patientFromDocument = (id: string, data: DocumentData): PatientRecord => {
+  const { attendingVetId, attendingVetName, ...fields } = data;
+  const normalizedVetId = typeof attendingVetId === 'string' ? attendingVetId.trim() : '';
+  const normalizedVetName = typeof attendingVetName === 'string' ? attendingVetName.trim() : '';
+  return {
+    ...fields,
+    id,
+    name: typeof data.name === 'string' ? data.name : 'Unnamed patient',
+    ownerName: typeof data.ownerName === 'string' ? data.ownerName : '',
+    ownerContact: typeof data.ownerContact === 'string' ? data.ownerContact : '',
+    species: typeof data.species === 'string' ? data.species : '',
+    breed: typeof data.breed === 'string' ? data.breed : '',
+    gender: ['Male', 'Female', 'Unknown'].includes(data.gender) ? data.gender : 'Unknown',
+    weight: Number.isFinite(data.weight) ? data.weight : 0,
+    balance: Number.isSafeInteger(data.billing?.balanceMinor) && data.billing.balanceMinor >= 0
+      ? data.billing.balanceMinor / 100 : Number.isFinite(data.balance) && data.balance >= 0 ? data.balance : 0,
+    legacyBillingBalance: Number.isFinite(data.balance) ? data.balance : null,
+    admissionTypes: Array.isArray(data.admissionTypes) ? data.admissionTypes : [],
+    reason: typeof data.reason === 'string' ? data.reason : '',
+    status: [...ACTIVE_PATIENT_STATUSES, 'Discharged'].includes(data.status) ? data.status : 'Waiting',
+    ...(normalizedVetId ? { attendingVetId: normalizedVetId } : {}),
+    ...(normalizedVetName ? { attendingVetName: normalizedVetName } : {}),
+  };
+};
 
 export const inventoryFromDocument = (itemCode: string, data: DocumentData): InventoryItem => {
   const { expiryDate, ...fields } = data;

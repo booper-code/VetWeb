@@ -33,6 +33,31 @@ export type ClinicalMutation = {
   restoreRetiredInventory?: true;
 };
 
+const isPlainRecord = (value: unknown): value is Record<string, unknown> => {
+  if (!value || typeof value !== 'object') return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === null || Object.getPrototypeOf(proto) === null;
+};
+
+/** Recursively strip `undefined` own properties from plain objects/arrays while preserving Firestore sentinels and class instances. */
+export function stripUndefinedFields<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value
+      .filter(item => item !== undefined)
+      .map(item => stripUndefinedFields(item)) as unknown as T;
+  }
+  if (isPlainRecord(value)) {
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value)) {
+      if (entry !== undefined) {
+        out[key] = stripUndefinedFields(entry);
+      }
+    }
+    return out as T;
+  }
+  return value;
+}
+
 export async function mutateClinicalRecord(input: ClinicalMutation, options?: TransactionOptions): Promise<{ id: string; revision: number }> {
   return (await mutateClinicalRecords([input], options))[0];
 }
@@ -132,7 +157,7 @@ export async function prepareClinicalWrites(db: Firestore, fs: typeof import('fi
       eventId: event.id
     };
     if (input.action === 'delete') tx.delete(entity);
-    else tx.set(entity, { ...data, ...(isPayrollCollection(input.collection) ? {} : { id: entity.id }), revision: seq });
+    else tx.set(entity, stripUndefinedFields({ ...data, ...(isPayrollCollection(input.collection) ? {} : { id: entity.id }), revision: seq }));
     tx.set(event, metadata);
     tx.set(head, metadata);
     if (input.inventoryImportBatchId !== undefined) {
